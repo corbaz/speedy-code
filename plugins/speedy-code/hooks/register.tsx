@@ -1909,6 +1909,64 @@ async function hasNerdFont ($: EngineInterface) {
   return false
 }
 
+/** The session the choices were last laid on: see followSession. */
+let sessionSeen = ''
+/** How often the session's id is looked at, for a conversation taken up with no command seen to end. */
+const SESSION_FOLLOW_MS = 500
+
+/**
+ * What the person chose, from the store into the session's state: the narrator, the voices, the font, the
+ * icons, the labels, the microphone, the networks and the levels. The state is the session's: one that
+ * starts, and each conversation that takes its place, begins with none of it.
+ */
+async function restoreChoices ($: EngineInterface) {
+  // On until the person turns it off.
+  const stored = await $.store.get('isEnabled')
+  await update($, isEnabled, () => stored !== false)
+  const saved = await loadPicks($)
+  await update($, picks, () => saved)
+  void loadVoices($)
+  const savedSize = await $.store.get('fontSize')
+  if (typeof savedSize === 'number') await update($, fontSize, () => savedSize)
+  const savedFamily = await $.store.get('fontFamily')
+  if (FONT_FAMILIES.some(([id]) => id === savedFamily)) await update($, fontFamily, () => savedFamily as FontFamily)
+  if ((await osNow($)) === 'mac') glyphGap = ' '
+  // Nerd Fonts glyphs whenever a Nerd Font is installed; emojis only where none is.
+  const iconSet = startIcons(await $.store.get('icons'), await hasNerdFont($))
+  isGlyphs = iconSet === 'nerd'
+  if (isGlyphs) await update($, icons, () => iconSet)
+  if ((await $.store.get('labels')) === false) await update($, hasLabels, () => false)
+  const savedMic = await $.store.get('mic')
+  if (typeof savedMic === 'string') await update($, mic, () => savedMic)
+  void loadMics($)
+  const savedSocials = await $.store.get('socials')
+  // The names saved, whole; the defaults only where nothing was ever saved.
+  if (savedSocials && typeof savedSocials === 'object') await update($, socials, () => savedSocials as Socials)
+  // The levels: the saved ones, else the defaults; the file the status line reads follows them.
+  const savedLevels = await $.store.get('barLevels')
+  const savedOrder = await $.store.get('barOrder')
+  if (savedLevels && typeof savedLevels === 'object') await update($, barLevels, () => savedLevels as BarLevels)
+  await update($, barOrder, () => barOrderOf(savedOrder))
+  await writeBarFile($)
+}
+
+/**
+ * A /clear or a resume goes on in this process under another session id, with an empty state and no
+ * session.start: the icons would be the emojis again and the narrator off. Noticed by the id, the choices
+ * are laid on the new session, and what a switch says is read again.
+ */
+async function followSession ($: EngineInterface) {
+  const id = await $.session.id().catch(() => '')
+  if (!id || id === sessionSeen) return
+  const isFirst = sessionSeen === ''
+  sessionSeen = id
+  if (isFirst) return
+  await restoreChoices($)
+  void switchStatusLine($, 'status')
+  void switchCodeMode($, 'status')
+  $.ui.invalidate('ui.render')
+}
+
 /** Changes the icon set, kept for the next sessions, and draws the footer again with it. */
 async function switchIcons ($: EngineInterface) {
   const next: IconSet = (await read($, icons)) === 'nerd' ? 'emoji' : 'nerd'
@@ -5328,39 +5386,15 @@ export const register: Register = on => {
       argumentHint: '[on | off | stop | leer | voces]',
       immediate: true
     })
-    // On until the person turns it off.
-    const stored = await $.store.get('isEnabled')
-    await update($, isEnabled, () => stored !== false)
-    const saved = await loadPicks($)
-    await update($, picks, () => saved)
-    void loadVoices($)
-    const savedSize = await $.store.get('fontSize')
-    if (typeof savedSize === 'number') await update($, fontSize, () => savedSize)
-    const savedFamily = await $.store.get('fontFamily')
-    if (FONT_FAMILIES.some(([id]) => id === savedFamily)) await update($, fontFamily, () => savedFamily as FontFamily)
-    if ((await osNow($)) === 'mac') glyphGap = ' '
-    // Nerd Fonts glyphs whenever a Nerd Font is installed; emojis only where none is.
-    const iconSet = startIcons(await $.store.get('icons'), await hasNerdFont($))
-    isGlyphs = iconSet === 'nerd'
-    if (isGlyphs) await update($, icons, () => iconSet)
-    if ((await $.store.get('labels')) === false) await update($, hasLabels, () => false)
-    const savedMic = await $.store.get('mic')
-    if (typeof savedMic === 'string') await update($, mic, () => savedMic)
-    void loadMics($)
+    // What was chosen, on this session's state; and on each conversation that takes its place: see followSession.
+    await restoreChoices($)
+    sessionSeen = await $.session.id().catch(() => '')
+    $.clock.every(SESSION_FOLLOW_MS, () => followSession($))
     // A first start, with nothing installed beside the code: the settings open on the setup tab.
     if (!(await $.fs.exists(await python($)).catch(() => false))) {
       await update($, settingsTab, () => 'setup')
       if (isInteractive) $.ui.toast('speedy-code: falta instalar las voces y el dictado. Abrí ⚙️ → Instalación.')
     }
-    const savedSocials = await $.store.get('socials')
-    // The names saved, whole; the defaults only where nothing was ever saved.
-    if (savedSocials && typeof savedSocials === 'object') await update($, socials, () => savedSocials as Socials)
-    // The levels: the saved ones, else the defaults; the file the status line reads follows them.
-    const savedLevels = await $.store.get('barLevels')
-    const savedOrder = await $.store.get('barOrder')
-    if (savedLevels && typeof savedLevels === 'object') await update($, barLevels, () => savedLevels as BarLevels)
-    await update($, barOrder, () => barOrderOf(savedOrder))
-    await writeBarFile($)
     // The version goes to the status line, at its end: asked here, outside any draw, whose runs the next
     // draw cuts off, and written beside the levels once git has told it.
     void followVersion($)
@@ -5381,12 +5415,14 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A new conversation, or the session moved to another folder (typed, or by the + menu): the explorer
-  // shows the session's folder, opened again if it was closed.
-  for (const command of ['clear', 'cd']) {
+  // A new conversation, one taken up again, or the session moved to another folder (typed, or by the + menu):
+  // what was chosen is laid on the conversation that took its place, and the explorer shows the session's
+  // folder, opened again if it was closed.
+  for (const command of ['clear', 'resume', 'cd']) {
     on('command.run', { command }, async ($, e, next) => {
       // A command run with no arguments has none to hand on: next() takes it with empty ones.
       const result = await next({ ...e, args: e.args ?? '' })
+      await followSession($).catch(() => undefined)
       if (isInteractive) {
         const root = await $.session.root().catch(() => '')
         if (root) rootSeen = root

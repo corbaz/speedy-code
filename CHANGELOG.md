@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Another conversation keeps what was chosen: after `/clear`, the footer's `+` or a conversation taken up again (`/resume`, ☰) the footer went back to the emojis and the narrator to off, with the default voice. Claude Code goes on under another session, whose state starts empty, and tells the mod of no start: the choices are laid on it again, noticed by the session's id.
 - Explorer: `⏎`, right after the field's text, searches for what the field holds, as Enter does. It stands where the engine drew `⏎ buscar` while the field had the keys: that word is gone, and the line has the one `⏎`, which takes a press.
 - Audio menu: a row's text takes the press as its ▶ does, the selection's too: the whole row plays, pauses and goes on.
 - Explorer: the field's magnifier is yellow, and a press on it or anywhere on the field's line gives the field the keys; it took a press on its text alone. In Claude Code the magnifier asks the prompt for the keys, which a prompt with text in it keeps: then a toast says to press on the field.

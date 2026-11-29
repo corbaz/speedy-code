@@ -2547,6 +2547,32 @@ test('a session starts with Nerd Fonts glyphs whenever a Nerd Font is installed,
   expect(JSON.parse(w.files.at(-1) ?? '{}').icons).toBe('nerd')
 })
 
+test('another conversation keeps what was chosen: the narrator on, the Nerd Fonts glyphs, the voice', { timeoutMs: 30000 }, async ($, on) => {
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('Microsoft/Windows/Fonts') ? [{ name: 'SymbolsNerdFontMono-Regular.ttf', kind: 'file', size: 1 }] : [] }))
+  const w = world(on, { picks: { es: 'es-CO-GonzaloNeural', active: 'es' } })
+  // The session's state as the engine holds it: a /clear or a resume goes on under another session id,
+  // whose state starts empty, and no session.start fires for it.
+  const held: Record<string, { value: unknown, version: number }> = {}
+  const session = { id: 'first' }
+  const another = (id: string) => { for (const key of Object.keys(held)) delete held[key]; session.id = id }
+  on('state.get', (_, e) => ({ value: held[e.key] ?? { value: undefined, version: 0 } }))
+  on('state.set', (_, e) => { held[e.key] = { value: e.value, version: 2 }; return { value: { isSet: true, version: 2 } } })
+  on('session.id', () => ({ value: session.id }))
+  on('command.run', (_, e) => { if (e.command === 'clear') another('second'); return { text: '' } })
+  const chosen = () => [held.isEnabled?.value, held.icons?.value, (held.picks?.value as { value?: { es?: string } } | undefined)?.value?.es]
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await w.clock.advance(100)
+  expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
+  // A new conversation, by /clear or the footer's +.
+  await $.command.run({ command: 'clear' })
+  await w.clock.advance(100)
+  expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
+  // One taken up again with no command the mod sees end (/resume's own list): noticed by its id.
+  another('third')
+  await w.clock.advance(1000)
+  expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
+})
+
 test('on Windows a narration kept plays in the viewer’s popup, where it can be sought: a row of the 📎 menu, and the play button once the answer was read', { timeoutMs: 30000 }, async ($, on) => {
   on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [{ name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1 }] : [] }))
   // The narrations kept are there, as files.
