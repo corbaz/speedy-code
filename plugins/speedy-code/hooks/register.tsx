@@ -117,11 +117,14 @@ export const MAC = {
    */
   shot: ['/bin/sh', '-c', [
     'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"',
+    // The program in front before the capture: the paste goes to it alone, as shot.ps1 keeps to the terminal.
+    'front=$(osascript -e "tell application \\"System Events\\" to get name of first process whose frontmost is true" 2>/dev/null)',
     'screencapture -i -x "$SPEEDY_SHOT" 2>/dev/null',
     '[ -s "$SPEEDY_SHOT" ] || { echo none; exit 0; }',
     'osascript -e \'on run argv\' -e \'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\' -e \'end run\' "$SPEEDY_SHOT" >/dev/null 2>&1 || { echo "error no pude copiarla al portapapeles"; exit 0; }',
     'size=$(sips -g pixelWidth -g pixelHeight "$SPEEDY_SHOT" 2>/dev/null | awk \'/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { if (w && h) print w "x" h }\')',
-    'attached=""; osascript -e \'tell application "System Events" to keystroke "v" using control down\' >/dev/null 2>&1 && attached=" attached"',
+    'now=$(osascript -e "tell application \\"System Events\\" to get name of first process whose frontmost is true" 2>/dev/null)',
+    'attached=""; [ -n "$front" ] && [ "$now" = "$front" ] && osascript -e \'tell application "System Events" to keystroke "v" using control down\' >/dev/null 2>&1 && attached=" attached"',
     'echo "shot $size$attached"'
   ].join('\n')],
   /** Whether the mod's Python has pywebview, which the popups are drawn with: it exits 0 when it does. */
@@ -1703,6 +1706,8 @@ const openView = ($: EngineInterface, image: PastedImage) => runViewer($, 'view.
 
 /** The popup a narration kept sounds in, while it does: `stop` closes it. */
 let popupPlay: AbortController | undefined
+/** The popup a capture is previewed in, while it is up: another capture closes it. */
+let capturePopup: AbortController | undefined
 
 /**
  * Shows a file in the viewer's popup, in the middle of the screen: `script` on Windows, its Python twin on
@@ -1719,6 +1724,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   const controller = new AbortController()
   viewing[kind] = controller
   if (control) popupPlay = controller
+  if (saveAs) capturePopup = controller
   try {
     const isWindows = (await osNow($)) === 'windows'
     // On macOS view.py and view_file.py draw the popups view.ps1 and view_file.ps1 draw on Windows.
@@ -1785,6 +1791,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
     if (viewing[kind] === controller) viewing[kind] = undefined
+    if (capturePopup === controller) capturePopup = undefined
     // The popup closed: its narration is over.
     if (popupPlay === controller) {
       popupPlay = undefined
@@ -1949,6 +1956,9 @@ async function hasNerdFont ($: EngineInterface) {
 let sessionSeen = ''
 /** A restore under way: the looks that come meanwhile leave it alone. */
 let isRestoring = false
+/** The restores that failed in a row for the conversation in front, and how many are tried. */
+let restoreFails = 0
+const RESTORE_TRIES = 5
 /** How often the session's id is looked at, for a conversation taken up with no command seen to end. */
 const SESSION_FOLLOW_MS = 500
 
@@ -2005,9 +2015,18 @@ async function followSession ($: EngineInterface) {
     await restoreChoices($)
     // Taken as seen only once the choices are on it: a restore that failed is tried again at the next look.
     sessionSeen = id
+    restoreFails = 0
     void switchStatusLine($, 'status')
     void switchCodeMode($, 'status')
     $.ui.invalidate('ui.render')
+  } catch (error) {
+    // A few looks more, and then it is left as it is, said once where a developer reads.
+    restoreFails += 1
+    if (restoreFails >= RESTORE_TRIES) {
+      restoreFails = 0
+      sessionSeen = id
+      $.ui.log(`speedy: lo elegido no se pudo poner en esta conversación: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+    }
   } finally {
     isRestoring = false
   }
@@ -2083,6 +2102,8 @@ async function takeShot ($: EngineInterface) {
     $.ui.toast('speedy-code: ya espero una captura: marcala en la pantalla, o Escape para dejarla.')
     return
   }
+  // The preview of the capture before goes: its Guardar would save the file this capture writes over.
+  capturePopup?.abort()
   await update($, isShooting, () => true)
   let said = ''
   let file = ''

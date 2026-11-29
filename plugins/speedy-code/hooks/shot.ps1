@@ -54,9 +54,9 @@ function Finish($said, $attach = $false) {
   if ($attach -and $front -ne [IntPtr]::Zero) {
     $until = (Get-Date).AddMilliseconds(1000)
     while ((Get-Date) -lt $until -and [Speedy.Shot]::GetForegroundWindow() -ne $front) { Start-Sleep -Milliseconds 50 }
+    # The capture is taken and kept whatever the paste does: a paste that fails is only not said.
     if ([Speedy.Shot]::GetForegroundWindow() -eq $front) {
-      [System.Windows.Forms.SendKeys]::SendWait('%v')
-      $said = "$said attached"
+      try { [System.Windows.Forms.SendKeys]::SendWait('%v'); $said = "$said attached" } catch { }
     }
   }
   $said

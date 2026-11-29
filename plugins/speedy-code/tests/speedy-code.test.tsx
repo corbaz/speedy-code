@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, isViewable, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, isViewable, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -2616,6 +2616,18 @@ test('📸: a capture the tool could not paste says to paste it; a Guardar that 
     SHOT.says = 'shot 800x600 attached'
     SHOT.popupSays = ''
   }
+})
+
+test('shotSaid: what the capture’s tool says, read: taken with its size, pasted or not; none; an error with its reason, or with none', () => {
+  expect(shotSaid('shot 800x600 attached\r\n')).toEqual({ kind: 'shot', size: '800x600', isAttached: true })
+  expect(shotSaid('shot 800x600')).toEqual({ kind: 'shot', size: '800x600', isAttached: false })
+  // macOS with no size told.
+  expect(shotSaid('shot  attached')).toEqual({ kind: 'shot', size: '', isAttached: true })
+  expect(shotSaid('none\n')).toEqual({ kind: 'none' })
+  expect(shotSaid('error no pude abrir el recorte de Windows: x')).toEqual({ kind: 'error', why: 'no pude abrir el recorte de Windows: x' })
+  // Nothing said (the run cut off), or a line it does not know: an error with no reason.
+  expect(shotSaid('')).toEqual({ kind: 'error', why: '' })
+  expect(shotSaid('screencapture: cannot run')).toEqual({ kind: 'error', why: '' })
 })
 
 test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the capture is screencapture’s', { timeoutMs: 30000 }, async ($, on) => {
