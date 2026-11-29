@@ -2,6 +2,12 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 import type { ModeKnown } from '../hooks/register'
 
+/** The engine runs timers, and its types name none: this one, as the tests use it. */
+declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknown
+
+/** A command as the person types it in the prompt: a bare `/clear` brings no arguments at all. */
+const typed = (command: string, args?: string) => ({ command, ...(args === undefined ? {} : { args }) }) as unknown as Parameters<Engine['command']['run']>[0]
+
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
@@ -17,8 +23,8 @@ const CODE_MODE = { on: false, ran: [] as string[] }
 const FILES = { copied: [] as string[], trashed: [] as string[], renamed: [] as string[], made: [] as string[] }
 /** What the explorer's paste.py was asked, and what it says. */
 const PASTE = { ran: [] as string[], says: 'done' }
-/** What 📸 was asked: the captures taken (where each is kept) and those saved, and what the capture says. */
-const SHOT = { taken: [] as string[], saved: [] as string[], says: 'shot 800x600', saveFails: false, script: '' }
+/** What 📸 was asked: the captures taken (where each is kept, and whether to paste it), the previews opened, what the capture says and what its popup does. */
+const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', gate: undefined as Promise<void> | undefined }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
@@ -284,17 +290,12 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       FILES.copied.push(e.init?.env?.SPEEDY_FILE ?? '')
       return { value: { exitCode: 0, stdout: 'copied\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // 📸: shot.ps1 on Windows, screencapture on macOS, takes the capture; another run copies it to the pictures.
+    // 📸: shot.ps1 on Windows, screencapture on macOS, takes the capture.
     if (e.argv.some(arg => arg.endsWith('shot.ps1') || arg.includes('screencapture'))) {
-      SHOT.taken.push(`${e.argv.some(arg => arg.endsWith('shot.ps1')) ? 'windows' : 'mac'} ${e.init?.env?.SPEEDY_SHOT ?? ''}`)
+      SHOT.taken.push(`${e.argv.some(arg => arg.endsWith('shot.ps1')) ? 'windows' : 'mac'} ${e.init?.env?.SPEEDY_SHOT ?? ''}${e.init?.env?.SPEEDY_ATTACH === '1' ? ' attach' : ''}`)
+      // The capture under way, for as long as the test holds it.
+      if (SHOT.gate) await SHOT.gate
       return { value: { exitCode: 0, stdout: `${SHOT.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-    }
-    if (e.argv.some(arg => arg.includes('MyPictures') || arg.includes('Pictures/speedy-code'))) {
-      SHOT.script = e.argv.at(-1) ?? ''
-      // A save that fails (the pictures cannot be written, the capture kept is gone): the run ends with an error.
-      if (SHOT.saveFails) return { value: { exitCode: 1, stdout: '', stderr: 'Copy-Item : Access denied', isStdoutTruncated: false, isStderrTruncated: false } }
-      SHOT.saved.push(`${e.init?.env?.SPEEDY_SHOT ?? ''} -> ${e.init?.env?.SPEEDY_NAME ?? ''}`)
-      return { value: { exitCode: 0, stdout: `${system === 'mac' ? '/Users/test/Pictures/speedy-code/' : 'C:\\Users\\test\\Pictures\\speedy-code\\'}${e.init?.env?.SPEEDY_NAME ?? ''}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.endsWith('paste.py'))) {
       PASTE.ran.push(`${e.init?.env?.SPEEDY_VERB ?? ''} ${e.init?.env?.SPEEDY_FILE ?? ''} -> ${e.init?.env?.SPEEDY_TARGET ?? ''}`)
@@ -376,6 +377,12 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     }
     // The microphone: listen.py says it is ready, then two phrases, as their words are committed;
     // a phrase's first piece starts with a space, and a word can come in two pieces ("end", "point.").
+    // A capture's preview, the image popup with Guardar: it says what a press on it did.
+    if (e.env?.SPEEDY_SAVE) {
+      SHOT.previews.push(`${e.argv.some(arg => arg.endsWith('view.ps1')) ? 'view.ps1' : (e.env.SPEEDY_POPUP ?? '').split('/').pop()} ${e.env.SPEEDY_IMAGE ?? ''} as ${e.env.SPEEDY_SAVE}`)
+      yield { stream: 'stdout' as const, text: `shown\r\n${SHOT.popupSays}` }
+      return { value: { code: 0, signal: null } }
+    }
     if (e.argv.some(arg => arg.endsWith('view_file.ps1'))) {
       spoken.push(e.env ?? {})
       // A popup that is slow to come up says nothing until the test lets it.
@@ -936,7 +943,7 @@ test('the microphone menu lists the default and every microphone; the one picked
   await ui.unmount()
 })
 
-const BAND = { plugin: 'speedy-code', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false, isWorking: false, maxRows: 30, bodyColumns: 130, scroll: { offset: 0, bodyRows: 30 }, view: {} }, surface: 'terminal' } as const
+const BAND = { plugin: 'speedy-code', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 30, bodyColumns: 130, scroll: { offset: 0, bodyRows: 30 }, view: {} }, surface: 'terminal' } as const
 
 test('above the prompt, what is heard shows while it is said, and leaves once it is written', { timeoutMs: 30000 }, async ($, on) => {
   const mic = { on: true }
@@ -1119,11 +1126,11 @@ test('the explorer is open from the start, and a new conversation or a move show
   // Closed by hand, a new conversation opens it again.
   await ui.post({ isClicked: true }, { in: 'speedy:place' })
   expect(panes).toEqual([])
-  await $.command.run({ command: 'clear' })
+  await $.command.run(typed('clear'))
   await w.clock.advance(100)
   expect(panes).toEqual(['speedy-code-explorer'])
   // The session moved: the explorer shows the folder it went to.
-  await $.command.run({ command: 'cd', args: THERE })
+  await $.command.run(typed('cd', THERE))
   await w.clock.advance(100)
   expect(await shown()).toBe('▾ facturas ●')
   await ui.unmount()
@@ -1915,7 +1922,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   expect(await has(ui, 'speedy:more')).toBe(false)
   await ui.unmount()
   const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 74, rows: 30 } })
-  for (const key of ['speedy:copy', 'speedy:send', 'speedy:model', 'speedy:voice', 'speedy:exit', 'speedy:more']) expect(await has(narrow, key)).toBe(true)
+  for (const key of ['speedy:copy', 'speedy:send', 'speedy:model', 'speedy:voice', 'speedy:shot', 'speedy:clear', 'speedy:exit', 'speedy:more']) expect(await has(narrow, key)).toBe(true)
   for (const key of ['speedy:socials', 'speedy:reload', 'speedy:mic']) expect(await has(narrow, key)).toBe(false)
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })
   const band = await $.ui.mount(BAND)
@@ -1937,7 +1944,8 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   // Very narrow: the voice and the bin give way to the panel; ⋯ and ✕ stay.
   const tiny = await $.ui.mount({ ...FOOTER, viewport: { columns: 44, rows: 30 } })
   for (const key of ['speedy:paste', 'speedy:send', 'speedy:model', 'speedy:more', 'speedy:exit']) expect(await has(tiny, key)).toBe(true)
-  for (const key of ['speedy:voice', 'speedy:clear']) expect(await has(tiny, key)).toBe(false)
+  // 📸 gives way with 🗑️: they are one group.
+  for (const key of ['speedy:voice', 'speedy:shot', 'speedy:clear']) expect(await has(tiny, key)).toBe(false)
   await tiny.post({ isClicked: true }, { in: 'speedy:more' })
   const panel = await $.ui.mount(BAND)
   expect((await panel.find({ type: 'Text', in: 'speedy:clear' }))?.text).toBe(' 🗑️ borrar ')
@@ -2436,9 +2444,9 @@ test('the footer names the permission mode in force; its menu explains each one,
 })
 
 test('a prompt sent says the mode outright; on macOS the cycle is pressed by System Events', { timeoutMs: 30000 }, async ($, on) => {
-  on('classic.UserPromptSubmit', (_, e) => ({ value: e }))
+  on('classic.UserPromptSubmit', () => ({}))
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'mac')
-  await $.classic.UserPromptSubmit({ hook_event_name: 'UserPromptSubmit', session_id: 's', transcript_path: '', cwd: '/p', prompt: 'hola', permission_mode: 'plan' })
+  await $.classic.UserPromptSubmit({ session_id: 's', transcript_path: '', cwd: '/p', prompt: 'hola', permission_mode: 'plan' })
   await w.clock.advance(300)
   expect((await ui.find({ type: 'Text', in: 'speedy:mode' }))?.text).toBe(' Plan ▾ ')
   let hint = await $.ui.mount(hintOf('(shift+tab to cycle)'))
@@ -2479,10 +2487,10 @@ test('the conversations menu opens at once, says it is reading them, and lists t
 
 test('the 📎 menu lists the narrations kept from their folder, newest first by the moment in their names, with no program run', { timeoutMs: 30000 }, async ($, on) => {
   on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [
-    { name: 'Viejo-26-11-01_09-00-00.mp3', kind: 'file', size: 1 },
-    { name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1 },
-    { name: 'Nuevo-26-11-19_20-30-00.txt', kind: 'file', size: 1 },
-    { name: 'Medio-26-11-10_12-00-00.mp3', kind: 'file', size: 1 }
+    { name: 'Viejo-26-11-01_09-00-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
+    { name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
+    { name: 'Nuevo-26-11-19_20-30-00.txt', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
+    { name: 'Medio-26-11-10_12-00-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }
   ] : [] }))
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, isEnabled: true })
   await ui.post({ isClicked: true }, { in: 'speedy:clip' })
@@ -2554,59 +2562,59 @@ test('a session starts with Nerd Fonts glyphs whenever a Nerd Font is installed,
   expect(startIcons('emoji', false)).toBe('emoji')
   // A terminal whose own font is a Nerd Font, with none installed apart: as chosen.
   expect(startIcons('nerd', false)).toBe('nerd')
-  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('Microsoft/Windows/Fonts') ? [{ name: 'SymbolsNerdFontMono-Regular.ttf', kind: 'file', size: 1 }] : [] }))
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('Microsoft/Windows/Fonts') ? [{ name: 'SymbolsNerdFontMono-Regular.ttf', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
   const w = world(on, { icons: 'emoji' })
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await w.clock.settle()
   expect(JSON.parse(w.files.at(-1) ?? '{}').icons).toBe('nerd')
 })
 
-test('📸 stands at the left of 🗑️: it takes a capture with Windows’ own bar, says it is on the clipboard, and saves it to the disk when asked', { timeoutMs: 30000 }, async ($, on) => {
+test('📸 stands at the left of 🗑️: the capture goes to the clipboard and the prompt, and shows in a popup that saves it when asked', { timeoutMs: 30000 }, async ($, on) => {
   SHOT.taken.length = 0
-  SHOT.saved.length = 0
-  SHOT.says = 'shot 800x600'
+  SHOT.previews.length = 0
+  SHOT.says = 'shot 800x600 attached'
+  SHOT.popupSays = 'saved QzpcVXNlcnNcdGVzdFxQaWN0dXJlc1xzcGVlZHktY29kZVxjYXB0dXJhLnBuZw==\r\n'
   TOASTS.length = 0
-  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
-  const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
-  expect(controls.indexOf('speedy:shot')).toBeGreaterThan(-1)
-  expect(controls.indexOf('speedy:clear')).toBe(controls.indexOf('speedy:shot') + 1)
-  expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
-  await ui.post({ isClicked: true }, { in: 'speedy:shot' })
-  await w.clock.advance(200)
-  // Kept under the mod's own folder, so it can be saved whatever the clipboard holds by then.
-  expect(SHOT.taken).toEqual(['windows C:\\Users\\test\\speedy-code\\shot.png'])
-  const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /Copiada al portapapeles \(800x600\)/ })).toBeDefined()
-  expect(SHOT.saved).toEqual([])
-  await band.press({ key: 'shot:save' })
-  await w.clock.advance(200)
-  expect(SHOT.saved.length).toBe(1)
-  expect(SHOT.saved[0]).toMatch(/^C:\\Users\\test\\speedy-code\\shot\.png -> captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
-  expect(await band.find({ type: 'Text', text: /Guardada en C:\\Users\\test\\Pictures\\speedy-code\\captura_/ })).toBeDefined()
-  await band.unmount()
-  await ui.unmount()
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
+    expect(controls.indexOf('speedy:shot')).toBeGreaterThan(-1)
+    expect(controls.indexOf('speedy:clear')).toBe(controls.indexOf('speedy:shot') + 1)
+    expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(200)
+    // Kept under the mod's own folder, and pasted in the prompt by the tool itself, the terminal in front.
+    expect(SHOT.taken).toEqual(['windows C:\\Users\\test\\speedy-code\\shot.png attach'])
+    expect(TOASTS).toContain('speedy-code: captura (800x600) copiada al portapapeles y adjunta al prompt.')
+    // Its preview: the image popup, with the name it would be saved under.
+    expect(SHOT.previews.length).toBe(1)
+    expect(SHOT.previews[0]).toMatch(/^view\.ps1 C:\\Users\\test\\speedy-code\\shot\.png as captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
+    // Guardar pressed there: the popup says where it wrote it.
+    expect(TOASTS).toContain('speedy-code: guardé la captura en C:\\Users\\test\\Pictures\\speedy-code\\captura.png')
+    // No menu above the prompt: the popup has its place.
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeUndefined()
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    SHOT.popupSays = ''
+  }
 })
 
-test('📸 → Guardar en disco that fails says so and names no path: on Windows a step that fails ends the run', { timeoutMs: 30000 }, async ($, on) => {
+test('📸: a capture the tool could not paste says to paste it; a Guardar that fails says so', { timeoutMs: 30000 }, async ($, on) => {
   SHOT.says = 'shot 800x600'
-  SHOT.saveFails = true
+  SHOT.popupSays = 'save-failed\r\n'
   TOASTS.length = 0
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     await ui.post({ isClicked: true }, { in: 'speedy:shot' })
     await w.clock.advance(200)
-    const band = await $.ui.mount(BAND)
-    await band.press({ key: 'shot:save' })
-    await w.clock.advance(200)
-    // New-Item and Copy-Item only warn by themselves: the script would go on and print the path.
-    expect(SHOT.script).toContain("$ErrorActionPreference = 'Stop'")
+    expect(TOASTS).toContain('speedy-code: captura (800x600) copiada al portapapeles; pegala en el prompt con 🖼️.')
     expect(TOASTS).toContain('speedy-code: no pude guardar la captura.')
-    expect(await band.find({ type: 'Text', text: /Guardada en/ })).toBeUndefined()
-    await band.unmount()
     await ui.unmount()
   } finally {
-    SHOT.saveFails = false
+    SHOT.says = 'shot 800x600 attached'
+    SHOT.popupSays = ''
   }
 })
 
@@ -2617,22 +2625,23 @@ test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the c
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'mac')
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
   await w.clock.advance(200)
-  expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png'])
+  expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png attach'])
   expect(TOASTS).toContain('speedy-code: no se tomó ninguna captura.')
   const band = await $.ui.mount(BAND)
   expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeUndefined()
   await band.unmount()
-  SHOT.says = 'shot 800x600'
+  SHOT.says = 'shot 800x600 attached'
+  SHOT.previews.length = 0
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
   await w.clock.advance(200)
-  const menu = await $.ui.mount(BAND)
-  expect(await menu.find({ type: 'Text', text: /Copiada al portapapeles \(800x600\)/ })).toBeDefined()
-  await menu.unmount()
+  expect(TOASTS).toContain('speedy-code: captura (800x600) copiada al portapapeles y adjunta al prompt.')
+  // view.py draws on macOS the popup view.ps1 draws on Windows.
+  expect(SHOT.previews[0]).toMatch(/^view\.py \/Users\/test\/Library\/Application Support\/speedy-code\/shot\.png as captura_/)
   await ui.unmount()
 })
 
 test('another conversation keeps what was chosen: the narrator on, the Nerd Fonts glyphs, the voice', { timeoutMs: 30000 }, async ($, on) => {
-  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('Microsoft/Windows/Fonts') ? [{ name: 'SymbolsNerdFontMono-Regular.ttf', kind: 'file', size: 1 }] : [] }))
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('Microsoft/Windows/Fonts') ? [{ name: 'SymbolsNerdFontMono-Regular.ttf', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
   const w = world(on, { picks: { es: 'es-CO-GonzaloNeural', active: 'es' } })
   // The session's state as the engine holds it: a /clear or a resume goes on under another session id,
   // whose state starts empty, and no session.start fires for it.
@@ -2648,7 +2657,7 @@ test('another conversation keeps what was chosen: the narrator on, the Nerd Font
   await w.clock.advance(100)
   expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
   // A new conversation, by /clear or the footer's +.
-  await $.command.run({ command: 'clear' })
+  await $.command.run(typed('clear'))
   await w.clock.advance(100)
   expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
   // One taken up again with no command the mod sees end (/resume's own list): noticed by its id.
@@ -2657,8 +2666,43 @@ test('another conversation keeps what was chosen: the narrator on, the Nerd Font
   expect(chosen()).toEqual([true, 'nerd', 'es-CO-GonzaloNeural'])
 })
 
+test('a reload while a capture was waited for does not leave ⏳: the session starts with no capture under way', { timeoutMs: 30000 }, async ($, on) => {
+  const held = holdState(on, { isShooting: { value: true, version: 1 } })
+  const w = world(on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+  expect(held.isShooting?.value).toBe(false)
+})
+
+test('while a capture is waited for 📸 shows ⏳ and another press only says so; one that could not be taken says why', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.taken.length = 0
+  SHOT.says = 'error no pude abrir el recorte de Windows'
+  TOASTS.length = 0
+  let open = () => {}
+  SHOT.gate = new Promise<void>(resolve => { open = resolve })
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(100)
+    expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' ⏳ ')
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(100)
+    expect(SHOT.taken.length).toBe(1)
+    expect(TOASTS).toContain('speedy-code: ya espero una captura: marcala en la pantalla, o Escape para dejarla.')
+    open()
+    await w.clock.advance(100)
+    expect(TOASTS).toContain('speedy-code: no pude tomar la captura: no pude abrir el recorte de Windows')
+    expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
+    await ui.unmount()
+  } finally {
+    open()
+    SHOT.gate = undefined
+    SHOT.says = 'shot 800x600 attached'
+  }
+})
+
 test('on Windows a narration kept plays in the viewer’s popup, where it can be sought: a row of the 📎 menu, and the play button once the answer was read', { timeoutMs: 30000 }, async ($, on) => {
-  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [{ name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1 }] : [] }))
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [{ name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
   // The narrations kept are there, as files.
   on('fs.stat', (_, e) => {
     if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
@@ -3232,7 +3276,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // so and takes no press, fills no row and opens no menu; its bar and its header move nothing. The popup
   // gone, it is as before.
   const isHeld = async () => (await treeProps(pane))?.isHeld === true
-  const barHeld = async () => (await pane.find({ key: 'speedy:explorer-bar' }))?.props?.props?.isHeld === true
+  const barHeld = async () => ((await pane.find({ key: 'speedy:explorer-bar' }))?.props?.props as { isHeld?: boolean } | undefined)?.isHeld === true
   expect([await isHeld(), await barHeld()]).toEqual([false, false])
   await press('C:/Windows', 8)
   DIALOG.isLate = true
@@ -3447,7 +3491,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(FILES.renamed).toEqual([])
   DIALOG.answer = 'rename YXB1bnRlcy50eHQ='
   // The path's row, under the disks, and the row the tree is told to take as its selected one.
-  const pathRow = async () => (((await pane.find({ key: CRUMBS_KEY }))?.props?.props?.parts ?? []) as CrumbDrawn[]).map(part => part.text).join('').trimEnd()
+  const pathRow = async () => (((await pane.find({ key: CRUMBS_KEY }))?.props?.props as { parts?: CrumbDrawn[] } | undefined)?.parts ?? []).map(part => part.text).join('').trimEnd()
   const told = async () => (await treeProps(pane))?.pick?.path
   await press('C:/Users/test/proyectos/notas.txt', 12)
   expect(await pathRow()).toMatch(/notas\.txt$/)
@@ -3721,7 +3765,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // Within the machine (`paste`): into another folder of it.
   DIALOG.answer = 'copy'
   REMOTE.tree['/tmp'] = []
-  REMOTE.tree['/'].push({ name: 'tmp', kind: 'dir', isLink: false })
+  REMOTE.tree['/']?.push({ name: 'tmp', kind: 'dir', isLink: false })
   await toggle(far, 'mac:/')
   await toggle(far, 'mac:/')
   await w.clock.advance(100)
@@ -3744,7 +3788,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(TOASTS.at(-1)).toBe('speedy-code: no pude copiar Windows.')
   REMOTE.says = 'done'
   DIALOG.answer = 'cancel'
-  REMOTE.tree['/'].pop()
+  REMOTE.tree['/']?.pop()
   delete REMOTE.tree['/tmp']
   await toggle(far, 'mac:/')
   await toggle(far, 'mac:/')
@@ -3777,7 +3821,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   DIALOG.answer = 'cancel'
   // A machine with Windows shows its disks under its root, `mac:/D:`: a file in a disk's root goes to the
   // trash, and that disk's root is read again, the file's row gone, as in any other folder; renamed, too.
-  REMOTE.tree['/'].push({ name: 'D:', kind: 'dir', isLink: false })
+  REMOTE.tree['/']?.push({ name: 'D:', kind: 'dir', isLink: false })
   REMOTE.tree['/D:'] = [{ name: '.DS_Store', kind: 'file', isLink: false }, { name: 'fotos.zip', kind: 'file', isLink: false }]
   await toggle(far, 'mac:/')
   await toggle(far, 'mac:/')
@@ -3802,7 +3846,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(REMOTE.moved.at(-1)).toBe('rename mac /D:/fotos.zip -> viaje.zip')
   expect(REMOTE.asked.at(-1)).toEqual({ mode: 'list', host: 'mac', path: '/D:' })
   await toggle(far, 'mac:/D:')
-  REMOTE.tree['/'].pop()
+  REMOTE.tree['/']?.pop()
   delete REMOTE.tree['/D:']
   await toggle(far, 'mac:/')
   await toggle(far, 'mac:/')

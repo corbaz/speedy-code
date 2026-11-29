@@ -1,10 +1,13 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, FsEntry, Register } from 'claude-code'
+import type { EngineInterface, FsEntry, Register, RenderChildren } from 'claude-code'
+
+/** The engine runs timers, and its types name none: this one, as the module uses it. */
+declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknown
 
 /** What a render hook hands `$.ui.resolve`: a pane's or the band's. */
 type Drawn = Parameters<EngineInterface['ui']['resolve']>[0]
 
-import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Shot, Socials, Speech, Voice } from '../types'
+import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
 
 const PANE = 'speedy-code'
 const MIC_PANE = 'speedy-code-mic'
@@ -109,18 +112,18 @@ export const MAC = {
   ].join('\n')],
   /**
    * 📸: macOS' own capture, the pointer a cross on every screen (a rectangle dragged, or Space and a click
-   * for a window); Escape takes nothing. The PNG is kept in SPEEDY_SHOT and put on the clipboard.
+   * for a window); Escape takes nothing. The PNG is kept in SPEEDY_SHOT, put on the clipboard and pasted in
+   * the prompt as the image button pastes one; it says `error` where the clipboard did not take it.
    */
   shot: ['/bin/sh', '-c', [
     'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"',
     'screencapture -i -x "$SPEEDY_SHOT" 2>/dev/null',
     '[ -s "$SPEEDY_SHOT" ] || { echo none; exit 0; }',
-    'osascript -e \'on run argv\' -e \'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\' -e \'end run\' "$SPEEDY_SHOT" >/dev/null 2>&1',
+    'osascript -e \'on run argv\' -e \'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\' -e \'end run\' "$SPEEDY_SHOT" >/dev/null 2>&1 || { echo "error no pude copiarla al portapapeles"; exit 0; }',
     'size=$(sips -g pixelWidth -g pixelHeight "$SPEEDY_SHOT" 2>/dev/null | awk \'/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { if (w && h) print w "x" h }\')',
-    'echo "shot $size"'
+    'attached=""; osascript -e \'tell application "System Events" to keystroke "v" using control down\' >/dev/null 2>&1 && attached=" attached"',
+    'echo "shot $size$attached"'
   ].join('\n')],
-  /** The capture kept, copied to the person's pictures under the name given: it says where. */
-  saveShot: ['/bin/sh', '-c', 'dir="$HOME/Pictures/speedy-code"; mkdir -p "$dir" && cp -f "$SPEEDY_SHOT" "$dir/$SPEEDY_NAME" && echo "$dir/$SPEEDY_NAME"'],
   /** Whether the mod's Python has pywebview, which the popups are drawn with: it exits 0 when it does. */
   hasPopup: (python: string) => [python, '-c', 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("webview") else 1)']
 }
@@ -319,9 +322,7 @@ const heard = atom({ plugin: 'speedy-code', key: 'heard' } as const, [] as Heard
 const isPolishing = atom({ plugin: 'speedy-code', key: 'isPolishing' } as const, false)
 /** Whether 📸 is waiting for a capture to be taken on the screen. */
 const isShooting = atom({ plugin: 'speedy-code', key: 'isShooting' } as const, false)
-/** The capture last taken, as its menu tells it. */
-const shot = atom({ plugin: 'speedy-code', key: 'shot' } as const, { size: '', saved: '' } as Shot)
-/** The capture's color: its control with Nerd Fonts, and its menu. */
+/** The capture's color: its control with Nerd Fonts. */
 const SHOT_COLOR = '#ffa8a8'
 const menu = atom({ plugin: 'speedy-code', key: 'menu' } as const, '' as Menu)
 const clips = atom({ plugin: 'speedy-code', key: 'clips' } as const, [] as HistoryClip[])
@@ -1357,6 +1358,8 @@ async function clipPress ($: EngineInterface, clip: HistoryClip) {
  */
 async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   const elements = glyphed($.ui.resolve(e))
+  // Only the terminal and the desktop draw a Client, and only they draw the menus.
+  if (!('Client' in elements)) return null
   const { Box, Client, Text } = elements
   const list = await read($, clips)
   const playing = await read($, clipNow)
@@ -1705,8 +1708,9 @@ let popupPlay: AbortController | undefined
  * Shows a file in the viewer's popup, in the middle of the screen: `script` on Windows, its Python twin on
  * macOS. With `control`, it is a narration sounding there: the popup obeys that file's `pause` and `play`, and
  * the speech state follows what the popup says of its sound. One popup of each kind at a time (popupKind).
+ * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '') {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it.
@@ -1728,7 +1732,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
+      env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -1753,6 +1757,16 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
             await $.fs.write(control, 'pause').catch(() => undefined)
             await update($, speech, () => 'paused')
           }
+          continue
+        }
+        // `saved <base64 path>`: Guardar wrote the capture there; `save-failed`: it could not.
+        if (line.startsWith('saved ')) {
+          const where = fromBase64Utf8(line.slice('saved '.length).trim())
+          if (where) $.ui.toast(`speedy-code: guardé la captura en ${where}`)
+          continue
+        }
+        if (line.trim() === 'save-failed') {
+          $.ui.toast('speedy-code: no pude guardar la captura.')
           continue
         }
         // `attach <base64 path>`: a picture Copiar took (an SVG drawn, an image), attached to the prompt.
@@ -1783,7 +1797,9 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
 
 /** The 👁 menu: the images kept, newest first, each with 👁️ to see it and 🖼️ to paste it again. */
 async function imagesMenu ($: EngineInterface, e: Drawn) {
-  const { Box, Client, Text } = glyphed($.ui.resolve(e))
+  const elements = glyphed($.ui.resolve(e))
+  if (!('Client' in elements)) return null
+  const { Box, Client, Text } = elements
   const list = await read($, pastedImages)
   if (list.length === 0) return <Text dimColor>{'  Todavía no hay imágenes en el historial.'}</Text>
   const clear = ' 🗑️ limpiar historial '
@@ -1931,6 +1947,8 @@ async function hasNerdFont ($: EngineInterface) {
 
 /** The session the choices were last laid on: see followSession. */
 let sessionSeen = ''
+/** A restore under way: the looks that come meanwhile leave it alone. */
+let isRestoring = false
 /** How often the session's id is looked at, for a conversation taken up with no command seen to end. */
 const SESSION_FOLLOW_MS = 500
 
@@ -1977,14 +1995,22 @@ async function restoreChoices ($: EngineInterface) {
  */
 async function followSession ($: EngineInterface) {
   const id = await $.session.id().catch(() => '')
-  if (!id || id === sessionSeen) return
-  const isFirst = sessionSeen === ''
-  sessionSeen = id
-  if (isFirst) return
-  await restoreChoices($)
-  void switchStatusLine($, 'status')
-  void switchCodeMode($, 'status')
-  $.ui.invalidate('ui.render')
+  if (!id || id === sessionSeen || isRestoring) return
+  if (sessionSeen === '') {
+    sessionSeen = id
+    return
+  }
+  isRestoring = true
+  try {
+    await restoreChoices($)
+    // Taken as seen only once the choices are on it: a restore that failed is tried again at the next look.
+    sessionSeen = id
+    void switchStatusLine($, 'status')
+    void switchCodeMode($, 'status')
+    $.ui.invalidate('ui.render')
+  } finally {
+    isRestoring = false
+  }
 }
 
 /** Changes the icon set, kept for the next sessions, and draws the footer again with it. */
@@ -2035,93 +2061,63 @@ async function pasteImage ($: EngineInterface) {
   else if (said !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
 }
 
-/** The capture kept: its file under the mod's own folder, and the name it is saved under, by when it was taken. */
-let shotKept = { file: '', name: '' }
 /** How long 📸 waits on Windows for the capture, in seconds: the person goes to the screen wanted first. */
 const SHOT_WAIT = 60
 
+/** What the capture's tool says, read: `shot 800x600 attached`, `none`, `error <why>`, or nothing it knows. */
+export function shotSaid (said: string): { kind: 'shot'; size: string; isAttached: boolean } | { kind: 'none' } | { kind: 'error'; why: string } {
+  const words = said.trim().split(' ').filter(Boolean)
+  if (words[0] === 'shot') return { kind: 'shot', size: words.find(word => word.includes('x') && word !== 'attached') ?? '', isAttached: words.includes('attached') }
+  if (words[0] === 'none') return { kind: 'none' }
+  return { kind: 'error', why: words[0] === 'error' ? words.slice(1).join(' ') : '' }
+}
+
 /**
  * 📸: a capture taken with the system's own tool, which lets the person go to the screen wanted and mark
- * what to take, and leaves the image on the clipboard: Windows' snipping bar (shot.ps1), macOS'
- * screencapture. Once taken its menu opens: it says so and offers to save it to the disk. Nothing taken
- * (Escape): it says so and no more.
+ * what to take: Windows' snipping bar (shot.ps1), macOS' screencapture. Once taken it is on the clipboard,
+ * it is pasted in the prompt as 🖼️ pastes one, and it shows in the image popup, where Guardar saves it to
+ * the disk. Nothing taken (Escape): it says so and no more.
  */
 async function takeShot ($: EngineInterface) {
   if (await read($, isShooting)) {
     $.ui.toast('speedy-code: ya espero una captura: marcala en la pantalla, o Escape para dejarla.')
     return
   }
-  // The menu of the capture before goes: it is not what is on the clipboard any more.
-  await closeMenu($, 'shot')
-  const isWindows = (await osNow($)) === 'windows'
-  const file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shot.png`)
   await update($, isShooting, () => true)
-  const result = await $.process.run(
-    isWindows
-      ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/shot.ps1`]
-      : MAC.shot,
-    // macOS' capture ends by itself, taken or left; Windows' bar tells nobody, so shot.ps1 waits this long.
-    { env: { SPEEDY_SHOT: file, SPEEDY_WAIT: String(SHOT_WAIT) }, timeoutMs: isWindows ? (SHOT_WAIT + 15) * 1000 : 300000 }
-  ).catch(() => undefined)
-  await update($, isShooting, () => false)
-  const said = result?.stdout.trim() ?? ''
-  if (said === 'none') {
+  let said = ''
+  let file = ''
+  try {
+    const isWindows = (await osNow($)) === 'windows'
+    file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shot.png`)
+    const result = await $.process.run(
+      isWindows
+        ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/shot.ps1`]
+        : MAC.shot,
+      // macOS' capture ends by itself, taken or left; Windows' bar tells nobody, so shot.ps1 waits this long.
+      { env: { SPEEDY_SHOT: file, SPEEDY_WAIT: String(SHOT_WAIT), SPEEDY_ATTACH: '1' }, timeoutMs: isWindows ? (SHOT_WAIT + 15) * 1000 : 300000 }
+    )
+    said = result.stdout
+  } catch {
+    said = ''
+  } finally {
+    // Whatever happened, the hourglass ends with the wait.
+    await update($, isShooting, () => false)
+  }
+  const taken = shotSaid(said)
+  if (taken.kind === 'none') {
     $.ui.toast('speedy-code: no se tomó ninguna captura.')
     return
   }
-  if (!/^shot\b/.test(said)) {
-    $.ui.toast(`speedy-code: no pude tomar la captura${said.startsWith('error ') ? `: ${said.slice(6)}` : '.'}`)
+  if (taken.kind === 'error') {
+    $.ui.toast(`speedy-code: no pude tomar la captura${taken.why ? `: ${taken.why}` : '.'}`)
     return
   }
-  shotKept = { file, name: `captura_${stampOf(new Date())}.png` }
-  await update($, shot, () => ({ size: said.slice(4).trim(), saved: '' }))
-  await openMenu($, 'shot')
-}
-
-/** Guardar en disco: the capture kept goes to the person's pictures, in `speedy-code`, named by its moment. */
-async function saveShot ($: EngineInterface) {
-  if (!shotKept.file) return
-  const script = [
-    // A step that fails ends the run with an error: left to go on, it would print a path nothing was written to.
-    "$ErrorActionPreference = 'Stop'",
-    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
-    "$dir = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'speedy-code'",
-    'New-Item -ItemType Directory -Force -Path $dir | Out-Null',
-    '$to = Join-Path $dir $env:SPEEDY_NAME',
-    'Copy-Item -LiteralPath $env:SPEEDY_SHOT -Destination $to -Force',
-    '$to'
-  ].join('; ')
-  const result = await $.process.run(
-    (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', script] : MAC.saveShot,
-    { env: { SPEEDY_SHOT: shotKept.file, SPEEDY_NAME: shotKept.name } }
-  ).catch(() => undefined)
-  const saved = result?.exitCode === 0 ? result.stdout.trim() : ''
-  if (!saved) {
-    $.ui.toast('speedy-code: no pude guardar la captura.')
-    return
-  }
-  await update($, shot, now => ({ ...now, saved }))
-}
-
-/** The capture's menu: it is on the clipboard, and a button saves it to the disk; saved, it says where. */
-async function shotMenu ($: EngineInterface, e: Drawn) {
-  const { Box, Button, Text } = glyphed($.ui.resolve(e))
-  const { size, saved } = await read($, shot)
-  return (
-    <Box flexDirection="column">
-      <Text>
-        <Text bold color="#51cf66">{' ✔ '}</Text>
-        <Text>{`Copiada al portapapeles${size ? ` (${size})` : ''}: `}</Text>
-        <Text dimColor>pegala con 🖼️ en el prompt, o donde quieras.</Text>
-      </Text>
-      {saved ? <Text><Text bold color="#51cf66">{' ✔ '}</Text><Text>{`Guardada en ${saved}`}</Text></Text> : null}
-      <Box flexDirection="row" marginTop={1} columnGap={2}>
-        <Button key="shot:save" plain onPress={() => { void saveShot($) }}>
-          <Text bold color="black" backgroundColor={SHOT_COLOR}>{' Guardar en disco '}</Text>
-        </Button>
-      </Box>
-    </Box>
-  )
+  const size = taken.size ? ` (${taken.size})` : ''
+  $.ui.toast(taken.isAttached
+    ? `speedy-code: captura${size} copiada al portapapeles y adjunta al prompt.`
+    : `speedy-code: captura${size} copiada al portapapeles; pegala en el prompt con 🖼️.`)
+  // Its preview, after the paste: the popup takes the keys as it comes up.
+  void runViewer($, 'view.ps1', file, '', undefined, `captura_${stampOf(new Date())}.png`)
 }
 
 /**
@@ -2469,7 +2465,7 @@ const EMOJI = new RegExp(`(${Object.keys(NERD_ICONS).join('|')})[\ufe0e\ufe0f]?`
 export function nerdText (text: string, gap = glyphGap) {
   // The close mark is thin and stays in its cell: it takes no cell more, only its color on the blank after it.
   return text
-    .replace(EMOJI, (_found, emoji: string) => emoji === '×' ? NERD_ICONS[emoji] : `${NERD_ICONS[emoji]}${gap}`)
+    .replace(EMOJI, (_found, emoji: string) => emoji === '×' ? NERD_ICONS[emoji] ?? emoji : `${NERD_ICONS[emoji] ?? emoji}${gap}`)
     .replace(/\uea76 /g, `\uea76${gap}`)
 }
 
@@ -3137,7 +3133,7 @@ async function copyFileToClipboard ($: EngineInterface, path: string) {
   const remote = remoteOf(path)
   // A folder of another machine is not brought here to be taken: 📥 brings it where it is pasted.
   if (remote && (await kindAt($, path)) === 'dir') {
-    await update($, explorer, now => ({ ...now, clip: path, clipKind: 'dir' }))
+    await update($, explorer, now => ({ ...now, clip: path, clipKind: 'dir' as const }))
     $.ui.toast(`speedy-code: la carpeta ${path.split('/').pop() || remote.host} de ${remote.host} está lista para pegar con 📥.`)
     return
   }
@@ -3152,7 +3148,7 @@ async function copyFileToClipboard ($: EngineInterface, path: string) {
   const name = path.split('/').pop() ?? path
   // 📥 pastes what was taken last: a file or a folder of this machine, or a file of another one.
   if (result?.stdout.trim() === 'copied') {
-    const clipKind = remote ? 'file' : (await kindAt($, path)) === 'dir' ? 'dir' : 'file'
+    const clipKind: 'file' | 'dir' = remote ? 'file' : (await kindAt($, path)) === 'dir' ? 'dir' : 'file'
     await update($, explorer, now => ({ ...now, clip: path, clipKind }))
   }
   if (remote) {
@@ -3319,7 +3315,7 @@ async function pasteInto ($: EngineInterface, path: string) {
   // Across machines it takes a while: it says it started.
   if (from || there) $.ui.toast(`speedy-code: ${isMove ? 'moviendo' : 'copiando'} ${name}…`)
   const remote = `${$.plugin.root}/hooks/remote.py`
-  const run = from && there
+  const run: { argv: string[]; env: Record<string, string> } = from && there
     ? { argv: [await python($), remote, 'paste'], env: { SPEEDY_HOST: from.host, SPEEDY_PATH: from.path, SPEEDY_TARGET: there.path, SPEEDY_VERB: verb } }
     : from
       ? { argv: [await python($), remote, 'pull'], env: { SPEEDY_HOST: from.host, SPEEDY_PATH: from.path, SPEEDY_TARGET: await nativePath($, target), SPEEDY_VERB: verb } }
@@ -4980,7 +4976,7 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
   // The settings above the tables are a table too: a name, what is in use, and what changes it.
   const NAME_WIDTH = 28
   const STATE_WIDTH = 27
-  const setting = (key: string, name: string, tint: string, state: string, isOn: boolean, actions: unknown, isLast = false) => (
+  const setting = (key: string, name: string, tint: string, state: string, isOn: boolean, actions: RenderChildren, isLast = false) => (
     <Box key={`bar-row:${key}`} flexDirection={narrow ? 'column' : 'row'} marginBottom={narrow || isLast ? 1 : 0}>
       <Box flexDirection="row" flexShrink={0}>
         <Box width={NAME_WIDTH} flexShrink={0}><Text bold color={tint}>{name}</Text></Box>
@@ -5483,6 +5479,8 @@ export const register: Register = on => {
       await update($, listening, () => 'off')
       await update($, heard, () => [])
     }
+    // Nor a capture: one waited for when the mod was reloaded has nobody left to end its hourglass.
+    await update($, isShooting, () => false)
     // The model in use, followed as it changes: see followModel.
     $.clock.every(1500, () => followModel($))
     // The images menu, kept in step with what is pasted while it is open: see followImages.
@@ -5502,7 +5500,7 @@ export const register: Register = on => {
     // What was chosen, on this session's state; and on each conversation that takes its place: see followSession.
     await restoreChoices($)
     sessionSeen = await $.session.id().catch(() => '')
-    $.clock.every(SESSION_FOLLOW_MS, () => followSession($))
+    $.clock.every(SESSION_FOLLOW_MS, () => followSession($).catch(() => undefined))
     // A first start, with nothing installed beside the code: the settings open on the setup tab.
     if (!(await $.fs.exists(await python($)).catch(() => false))) {
       await update($, settingsTab, () => 'setup')
@@ -5627,7 +5625,7 @@ export const register: Register = on => {
     hiddenGroups = groups.filter(group => !shown.has(group.name)).map(group => group.name)
     const drawn = (group: (typeof groups)[number]) => compact.has(group.name) && 'compactNode' in group ? group.compactNode : group.node
     // The cells the controls take as drawn, and the place after them while it still fits.
-    const taken = groups.filter(group => shown.has(group.name)).reduce((sum, group) => sum + (compact.has(group.name) && 'compactWidth' in group ? group.compactWidth : group.width), hiddenGroups.length > 0 ? MORE_WIDTH : 0)
+    const taken = groups.filter(group => shown.has(group.name)).reduce((sum, group) => sum + (compact.has(group.name) && 'compactWidth' in group ? group.compactWidth ?? group.width : group.width), hiddenGroups.length > 0 ? MORE_WIDTH : 0)
     const isPlaced = placeWidth > 0 && taken + placeWidth <= room
     terminalColumns = columns ?? terminalColumns
     const blank = footerBlank(columns, taken + (isPlaced ? placeWidth : 0) + (modes ? cells(modes) + 3 : 0))
@@ -5880,8 +5878,8 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'shot' ? 'Captura de pantalla' : 'Configuración'} `
-      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'shot' ? SHOT_COLOR : '#adb5bd'
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : 'Configuración'} `
+      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the
       // tree (drawn over it) and column-reverse puts it on top, pulled one row down onto the border:
@@ -5890,7 +5888,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column-reverse" width={width}>
           <Box flexDirection="column" width={width} borderStyle="single" borderColor={color} paddingX={1} paddingTop={1}>
-            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'shot' ? await shotMenu($, e) : await settingsMenu($, e, width, e.props.maxRows)}
+            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : await settingsMenu($, e, width, e.props.maxRows)}
           </Box>
           <Box flexDirection="row" width={width} marginBottom={-1}>
             <Box flexGrow={1} justifyContent="center">

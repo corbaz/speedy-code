@@ -13,12 +13,9 @@ export type Listening = 'off' | 'loading' | 'on'
 /** A phrase heard and not yet written into the prompt: its number and the quick model's preview. */
 export type Heard = { number: number; text: string }
 
-/** The capture 📸 last took: its size as `800x600`, empty when not told; where it was saved, empty while it was not. */
-export type Shot = { size: string; saved: string }
-
 /** A menu shown above the prompt: none, the voices, the microphones, the settings, the Claude models, the
- * more panel, the narrations kept (📎), the images pasted in this session (👁), or the capture just taken (📸). */
-export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode' | 'shot'
+ * more panel, the narrations kept (📎), or the images pasted in this session (👁). */
+export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode'
 
 /** A pasted image: its number, as `[Image #N]` names it, and its file; `stamp`, when the mod kept its
  * copy (`yy-mm-dd_hh-mm-ss`), for the mod's own copies. */
@@ -70,6 +67,9 @@ export type Explorer = { drives: string[]; drive: string; open: string[]; listed
  * shows, and the keys of the folders closed by hand in the tree it draws. `cleared` on the explorer counts
  * the times the filter was cleared: each one empties the field. `isPaused`: its search was stopped by hand. */
 export type ExplorerFilter = { pattern: string; paths: string[]; seen: number; isBusy: boolean; isCut: boolean; closed: string[]; isPaused?: boolean }
+
+/** The mod's own, by another name: inside 'claude-code' the bare name is the engine's own type. */
+export type FooterMode = PermissionMode
 
 declare module 'claude-code' {
   interface PluginState {
@@ -124,8 +124,6 @@ declare module 'claude-code' {
       isPolishing: boolean
       /** Whether 📸 is waiting for a capture to be taken on the screen. */
       isShooting: boolean
-      /** The capture last taken: its size (`800x600`; empty: not told) and where it was saved (empty: not saved). */
-      shot: Shot
       /** The microphones connected, as the system names them. */
       mics: string[]
       /** The conversations kept for the session's folder, newest first, as their menu lists them. */
@@ -133,7 +131,15 @@ declare module 'claude-code' {
       /** True while the conversations' menu is open and its list is still being read. */
       isLoadingSessions: boolean
       /** The permission mode in force, read from the line under the prompt. */
-      permissionMode: PermissionMode
+      permissionMode: FooterMode
+      /** The narrations kept, newest first, as the 📎 menu lists them. */
+      clips: HistoryClip[]
+      /** The kept narration playing from the 📎 menu: its path; empty when none. */
+      clipNow: string
+      /** The images the mod keeps, newest first, as the 👁 menu lists them. */
+      pastedImages: PastedImage[]
+      /** The image numbers the draft names, in order: a chip each above the prompt. */
+      draftIds: number[]
       /** The size, in points, the terminal's font was last set to from here; 0 while it never was. */
       fontSize: number
       /** The font the terminal was last set to from here. */
