@@ -15,6 +15,7 @@ From left to right:
 | 📥 | Pastes the clipboard's text at the cursor |
 | 🖼️ | Pastes the clipboard's image (the system presses Alt+V on Windows, Ctrl+V on macOS, for you) |
 | 👁️ | The image history: the mod keeps a copy of each pasted image in `%LOCALAPPDATA%\speedy-code\images`, the newest 15. Each row has 👁️, which opens it in a framed popup in the middle of the screen (its own proportions, up to 80% of the screen, never enlarged; its ✕ or Esc closes it and leaves the menu open), and 🖼️, which puts it in the prompt again: an image of this session, which Claude already has, by writing its `[Image #N]`, so no new number is taken; one of another session by pasting it (through the clipboard and Alt+V), when Claude Code gives it a new number. 🗑️ deletes the mod's copies only, never Claude Code's files |
+| 📸 | Takes a capture of the screen with the system's own tool: Windows' snipping bar, macOS' `screencapture`. Every screen is offered, so you go to the one you want and mark a rectangle or a window; Escape takes nothing. The image is left on the clipboard (🖼️ pastes it in the prompt), and a menu says so and offers **Guardar en disco**, which saves it as `captura_<date>_<time>.png` in `Pictures\speedy-code` and says where. The button shows ⏳ while it waits |
 | 🗑️ | Clears the draft |
 | │ *Model* · *effort* ▾ | Opens the model menu (see below); a bar sets it apart from the tools |
 | 🗣 *Voice* · *LANG* ▾ | Opens the voice menu |
@@ -67,8 +68,8 @@ The popups (the viewer, the player and its Resumen, the image, the dialogs of �
 
 ## A narrow terminal
 
-The footer keeps the tools (📋 📥 🖼️ 🖋️ ⏎ 🗑️), the model, the voice and ✕; short of room, the model
-goes short (`Opus ▾`) and then the voice (`🗣 ES ▾`); narrower still, the voice, 🗑️, 🖼️, 📋 and 🖋️
+The footer keeps the tools (📋 📥 🖼️ 🖋️ ⏎ 📸 🗑️), the model, the voice and ✕; short of room, the model
+goes short (`Opus ▾`) and then the voice (`🗣 ES ▾`); narrower still, the voice, 📸 and 🗑️, 🖼️, 📋 and 🖋️
 give way, so ⋯ and ✕ are always on screen. What does not fit goes in this order: the
 networks first, then the narrator's controls, the microphone, 🔄 and ⚙️; a ⋯ appears. Click ⋯ for a
 panel above the prompt: the session (context, time, cost) and the limits, then the networks and the

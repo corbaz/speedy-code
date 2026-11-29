@@ -13,9 +13,12 @@ export type Listening = 'off' | 'loading' | 'on'
 /** A phrase heard and not yet written into the prompt: its number and the quick model's preview. */
 export type Heard = { number: number; text: string }
 
+/** The capture 📸 last took: its size as `800x600`, empty when not told; where it was saved, empty while it was not. */
+export type Shot = { size: string; saved: string }
+
 /** A menu shown above the prompt: none, the voices, the microphones, the settings, the Claude models, the
- * more panel, the narrations kept (📎), or the images pasted in this session (👁). */
-export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode'
+ * more panel, the narrations kept (📎), the images pasted in this session (👁), or the capture just taken (📸). */
+export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode' | 'shot'
 
 /** A pasted image: its number, as `[Image #N]` names it, and its file; `stamp`, when the mod kept its
  * copy (`yy-mm-dd_hh-mm-ss`), for the mod's own copies. */
@@ -119,6 +122,10 @@ declare module 'claude-code' {
       barOrder: Shaped<BarPart[]>
       /** Whether the wand is cleaning the prompt up with Groq. */
       isPolishing: boolean
+      /** Whether 📸 is waiting for a capture to be taken on the screen. */
+      isShooting: boolean
+      /** The capture last taken: its size (`800x600`; empty: not told) and where it was saved (empty: not saved). */
+      shot: Shot
       /** The microphones connected, as the system names them. */
       mics: string[]
       /** The conversations kept for the session's folder, newest first, as their menu lists them. */

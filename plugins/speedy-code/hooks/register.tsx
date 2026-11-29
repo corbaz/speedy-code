@@ -4,7 +4,7 @@ import type { EngineInterface, FsEntry, Register } from 'claude-code'
 /** What a render hook hands `$.ui.resolve`: a pane's or the band's. */
 type Drawn = Parameters<EngineInterface['ui']['resolve']>[0]
 
-import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
+import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Shot, Socials, Speech, Voice } from '../types'
 
 const PANE = 'speedy-code'
 const MIC_PANE = 'speedy-code-mic'
@@ -107,6 +107,20 @@ export const MAC = {
     'qlmanage -p "$SPEEDY_IMAGE" >/dev/null 2>&1 & viewer=$!',
     'while kill -0 $viewer 2>/dev/null; do echo .; sleep 0.1; done'
   ].join('\n')],
+  /**
+   * 📸: macOS' own capture, the pointer a cross on every screen (a rectangle dragged, or Space and a click
+   * for a window); Escape takes nothing. The PNG is kept in SPEEDY_SHOT and put on the clipboard.
+   */
+  shot: ['/bin/sh', '-c', [
+    'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"',
+    'screencapture -i -x "$SPEEDY_SHOT" 2>/dev/null',
+    '[ -s "$SPEEDY_SHOT" ] || { echo none; exit 0; }',
+    'osascript -e \'on run argv\' -e \'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\' -e \'end run\' "$SPEEDY_SHOT" >/dev/null 2>&1',
+    'size=$(sips -g pixelWidth -g pixelHeight "$SPEEDY_SHOT" 2>/dev/null | awk \'/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { if (w && h) print w "x" h }\')',
+    'echo "shot $size"'
+  ].join('\n')],
+  /** The capture kept, copied to the person's pictures under the name given: it says where. */
+  saveShot: ['/bin/sh', '-c', 'dir="$HOME/Pictures/speedy-code"; mkdir -p "$dir" && cp -f "$SPEEDY_SHOT" "$dir/$SPEEDY_NAME" && echo "$dir/$SPEEDY_NAME"'],
   /** Whether the mod's Python has pywebview, which the popups are drawn with: it exits 0 when it does. */
   hasPopup: (python: string) => [python, '-c', 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("webview") else 1)']
 }
@@ -303,6 +317,12 @@ const listening = atom({ plugin: 'speedy-code', key: 'listening' } as const, 'of
 const mics = atom({ plugin: 'speedy-code', key: 'mics' } as const, [] as string[])
 const heard = atom({ plugin: 'speedy-code', key: 'heard' } as const, [] as Heard[])
 const isPolishing = atom({ plugin: 'speedy-code', key: 'isPolishing' } as const, false)
+/** Whether 📸 is waiting for a capture to be taken on the screen. */
+const isShooting = atom({ plugin: 'speedy-code', key: 'isShooting' } as const, false)
+/** The capture last taken, as its menu tells it. */
+const shot = atom({ plugin: 'speedy-code', key: 'shot' } as const, { size: '', saved: '' } as Shot)
+/** The capture's color: its control with Nerd Fonts, and its menu. */
+const SHOT_COLOR = '#ffa8a8'
 const menu = atom({ plugin: 'speedy-code', key: 'menu' } as const, '' as Menu)
 const clips = atom({ plugin: 'speedy-code', key: 'clips' } as const, [] as HistoryClip[])
 const sessionRows = atom({ plugin: 'speedy-code', key: 'sessionRows' } as const, [] as SessionRow[])
@@ -2015,6 +2035,93 @@ async function pasteImage ($: EngineInterface) {
   else if (said !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
 }
 
+/** The capture kept: its file under the mod's own folder, and the name it is saved under, by when it was taken. */
+let shotKept = { file: '', name: '' }
+/** How long 📸 waits on Windows for the capture, in seconds: the person goes to the screen wanted first. */
+const SHOT_WAIT = 60
+
+/**
+ * 📸: a capture taken with the system's own tool, which lets the person go to the screen wanted and mark
+ * what to take, and leaves the image on the clipboard: Windows' snipping bar (shot.ps1), macOS'
+ * screencapture. Once taken its menu opens: it says so and offers to save it to the disk. Nothing taken
+ * (Escape): it says so and no more.
+ */
+async function takeShot ($: EngineInterface) {
+  if (await read($, isShooting)) {
+    $.ui.toast('speedy-code: ya espero una captura: marcala en la pantalla, o Escape para dejarla.')
+    return
+  }
+  // The menu of the capture before goes: it is not what is on the clipboard any more.
+  await closeMenu($, 'shot')
+  const isWindows = (await osNow($)) === 'windows'
+  const file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shot.png`)
+  await update($, isShooting, () => true)
+  const result = await $.process.run(
+    isWindows
+      ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/shot.ps1`]
+      : MAC.shot,
+    // macOS' capture ends by itself, taken or left; Windows' bar tells nobody, so shot.ps1 waits this long.
+    { env: { SPEEDY_SHOT: file, SPEEDY_WAIT: String(SHOT_WAIT) }, timeoutMs: isWindows ? (SHOT_WAIT + 15) * 1000 : 300000 }
+  ).catch(() => undefined)
+  await update($, isShooting, () => false)
+  const said = result?.stdout.trim() ?? ''
+  if (said === 'none') {
+    $.ui.toast('speedy-code: no se tomó ninguna captura.')
+    return
+  }
+  if (!/^shot\b/.test(said)) {
+    $.ui.toast(`speedy-code: no pude tomar la captura${said.startsWith('error ') ? `: ${said.slice(6)}` : '.'}`)
+    return
+  }
+  shotKept = { file, name: `captura_${stampOf(new Date())}.png` }
+  await update($, shot, () => ({ size: said.slice(4).trim(), saved: '' }))
+  await openMenu($, 'shot')
+}
+
+/** Guardar en disco: the capture kept goes to the person's pictures, in `speedy-code`, named by its moment. */
+async function saveShot ($: EngineInterface) {
+  if (!shotKept.file) return
+  const script = [
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    "$dir = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'speedy-code'",
+    'New-Item -ItemType Directory -Force -Path $dir | Out-Null',
+    '$to = Join-Path $dir $env:SPEEDY_NAME',
+    'Copy-Item -LiteralPath $env:SPEEDY_SHOT -Destination $to -Force',
+    '$to'
+  ].join('; ')
+  const result = await $.process.run(
+    (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', script] : MAC.saveShot,
+    { env: { SPEEDY_SHOT: shotKept.file, SPEEDY_NAME: shotKept.name } }
+  ).catch(() => undefined)
+  const saved = result?.exitCode === 0 ? result.stdout.trim() : ''
+  if (!saved) {
+    $.ui.toast('speedy-code: no pude guardar la captura.')
+    return
+  }
+  await update($, shot, now => ({ ...now, saved }))
+}
+
+/** The capture's menu: it is on the clipboard, and a button saves it to the disk; saved, it says where. */
+async function shotMenu ($: EngineInterface, e: Drawn) {
+  const { Box, Button, Text } = glyphed($.ui.resolve(e))
+  const { size, saved } = await read($, shot)
+  return (
+    <Box flexDirection="column">
+      <Text>
+        <Text bold color="#51cf66">{' ✔ '}</Text>
+        <Text>{`Copiada al portapapeles${size ? ` (${size})` : ''}: `}</Text>
+        <Text dimColor>pegala con 🖼️ en el prompt, o donde quieras.</Text>
+      </Text>
+      {saved ? <Text><Text bold color="#51cf66">{' ✔ '}</Text><Text>{`Guardada en ${saved}`}</Text></Text> : null}
+      <Box flexDirection="row" marginTop={1} columnGap={2}>
+        <Button key="shot:save" plain onPress={() => { void saveShot($) }}>
+          <Text bold color="black" backgroundColor={SHOT_COLOR}>{' Guardar en disco '}</Text>
+        </Button>
+      </Box>
+    </Box>
+  )
+}
+
 /**
  * The send button: Windows presses Enter, so the prompt goes as when the person presses it. A
  * prompt the mod submitted would not bring its pasted images nor its @ mentions along.
@@ -2313,6 +2420,7 @@ export const NERD_ICONS: Readonly<Record<string, string>> = {
   '🖼': '\uf03e', // fa-image
   '👁': '\uf06e', // fa-eye
   '🗑': '\uf1f8', // fa-trash
+  '📸': '\uf030', // fa-camera
   '🗣': '\uf075', // fa-comment
   '🗜': '\ued4d', // fa-down_left_and_up_right_to_center
   '🔊': '\uf028', // fa-volume_high
@@ -2410,6 +2518,7 @@ const NERD_COLORS: Readonly<Record<string, string>> = {
   'speedy:copy': '#74c0fc',
   'speedy:paste': '#63e6be',
   'speedy:image': '#b197fc',
+  'speedy:shot': SHOT_COLOR,
   'speedy:clear': '#ff8787',
   'speedy:reload': '#4dabf7',
   'speedy:settings': '#ced4da'
@@ -4288,7 +4397,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const chosen = await read($, picks)
   const active = chosen.active ?? DEFAULT_LANG
   const voice = chosen[active] ?? DEFAULT_PICKS[DEFAULT_LANG] ?? ''
-  const [enabled, now, listen, polishing] = [await read($, isEnabled), await read($, speech), await read($, listening), await read($, isPolishing)]
+  const [enabled, now, listen, polishing, shooting] = [await read($, isEnabled), await read($, speech), await read($, listening), await read($, isPolishing), await read($, isShooting)]
   // The networks with a user name set, in SOCIALS' order.
   const users = await read($, socials)
   const linked = linkedAccounts(users)
@@ -4352,6 +4461,8 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
     { group: 'send', key: 'speedy:new', footer: ' + ', panel: ' + conversación nueva ', color: '#51cf66', tip: 'conversación nueva' },
     { group: 'send', key: 'speedy:sessions', footer: ' ☰ ', panel: ' ☰ conversaciones ', color: SESSIONS_COLOR, tip: 'conversaciones' },
+    // At the left of 🗑️, in its group: the hourglass while a capture is waited for.
+    { group: 'clear', key: 'speedy:shot', footer: shooting ? ' ⏳ ' : ' 📸 ', panel: shooting ? ' ⏳ capturando ' : ' 📸 captura ', color: '#adb5bd', tip: shooting ? 'capturando…' : 'captura de pantalla' },
     { group: 'clear', key: 'speedy:clear', footer: ' 🗑️ ', panel: ' 🗑️ borrar ', color: '#adb5bd', tip: 'borrar el prompt' },
     { group: 'narrator', key: 'speedy:switch', footer: ` ${enabled ? '🔊' : '🔇'} `, panel: enabled ? ' 🔊 narrador ' : ' 🔇 narrador apagado ', color: enabled ? '#51cf66' : '#868e96', tip: enabled ? 'apagar el narrador' : 'encender el narrador' },
     { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} leer de nuevo `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'leer de nuevo' },
@@ -5736,6 +5847,8 @@ export const register: Register = on => {
       else await startConversation($, '')
     } else if (e.element === 'speedy:image') {
       await pasteImage($)
+    } else if (e.element === 'speedy:shot') {
+      void takeShot($)
     } else if (e.element === 'speedy:clear') {
       await $.prompt.fill({ text: '', mode: 'replace' })
     } else if (e.element === 'speedy:mics') {
@@ -5765,8 +5878,8 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : 'Configuración'} `
-      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : '#adb5bd'
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'shot' ? 'Captura de pantalla' : 'Configuración'} `
+      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'shot' ? SHOT_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the
       // tree (drawn over it) and column-reverse puts it on top, pulled one row down onto the border:
@@ -5775,7 +5888,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column-reverse" width={width}>
           <Box flexDirection="column" width={width} borderStyle="single" borderColor={color} paddingX={1} paddingTop={1}>
-            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : await settingsMenu($, e, width, e.props.maxRows)}
+            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'shot' ? await shotMenu($, e) : await settingsMenu($, e, width, e.props.maxRows)}
           </Box>
           <Box flexDirection="row" width={width} marginBottom={-1}>
             <Box flexGrow={1} justifyContent="center">

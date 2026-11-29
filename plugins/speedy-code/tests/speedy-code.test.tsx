@@ -17,6 +17,8 @@ const CODE_MODE = { on: false, ran: [] as string[] }
 const FILES = { copied: [] as string[], trashed: [] as string[], renamed: [] as string[], made: [] as string[] }
 /** What the explorer's paste.py was asked, and what it says. */
 const PASTE = { ran: [] as string[], says: 'done' }
+/** What 📸 was asked: the captures taken (where each is kept) and those saved, and what the capture says. */
+const SHOT = { taken: [] as string[], saved: [] as string[], says: 'shot 800x600' }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
@@ -281,6 +283,15 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (e.argv.some(arg => arg.includes('SetFileDropList'))) {
       FILES.copied.push(e.init?.env?.SPEEDY_FILE ?? '')
       return { value: { exitCode: 0, stdout: 'copied\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // 📸: shot.ps1 on Windows, screencapture on macOS, takes the capture; another run copies it to the pictures.
+    if (e.argv.some(arg => arg.endsWith('shot.ps1') || arg.includes('screencapture'))) {
+      SHOT.taken.push(`${e.argv.some(arg => arg.endsWith('shot.ps1')) ? 'windows' : 'mac'} ${e.init?.env?.SPEEDY_SHOT ?? ''}`)
+      return { value: { exitCode: 0, stdout: `${SHOT.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (e.argv.some(arg => arg.includes('MyPictures') || arg.includes('Pictures/speedy-code'))) {
+      SHOT.saved.push(`${e.init?.env?.SPEEDY_SHOT ?? ''} -> ${e.init?.env?.SPEEDY_NAME ?? ''}`)
+      return { value: { exitCode: 0, stdout: `${system === 'mac' ? '/Users/test/Pictures/speedy-code/' : 'C:\\Users\\test\\Pictures\\speedy-code\\'}${e.init?.env?.SPEEDY_NAME ?? ''}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.endsWith('paste.py'))) {
       PASTE.ran.push(`${e.init?.env?.SPEEDY_VERB ?? ''} ${e.init?.env?.SPEEDY_FILE ?? ''} -> ${e.init?.env?.SPEEDY_TARGET ?? ''}`)
@@ -1900,7 +1911,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   expect(await has(ui, 'speedy:socials')).toBe(true)
   expect(await has(ui, 'speedy:more')).toBe(false)
   await ui.unmount()
-  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 70, rows: 30 } })
+  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 74, rows: 30 } })
   for (const key of ['speedy:copy', 'speedy:send', 'speedy:model', 'speedy:voice', 'speedy:exit', 'speedy:more']) expect(await has(narrow, key)).toBe(true)
   for (const key of ['speedy:socials', 'speedy:reload', 'speedy:mic']) expect(await has(narrow, key)).toBe(false)
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })
@@ -2545,6 +2556,54 @@ test('a session starts with Nerd Fonts glyphs whenever a Nerd Font is installed,
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await w.clock.settle()
   expect(JSON.parse(w.files.at(-1) ?? '{}').icons).toBe('nerd')
+})
+
+test('📸 stands at the left of 🗑️: it takes a capture with Windows’ own bar, says it is on the clipboard, and saves it to the disk when asked', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.taken.length = 0
+  SHOT.saved.length = 0
+  SHOT.says = 'shot 800x600'
+  TOASTS.length = 0
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
+  expect(controls.indexOf('speedy:shot')).toBeGreaterThan(-1)
+  expect(controls.indexOf('speedy:clear')).toBe(controls.indexOf('speedy:shot') + 1)
+  expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
+  await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+  await w.clock.advance(200)
+  // Kept under the mod's own folder, so it can be saved whatever the clipboard holds by then.
+  expect(SHOT.taken).toEqual(['windows C:\\Users\\test\\speedy-code\\shot.png'])
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /Copiada al portapapeles \(800x600\)/ })).toBeDefined()
+  expect(SHOT.saved).toEqual([])
+  await band.press({ key: 'shot:save' })
+  await w.clock.advance(200)
+  expect(SHOT.saved.length).toBe(1)
+  expect(SHOT.saved[0]).toMatch(/^C:\\Users\\test\\speedy-code\\shot\.png -> captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
+  expect(await band.find({ type: 'Text', text: /Guardada en C:\\Users\\test\\Pictures\\speedy-code\\captura_/ })).toBeDefined()
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the capture is screencapture’s', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.taken.length = 0
+  SHOT.says = 'none'
+  TOASTS.length = 0
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'mac')
+  await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+  await w.clock.advance(200)
+  expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png'])
+  expect(TOASTS).toContain('speedy-code: no se tomó ninguna captura.')
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeUndefined()
+  await band.unmount()
+  SHOT.says = 'shot 800x600'
+  await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+  await w.clock.advance(200)
+  const menu = await $.ui.mount(BAND)
+  expect(await menu.find({ type: 'Text', text: /Copiada al portapapeles \(800x600\)/ })).toBeDefined()
+  await menu.unmount()
+  await ui.unmount()
 })
 
 test('another conversation keeps what was chosen: the narrator on, the Nerd Fonts glyphs, the voice', { timeoutMs: 30000 }, async ($, on) => {
