@@ -18,7 +18,7 @@ const FILES = { copied: [] as string[], trashed: [] as string[], renamed: [] as 
 /** What the explorer's paste.py was asked, and what it says. */
 const PASTE = { ran: [] as string[], says: 'done' }
 /** What 📸 was asked: the captures taken (where each is kept) and those saved, and what the capture says. */
-const SHOT = { taken: [] as string[], saved: [] as string[], says: 'shot 800x600' }
+const SHOT = { taken: [] as string[], saved: [] as string[], says: 'shot 800x600', saveFails: false, script: '' }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
@@ -290,6 +290,9 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       return { value: { exitCode: 0, stdout: `${SHOT.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.includes('MyPictures') || arg.includes('Pictures/speedy-code'))) {
+      SHOT.script = e.argv.at(-1) ?? ''
+      // A save that fails (the pictures cannot be written, the capture kept is gone): the run ends with an error.
+      if (SHOT.saveFails) return { value: { exitCode: 1, stdout: '', stderr: 'Copy-Item : Access denied', isStdoutTruncated: false, isStderrTruncated: false } }
       SHOT.saved.push(`${e.init?.env?.SPEEDY_SHOT ?? ''} -> ${e.init?.env?.SPEEDY_NAME ?? ''}`)
       return { value: { exitCode: 0, stdout: `${system === 'mac' ? '/Users/test/Pictures/speedy-code/' : 'C:\\Users\\test\\Pictures\\speedy-code\\'}${e.init?.env?.SPEEDY_NAME ?? ''}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -2583,6 +2586,28 @@ test('📸 stands at the left of 🗑️: it takes a capture with Windows’ own
   expect(await band.find({ type: 'Text', text: /Guardada en C:\\Users\\test\\Pictures\\speedy-code\\captura_/ })).toBeDefined()
   await band.unmount()
   await ui.unmount()
+})
+
+test('📸 → Guardar en disco that fails says so and names no path: on Windows a step that fails ends the run', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.says = 'shot 800x600'
+  SHOT.saveFails = true
+  TOASTS.length = 0
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(200)
+    const band = await $.ui.mount(BAND)
+    await band.press({ key: 'shot:save' })
+    await w.clock.advance(200)
+    // New-Item and Copy-Item only warn by themselves: the script would go on and print the path.
+    expect(SHOT.script).toContain("$ErrorActionPreference = 'Stop'")
+    expect(TOASTS).toContain('speedy-code: no pude guardar la captura.')
+    expect(await band.find({ type: 'Text', text: /Guardada en/ })).toBeUndefined()
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    SHOT.saveFails = false
+  }
 })
 
 test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the capture is screencapture’s', { timeoutMs: 30000 }, async ($, on) => {

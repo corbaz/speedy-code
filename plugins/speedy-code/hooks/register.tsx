@@ -2082,6 +2082,8 @@ async function takeShot ($: EngineInterface) {
 async function saveShot ($: EngineInterface) {
   if (!shotKept.file) return
   const script = [
+    // A step that fails ends the run with an error: left to go on, it would print a path nothing was written to.
+    "$ErrorActionPreference = 'Stop'",
     '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
     "$dir = Join-Path ([Environment]::GetFolderPath('MyPictures')) 'speedy-code'",
     'New-Item -ItemType Directory -Force -Path $dir | Out-Null',
