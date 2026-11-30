@@ -9,8 +9,8 @@ type Drawn = Parameters<EngineInterface['ui']['resolve']>[0]
 
 import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
 
-const PANE = 'speedy-code'
-const MIC_PANE = 'speedy-code-mic'
+/** The program this mod runs in, as its popups sign themselves on their bottom line. */
+const APP_NAME = 'Claude Code'
 const DEFAULT_LANG = 'es'
 const DEFAULT_PICKS: Picks = { es: 'es-AR-ElenaNeural' }
 /** How fast the voice speaks, as a multiple of its own pace. */
@@ -237,10 +237,6 @@ const LANGUAGES: ReadonlyArray<readonly [string, string, string, string]> = [
 const CODES = new Set(LANGUAGES.map(([code]) => code))
 /** A language tab: the longest label (`Portugués ●`) and a space either side. */
 const TAB_WIDTH = 14
-/** Columns a footer control takes: its two-column glyph and one on either side. */
-const CONTROL_WIDTH = 4
-/** Columns the play button takes: its one-column glyph and one on either side. */
-const PLAY_WIDTH = 3
 /** A footer control that does nothing now. */
 const DISABLED = '#495057'
 /** The microphone: off, loading the model, writing what is said. An emoji takes no color, so the
@@ -1738,7 +1734,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
+      env: { SPEEDY_APP: APP_NAME, SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -2001,14 +1997,14 @@ async function restoreChoices ($: EngineInterface) {
 /**
  * A /clear or a resume goes on in this process under another session id, with an empty state and no
  * session.start: the icons would be the emojis again and the narrator off. Noticed by the id, the choices
- * are laid on the new session, and what a switch says is read again.
+ * are laid on the new session, and what a switch says is read again. It says whether it laid them on.
  */
 async function followSession ($: EngineInterface) {
   const id = await $.session.id().catch(() => '')
-  if (!id || id === sessionSeen || isRestoring) return
+  if (!id || id === sessionSeen || isRestoring) return false
   if (sessionSeen === '') {
     sessionSeen = id
-    return
+    return false
   }
   isRestoring = true
   try {
@@ -2019,6 +2015,7 @@ async function followSession ($: EngineInterface) {
     void switchStatusLine($, 'status')
     void switchCodeMode($, 'status')
     $.ui.invalidate('ui.render')
+    return true
   } catch (error) {
     // A few looks more, and then it is left as it is, said once where a developer reads.
     restoreFails += 1
@@ -2030,6 +2027,16 @@ async function followSession ($: EngineInterface) {
   } finally {
     isRestoring = false
   }
+  return false
+}
+
+/** The explorer on the session's folder, opened again if it was closed: its state is the session's too. */
+async function reshowExplorer ($: EngineInterface) {
+  if (!isInteractive) return
+  const root = await $.session.root().catch(() => '')
+  if (root) rootSeen = root
+  void followPlace($)
+  await showExplorer($, root).catch(() => undefined)
 }
 
 /** Changes the icon set, kept for the next sessions, and draws the footer again with it. */
@@ -2080,6 +2087,8 @@ async function pasteImage ($: EngineInterface) {
   else if (said !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
 }
 
+/** Whether a capture is under way: the state's `isShooting` says so to the footer a moment later. */
+let isTakingShot = false
 /** How long 📸 waits on Windows for the capture, in seconds: the person goes to the screen wanted first. */
 const SHOT_WAIT = 60
 
@@ -2098,10 +2107,12 @@ export function shotSaid (said: string): { kind: 'shot'; size: string; isAttache
  * the disk. Nothing taken (Escape): it says so and no more.
  */
 async function takeShot ($: EngineInterface) {
-  if (await read($, isShooting)) {
+  // Known here at once, before anything is waited for: two presses in a row do not both start one.
+  if (isTakingShot) {
     $.ui.toast('speedy-code: ya espero una captura: marcala en la pantalla, o Escape para dejarla.')
     return
   }
+  isTakingShot = true
   // The preview of the capture before goes: its Guardar would save the file this capture writes over.
   capturePopup?.abort()
   await update($, isShooting, () => true)
@@ -2115,13 +2126,15 @@ async function takeShot ($: EngineInterface) {
         ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/shot.ps1`]
         : MAC.shot,
       // macOS' capture ends by itself, taken or left; Windows' bar tells nobody, so shot.ps1 waits this long.
-      { env: { SPEEDY_SHOT: file, SPEEDY_WAIT: String(SHOT_WAIT), SPEEDY_ATTACH: '1' }, timeoutMs: isWindows ? (SHOT_WAIT + 15) * 1000 : 300000 }
+      // shot.ps1 is told how long to wait and to paste; macOS' own script pastes by itself and waits for nobody.
+      { env: isWindows ? { SPEEDY_SHOT: file, SPEEDY_WAIT: String(SHOT_WAIT), SPEEDY_ATTACH: '1' } : { SPEEDY_SHOT: file }, timeoutMs: isWindows ? (SHOT_WAIT + 15) * 1000 : 300000 }
     )
     said = result.stdout
   } catch {
     said = ''
   } finally {
     // Whatever happened, the hourglass ends with the wait.
+    isTakingShot = false
     await update($, isShooting, () => false)
   }
   const taken = shotSaid(said)
@@ -3123,31 +3136,6 @@ async function scrollExplorer ($: EngineInterface, by: number, bodyRows: number)
   if (top !== state.top) await update($, explorer, now => ({ ...now, top }))
 }
 
-/** The files the explorer opens in the viewer when pressed: text, PDF and pictures. */
-const VIEWABLE_EXTENSIONS = new Set([
-  // Text and code, shown selectable.
-  'txt', 'sh', 'bat', 'ps1', 'ts', 'tsx', 'js', 'jsx', 'cjs', 'mjs', 'json', 'lock', 'ini', 'po', 'poe', 'd', 'css', 'scss', 'less',
-  // Drawn, with a switch to their source.
-  'md', 'markdown', 'html', 'htm', 'svg',
-  // Pictures and documents.
-  'pdf', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'tif', 'tiff', 'xls', 'xlsx', 'xlsm', 'doc', 'docx',
-  // Sound and video, played.
-  'mp3', 'mpa', 'mp2', 'wav', 'm4a', 'aac', 'wma', 'ogg', 'oga', 'opus', 'flac', 'aif', 'aiff', 'mid', 'midi',
-  'mp4', 'm4v', 'mov', 'avi', 'wmv', 'mkv', 'webm', 'mpg', 'mpeg', '3gp',
-  // More text: settings, data, logs and leftovers.
-  'yaml', 'yml', 'toml', 'xml', 'csv', 'tsv', 'cfg', 'conf', 'env', 'jsonl', 'log', 'tmp', 'bak',
-  // Databases, shortcuts and binaries, described.
-  'sqlite', 'sqlite3', 'db', 'db3', 'lnk', 'url', 'sys', 'crx'
-])
-const VIEWABLE_NAMES = new Set(['.gitignore', '.ds_store'])
-
-/** Whether the explorer opens a file of this name in the viewer. */
-export function isViewable (name: string) {
-  // Every file: the kinds it knows it draws (VIEWABLE_EXTENSIONS, VIEWABLE_NAMES), any other it reads as
-  // text when it is text (.py, .pem) and describes when it is not (an .exe, a zip's entries).
-  return name.length > 0
-}
-
 /** A file of the tree to the clipboard as a file, to paste in Explorer or Finder; it says whether it went. */
 async function copyFileToClipboard ($: EngineInterface, path: string) {
   // A file of another machine: its copy here goes to the clipboard, and its path there into the prompt.
@@ -3259,7 +3247,7 @@ async function showDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'past
   const isWindows = (await osNow($)) === 'windows'
   // A rename with `into`: the new name of what 📥 pastes there, its fields at `offered`. A paste with `offered`
   // shows that name; `isCopyOnly`, into the folder it is in, asks Copiar alone.
-  const env = { SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '' }
+  const env = { SPEEDY_APP: APP_NAME, SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '' }
   const said = (stdout: string | undefined) => (stdout ?? '').split(/\r?\n/).map(line => line.trim()).find(Boolean)
   // macOS: dialog.py's popup, drawn as dialog.ps1's. With no pywebview it says nothing, and macOS's own dialog asks.
   if (!isWindows) {
@@ -5521,7 +5509,8 @@ export const register: Register = on => {
     // What was chosen, on this session's state; and on each conversation that takes its place: see followSession.
     await restoreChoices($)
     sessionSeen = await $.session.id().catch(() => '')
-    $.clock.every(SESSION_FOLLOW_MS, () => followSession($).catch(() => undefined))
+    // A conversation taken up from /resume's own list ends no command the mod sees: the explorer goes with it here.
+    $.clock.every(SESSION_FOLLOW_MS, () => followSession($).then(isLaid => isLaid ? reshowExplorer($) : undefined).catch(() => undefined))
     // A first start, with nothing installed beside the code: the settings open on the setup tab.
     if (!(await $.fs.exists(await python($)).catch(() => false))) {
       await update($, settingsTab, () => 'setup')
@@ -5555,12 +5544,7 @@ export const register: Register = on => {
       // A command run with no arguments has none to hand on: next() takes it with empty ones.
       const result = await next({ ...e, args: e.args ?? '' })
       await followSession($).catch(() => undefined)
-      if (isInteractive) {
-        const root = await $.session.root().catch(() => '')
-        if (root) rootSeen = root
-        void followPlace($)
-        await showExplorer($, root).catch(() => undefined)
-      }
+      await reshowExplorer($)
       return result
     })
   }
@@ -5679,7 +5663,7 @@ export const register: Register = on => {
   on('classic.Stop', async (_, e, next) => { modeSaid(e.permission_mode); return next(e) })
 
   // The line under the prompt names the permission mode as it is left: read there, and left as it is.
-  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+  on('ui.render', { component: 'PromptHint' }, async (_, e, next) => {
     // Drawing writes no state: what is known is kept here, and followMode hands it to the footer.
     modeKnown = modeAfterHint(modeKnown, e.props.hint)
     return next(e)
@@ -5955,8 +5939,6 @@ export const register: Register = on => {
   })
 
   // The menus, in their panes.
-  on('ui.render', { component: 'Pane', requestId: MIC_PANE }, ($, e) => micMenu($, e))
-  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => voiceMenu($, e))
   on('ui.render', { component: 'Pane', requestId: EXPLORER_PANE }, ($, e) => {
     // Docked, it takes its body and the border beside the transcript from the footer's width.
     followDock($, e.props.placement === 'dock' ? e.props.bodyColumns + 1 : 0)

@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, isViewable, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -120,13 +120,14 @@ test('guessLanguage tells the language by its common words', () => {
   expect(guessLanguage('ok')).toBe('')
 })
 
-test('the pane draws the tabs and the voices of the open language', async ($, on) => {
+test('the voices’ menu draws the tabs and the voices of the open language', async ($, on) => {
   holdState(on, {
+    menu: { value: 'voices', version: 1 },
     voices: { value: { shape: 'voices-1', value: VOICES }, version: 1 },
     picks: { value: { shape: 'picks-1', value: { es: 'es-CO-GonzaloNeural', active: 'es' } }, version: 1 },
     tab: { value: 'es', version: 1 },
   })
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount(BAND)
   // The open tab keeps its fill under the pointer: a Client, read by its key.
   expect((await ui.find({ type: 'Text', in: 'speedy:chosen:lang:es' }))?.text).toContain('Español ▶')
   expect((await ui.find({ type: 'Text', in: 'speedy:gender:Female' }))?.text).toContain('2')
@@ -138,6 +139,7 @@ test('the pane draws the tabs and the voices of the open language', async ($, on
 
 test('picking a voice makes its language the one narrated in, and keeps it', async ($, on) => {
   const held = holdState(on, {
+    menu: { value: 'voices', version: 1 },
     voices: { value: { shape: 'voices-1', value: VOICES }, version: 1 },
     picks: { value: { shape: 'picks-1', value: { es: 'es-CO-GonzaloNeural', active: 'es' } }, version: 1 },
     tab: { value: 'es', version: 1 },
@@ -146,7 +148,7 @@ test('picking a voice makes its language the one narrated in, and keeps it', asy
   on('store.set', (_, e) => { stored[e.key] = e.value; return { value: undefined } })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.close', () => ({ value: undefined }))
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const ui = await $.ui.mount(BAND)
   await ui.press({ key: 'es-AR-ElenaNeural' })
   expect(stored.picks).toEqual({ es: 'es-AR-ElenaNeural', active: 'es' })
   expect(held.picks).toEqual({ value: { shape: 'picks-1', value: { es: 'es-AR-ElenaNeural', active: 'es' } }, version: 2 })
@@ -847,7 +849,10 @@ test('after another voice is picked, play reads the last answer with it', { time
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   await answer($, 'Listo, ya funciona la voz de Elena en el pie de la pantalla.')
   await w.clock.advance(200)
-  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const footer = await $.ui.mount(FOOTER)
+  await footer.post({ isClicked: true }, { in: 'speedy:voice' })
+  await footer.unmount()
+  const pane = await $.ui.mount(BAND)
   await pane.post({ isClicked: true }, { in: 'speedy:gender:Male' })
   await pane.press({ key: 'es-CO-GonzaloNeural' })
   await pane.unmount()
@@ -913,11 +918,14 @@ test('micName keeps the device, not its kind', () => {
 test('on a Mac the microphone menu names macOS’s default', { timeoutMs: 30000 }, async ($, on) => {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: undefined }))
-  const { w } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, undefined, 'mac')
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, undefined, 'mac')
   await w.clock.advance(200)
-  const menu = await $.ui.mount({ ...PANE, requestId: 'speedy-code-mic', surface: 'terminal' })
+  await ui.post({ isClicked: true }, { in: 'speedy:mics' })
+  await w.clock.advance(200)
+  const menu = await $.ui.mount(BAND)
   expect((await menu.find({ type: 'Text', in: 'speedy:chosen:mic:' }))?.text).toBe(' ● Predeterminado de macOS ')
   await menu.unmount()
+  await ui.unmount()
 })
 
 test('the microphone menu lists the default and every microphone; the one picked is kept and listened to', { timeoutMs: 30000 }, async ($, on) => {
@@ -928,9 +936,11 @@ test('the microphone menu lists the default and every microphone; the one picked
   on('ui.close', () => ({ value: undefined }))
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', mic)
   await w.clock.advance(200)
-  const menu = await $.ui.mount({ ...PANE, requestId: 'speedy-code-mic', surface: 'terminal' })
+  await ui.post({ isClicked: true }, { in: 'speedy:mics' })
+  await w.clock.advance(200)
+  const menu = await $.ui.mount(BAND)
   expect((await menu.find({ type: 'Text', in: 'speedy:chosen:mic:' }))?.text).toBe(' ● Predeterminado de Windows ')
-  expect((await menu.findAll({ type: 'Text' })).map(text => text.text)).toEqual([
+  expect((await menu.findAll({ type: 'Text', text: /^ ○ / })).map(text => text.text)).toEqual([
     ' ○ JBL Tune 520BT ',
     ' ○ G432 Gaming Headset ',
   ])
@@ -2591,10 +2601,6 @@ test('📸 stands at the left of 🗑️: the capture goes to the clipboard and 
     expect(SHOT.previews[0]).toMatch(/^view\.ps1 C:\\Users\\test\\speedy-code\\shot\.png as captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
     // Guardar pressed there: the popup says where it wrote it.
     expect(TOASTS).toContain('speedy-code: guardé la captura en C:\\Users\\test\\Pictures\\speedy-code\\captura.png')
-    // No menu above the prompt: the popup has its place.
-    const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeUndefined()
-    await band.unmount()
     await ui.unmount()
   } finally {
     SHOT.popupSays = ''
@@ -2637,11 +2643,8 @@ test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the c
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'mac')
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
   await w.clock.advance(200)
-  expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png attach'])
+  expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png'])
   expect(TOASTS).toContain('speedy-code: no se tomó ninguna captura.')
-  const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: / Captura de pantalla / })).toBeUndefined()
-  await band.unmount()
   SHOT.says = 'shot 800x600 attached'
   SHOT.previews.length = 0
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
@@ -4000,14 +4003,6 @@ test('windowTop: the first tree row in the window, kept so the last row stays at
   expect(windowTop(rows.map((row, i) => ({ ...row, isFound: i === 4 })), -1, 6)).toBe(1)
 })
 
-test('isViewable: the explorer opens text and code, pages, PDF, pictures, spreadsheets, documents, sound and video in the viewer; nothing else', () => {
-  for (const name of ['README.md', 'notas.TXT', 'run.sh', 'start.bat', 'install.PS1', 'doc.pdf', 'foto.PNG', 'a.jpg', 'a.jpeg', 'a.gif', 'a.bmp', 'a.ico', 'a.tif', 'a.tiff', 'b.markdown', '.gitignore',
-    'a.ts', 'a.tsx', 'a.json', 'bun.lock', 'a.js', 'a.jsx', 'a.cjs', 'a.mjs', 'index.html', 'a.htm', 'a.d', 'a.ini', 'a.crx', 'a.po', 'a.poe', '.DS_Store', 'logo.svg',
-    'a.xls', 'a.xlsx', 'a.doc', 'a.docx', 'song.mp3', 'a.mpa', 'a.wav', 'a.flac', 'a.ogg', 'a.m4a', 'clip.mp4', 'a.mkv', 'a.webm', 'a.avi', 'a.mov']) expect([name, isViewable(name)]).toEqual([name, true])
-  for (const name of ['config.yaml', 'a.yml', 'site.min.css', 'a.scss', 'a.less', 'blocklist', '.gitattributes', '.graphifyignore', 'old.bak', 'LICENSE', 'Makefile', '.env', 'data.jsonl', 'x.tmp', 'app.log', 'cache.sqlite', 'app.db', 'Atajo.lnk', 'web.url', 'pagefile.sys']) expect([name, isViewable(name)]).toEqual([name, true])
-  for (const name of ['app.exe', 'x.webp', 'a.dll', 'archive.zip', 'main.py', 'cert.pem', 'site.css']) expect([name, isViewable(name)]).toEqual([name, true])
-})
-
 test('⚙ → Claude Code: Code Mode is off until switched on; the switch writes the settings, says it applies next time, and switches it off again', { timeoutMs: 30000 }, async ($, on) => {
   CODE_MODE.on = false
   CODE_MODE.ran = []
@@ -4086,7 +4081,6 @@ test('popupPaste: what a popup copied goes into the prompt between two line brea
   expect(popupPaste('hola ñ')).toBe('\nhola ñ\n')
   expect(popupPaste('línea 1\nlínea 2\n\n')).toBe('\nlínea 1\nlínea 2\n')
 })
-
 
 test('badFileName: a new name is refused empty, as . or .., or with a folder separator or a character Windows forbids', () => {
   expect(badFileName('apuntes.txt')).toBe('')
