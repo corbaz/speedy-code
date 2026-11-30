@@ -4,6 +4,17 @@ Talk to Claude Code and hear it answer. A Claude Code mod for Windows and macOS:
 answers aloud, a local speech model turns your voice into the prompt as you speak, and a footer of shortcuts handles
 the rest.
 
+## Install
+
+In Claude Code, in one step:
+
+```
+/plugin install speedy-code --marketplace corbaz/speedy-code
+```
+
+Restart, then click ⚙️ → Instalación → **Instalar / reparar todo**: it sets up the voices, the dictation and
+the fonts. The repository's README has the installers that do both at once.
+
 ## The footer
 
 From left to right:
