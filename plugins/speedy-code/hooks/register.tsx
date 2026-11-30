@@ -2113,12 +2113,12 @@ async function takeShot ($: EngineInterface) {
     return
   }
   isTakingShot = true
-  // The preview of the capture before goes: its Guardar would save the file this capture writes over.
-  capturePopup?.abort()
-  await update($, isShooting, () => true)
   let said = ''
   let file = ''
   try {
+    // The preview of the capture before goes: its Guardar would save the file this capture writes over.
+    capturePopup?.abort()
+    await update($, isShooting, () => true)
     const isWindows = (await osNow($)) === 'windows'
     file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shot.png`)
     const result = await $.process.run(

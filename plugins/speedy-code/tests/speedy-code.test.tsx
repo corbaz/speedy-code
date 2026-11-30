@@ -24,7 +24,7 @@ const FILES = { copied: [] as string[], trashed: [] as string[], renamed: [] as 
 /** What the explorer's paste.py was asked, and what it says. */
 const PASTE = { ran: [] as string[], says: 'done' }
 /** What 📸 was asked: the captures taken (where each is kept, and whether to paste it), the previews opened, what the capture says and what its popup does. */
-const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', gate: undefined as Promise<void> | undefined }
+const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', app: '', gate: undefined as Promise<void> | undefined }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
@@ -382,6 +382,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // A capture's preview, the image popup with Guardar: it says what a press on it did.
     if (e.env?.SPEEDY_SAVE) {
       SHOT.previews.push(`${e.argv.some(arg => arg.endsWith('view.ps1')) ? 'view.ps1' : (e.env.SPEEDY_POPUP ?? '').split('/').pop()} ${e.env.SPEEDY_IMAGE ?? ''} as ${e.env.SPEEDY_SAVE}`)
+      SHOT.app = e.env.SPEEDY_APP ?? ''
       yield { stream: 'stdout' as const, text: `shown\r\n${SHOT.popupSays}` }
       return { value: { code: 0, signal: null } }
     }
@@ -2598,6 +2599,8 @@ test('📸 stands at the left of 🗑️: the capture goes to the clipboard and 
     expect(TOASTS).toContain('speedy-code: captura (800x600) copiada al portapapeles y adjunta al prompt.')
     // Its preview: the image popup, with the name it would be saved under.
     expect(SHOT.previews.length).toBe(1)
+    // The popup is told whose it is: its bottom line says so.
+    expect(SHOT.app).toBe('Claude Code')
     expect(SHOT.previews[0]).toMatch(/^view\.ps1 C:\\Users\\test\\speedy-code\\shot\.png as captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
     // Guardar pressed there: the popup says where it wrote it.
     expect(TOASTS).toContain('speedy-code: guardé la captura en C:\\Users\\test\\Pictures\\speedy-code\\captura.png')
@@ -2636,15 +2639,17 @@ test('shotSaid: what the capture’s tool says, read: taken with its size, paste
   expect(shotSaid('screencapture: cannot run')).toEqual({ kind: 'error', why: '' })
 })
 
-test('📸 with nothing taken (Escape) opens no menu and says so; on macOS the capture is screencapture’s', { timeoutMs: 30000 }, async ($, on) => {
+test('📸 with nothing taken (Escape) says so and shows no preview; on macOS the capture is screencapture’s', { timeoutMs: 30000 }, async ($, on) => {
   SHOT.taken.length = 0
   SHOT.says = 'none'
   TOASTS.length = 0
+  SHOT.previews.length = 0
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'mac')
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
   await w.clock.advance(200)
   expect(SHOT.taken).toEqual(['mac /Users/test/Library/Application Support/speedy-code/shot.png'])
   expect(TOASTS).toContain('speedy-code: no se tomó ninguna captura.')
+  expect(SHOT.previews).toEqual([])
   SHOT.says = 'shot 800x600 attached'
   SHOT.previews.length = 0
   await ui.post({ isClicked: true }, { in: 'speedy:shot' })
