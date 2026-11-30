@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Footer: each capture keeps its own preview. 📸 again closes none: the new one opens a step aside from the last, and all of them stay on the screen until each is closed by hand. A capture is kept in a file of its own, which goes as its preview closes.
+- Footer: each capture keeps its own preview. 📸 again closes none: the new one opens a step aside from the last (on Windows; on macOS over it), and all of them stay on the screen until each is closed by hand. A capture is kept in a file of its own, which goes as its preview closes.
 - Popups: each one signs itself at the right of its bottom line: the program it belongs to (`Claude Code`; `OpenCode` in the port), the session's folder with its git branch, the terminal's name and the time, hours and minutes, kept right as they go by. The terminal's name is no longer at the left of the top line.
 - Footer: 📸 pastes in the terminal it was pressed in and no other (the window in front a second later could take the keys), and two presses in a row start one capture. A conversation taken up from `/resume`'s own list shows the explorer again.
 - Cleaning: what nothing reached is gone: the two side panels the voices' and the microphones' menus were once drawn in, the lists of what the viewer opened (it opens every file), two widths of the footer, the viewer's `SPEEDY_VIEW` switch and the popups' `SPEEDY_TERMINAL_PID`.
