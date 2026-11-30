@@ -12,3 +12,12 @@ odd/
 *.gguf
 *.gguf.part
 models/
+
+# graphify-axet
+.graphify/
+
+# What other tools leave on the maintainer's machine: graphify's own ignore rules, in each folder it read,
+# and the agents' skill index.
+.graphifyignore
+plugins/speedy-code/.gitignore
+.atl/
