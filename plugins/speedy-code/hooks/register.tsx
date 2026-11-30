@@ -116,7 +116,8 @@ export const MAC = {
    * the prompt as the image button pastes one; it says `error` where the clipboard did not take it.
    */
   shot: ['/bin/sh', '-c', [
-    'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"',
+    // What a preview closed by force left behind goes, a day later.
+    'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"; find "$(dirname "$SPEEDY_SHOT")" -name "captura_*.png" -mtime +1 -delete 2>/dev/null',
     // The program in front before the capture: the paste goes to it alone, as shot.ps1 keeps to the terminal.
     'front=$(osascript -e "tell application \\"System Events\\" to get name of first process whose frontmost is true" 2>/dev/null)',
     'screencapture -i -x "$SPEEDY_SHOT" 2>/dev/null',
@@ -1702,25 +1703,30 @@ const openView = ($: EngineInterface, image: PastedImage) => runViewer($, 'view.
 
 /** The popup a narration kept sounds in, while it does: `stop` closes it. */
 let popupPlay: AbortController | undefined
-/** The popup a capture is previewed in, while it is up: another capture closes it. */
-let capturePopup: AbortController | undefined
+/** The popups captures are previewed in, while they are up: as many as were taken, each closed by hand. */
+const capturePopups = new Set<AbortController>()
 
 /**
  * Shows a file in the viewer's popup, in the middle of the screen: `script` on Windows, its Python twin on
  * macOS. With `control`, it is a narration sounding there: the popup obeys that file's `pause` and `play`, and
  * the speech state follows what the popup says of its sound. One popup of each kind at a time (popupKind).
- * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where.
+ * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where, and
+ * lets go of the capture's own file as it closes.
  */
 async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '') {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
-  // One popup of a kind at a time: another of its kind closes it.
+  // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
+  // beside the others, a step aside from the last, and closes nothing.
   const kind = popupKind(path, control)
-  viewing[kind]?.abort()
   const controller = new AbortController()
-  viewing[kind] = controller
+  const shift = capturePopups.size
+  if (saveAs) capturePopups.add(controller)
+  else {
+    viewing[kind]?.abort()
+    viewing[kind] = controller
+  }
   if (control) popupPlay = controller
-  if (saveAs) capturePopup = controller
   try {
     const isWindows = (await osNow($)) === 'windows'
     // On macOS view.py and view_file.py draw the popups view.ps1 and view_file.ps1 draw on Windows.
@@ -1734,7 +1740,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -1787,7 +1793,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
     if (viewing[kind] === controller) viewing[kind] = undefined
-    if (capturePopup === controller) capturePopup = undefined
+    capturePopups.delete(controller)
     // The popup closed: its narration is over.
     if (popupPlay === controller) {
       popupPlay = undefined
@@ -2115,12 +2121,13 @@ async function takeShot ($: EngineInterface) {
   isTakingShot = true
   let said = ''
   let file = ''
+  const name = `captura_${stampOf(new Date())}.png`
   try {
-    // The preview of the capture before goes: its Guardar would save the file this capture writes over.
-    capturePopup?.abort()
     await update($, isShooting, () => true)
     const isWindows = (await osNow($)) === 'windows'
-    file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shot.png`)
+    // A file of its own for each capture, named as it would be saved: the previews of the ones before stay
+    // open, each holding its own.
+    file = await nativePath($, `${await appDataDir($, 'speedy-code')}/shots/${name}`)
     const result = await $.process.run(
       isWindows
         ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/shot.ps1`]
@@ -2151,7 +2158,7 @@ async function takeShot ($: EngineInterface) {
     ? `speedy-code: captura${size} copiada al portapapeles y adjunta al prompt.`
     : `speedy-code: captura${size} copiada al portapapeles; pegala en el prompt con 🖼️.`)
   // Its preview, after the paste: the popup takes the keys as it comes up.
-  void runViewer($, 'view.ps1', file, '', undefined, `captura_${stampOf(new Date())}.png`)
+  void runViewer($, 'view.ps1', file, '', undefined, name)
 }
 
 /**
