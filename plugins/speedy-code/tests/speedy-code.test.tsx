@@ -382,7 +382,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // A capture's preview, the image popup with Guardar: it says what a press on it did.
     if (e.env?.SPEEDY_SAVE) {
       SHOT.previews.push(`${e.argv.some(arg => arg.endsWith('view.ps1')) ? 'view.ps1' : (e.env.SPEEDY_POPUP ?? '').split('/').pop()} ${e.env.SPEEDY_IMAGE ?? ''} as ${e.env.SPEEDY_SAVE}`)
-      SHOT.app = e.env.SPEEDY_APP ?? ''
+      SHOT.app = `${e.env.SPEEDY_APP ?? ''} | ${typeof e.env.SPEEDY_PLACE} | ${typeof e.env.SPEEDY_BRANCH}`
       yield { stream: 'stdout' as const, text: `shown\r\n${SHOT.popupSays}` }
       return { value: { code: 0, signal: null } }
     }
@@ -2599,8 +2599,8 @@ test('📸 stands at the left of 🗑️: the capture goes to the clipboard and 
     expect(TOASTS).toContain('speedy-code: captura (800x600) copiada al portapapeles y adjunta al prompt.')
     // Its preview: the image popup, with the name it would be saved under.
     expect(SHOT.previews.length).toBe(1)
-    // The popup is told whose it is: its bottom line says so.
-    expect(SHOT.app).toBe('Claude Code')
+    // The popup is told whose it is, and the session's folder and branch: its bottom line says them.
+    expect(SHOT.app).toBe('Claude Code | string | string')
     expect(SHOT.previews[0]).toMatch(/^view\.ps1 C:\\Users\\test\\speedy-code\\shot\.png as captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/)
     // Guardar pressed there: the popup says where it wrote it.
     expect(TOASTS).toContain('speedy-code: guardé la captura en C:\\Users\\test\\Pictures\\speedy-code\\captura.png')

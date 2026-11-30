@@ -64,7 +64,7 @@ closes it, as its ✕ does.
 Árabe, Hindi, Bengalí, Urdu), a switch between women's and men's voices, the voices in as many
 columns as the width holds and paged so the menu always fits.
 
-The popups (the viewer, the player and its Resumen, the image, the dialogs of ✏ 🗑 📥 📁) belong to the terminal they were opened from: they stand above its window and no other, open on its screen, and another program in front covers them. On Windows they are owned by the terminal's window, so they go and come back with it when it is minimized and restored; on macOS they hide while another program is in front and come back with the terminal. Where no terminal is found (over ssh, under tmux's server) they stay above every window, as before. At the right of its bottom line each popup says whose it is and the time: the program (`Claude Code`), the terminal's name and the hour and minutes, by the system's clock.
+The popups (the viewer, the player and its Resumen, the image, the dialogs of ✏ 🗑 📥 📁) belong to the terminal they were opened from: they stand above its window and no other, open on its screen, and another program in front covers them. On Windows they are owned by the terminal's window, so they go and come back with it when it is minimized and restored; on macOS they hide while another program is in front and come back with the terminal. Where no terminal is found (over ssh, under tmux's server) they stay above every window, as before. At the right of its bottom line each popup says whose it is and the time: the program (`Claude Code`), the session's folder with its git branch as the footer has them, the terminal's name and the hour and minutes, by the system's clock: `Claude Code - ~\.claude\local-mods ⎇ main - Windows Terminal - 08:50`.
 
 ## A narrow terminal
 

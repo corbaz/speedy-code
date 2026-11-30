@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Popups: each one signs itself at the right of its bottom line: the program it belongs to (`Claude Code`; `OpenCode` in the port), the terminal's name and the time, hours and minutes, kept right as they go by. The terminal's name is no longer at the left of the top line.
+- Popups: each one signs itself at the right of its bottom line: the program it belongs to (`Claude Code`; `OpenCode` in the port), the session's folder with its git branch, the terminal's name and the time, hours and minutes, kept right as they go by. The terminal's name is no longer at the left of the top line.
 - Footer: 📸 pastes in the terminal it was pressed in and no other (the window in front a second later could take the keys), and two presses in a row start one capture. A conversation taken up from `/resume`'s own list shows the explorer again.
 - Cleaning: what nothing reached is gone: the two side panels the voices' and the microphones' menus were once drawn in, the lists of what the viewer opened (it opens every file), two widths of the footer, the viewer's `SPEEDY_VIEW` switch and the popups' `SPEEDY_TERMINAL_PID`.
 - Footer: 📸, at the left of 🗑️, takes a capture of the screen with the system's own tool (Windows' snipping bar by `hooks/shot.ps1`, macOS' `screencapture`): you go to the screen you want and mark what to take. The image is left on the clipboard, pasted in the prompt as 🖼️ pastes one, and shown in the image popup, where **Guardar** saves it as a PNG in `Pictures\speedy-code` and says where. Escape takes nothing, and the terminal gets the keys back.

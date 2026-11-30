@@ -1734,7 +1734,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { SPEEDY_APP: APP_NAME, SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -2600,6 +2600,11 @@ async function followPlace ($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
+/** What a popup signs itself with on its bottom line: the program, and the session's folder and branch as the footer has them. */
+function signEnv (): Record<string, string> {
+  return { SPEEDY_APP: APP_NAME, SPEEDY_PLACE: place.folder, SPEEDY_BRANCH: place.branch }
+}
+
 /** When the folder was last opened, and how long a click after it opens nothing. */
 let folderOpened = 0
 const FOLDER_PAUSE_MS = 3000
@@ -3247,7 +3252,7 @@ async function showDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'past
   const isWindows = (await osNow($)) === 'windows'
   // A rename with `into`: the new name of what 📥 pastes there, its fields at `offered`. A paste with `offered`
   // shows that name; `isCopyOnly`, into the folder it is in, asks Copiar alone.
-  const env = { SPEEDY_APP: APP_NAME, SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '' }
+  const env = { ...signEnv(), SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '' }
   const said = (stdout: string | undefined) => (stdout ?? '').split(/\r?\n/).map(line => line.trim()).find(Boolean)
   // macOS: dialog.py's popup, drawn as dialog.ps1's. With no pywebview it says nothing, and macOS's own dialog asks.
   if (!isWindows) {
