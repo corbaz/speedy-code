@@ -7,7 +7,7 @@ declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknow
 /** What a render hook hands `$.ui.resolve`: a pane's or the band's. */
 type Drawn = Parameters<EngineInterface['ui']['resolve']>[0]
 
-import type { BarLevels, BarPart, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
+import type { BarLevels, BarPart, CopiedImage, CopiedText, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
 
 /** The program this mod runs in, as its popups sign themselves on their bottom line. */
 const APP_NAME = 'Claude Code'
@@ -30,6 +30,8 @@ const HISTORY_NAME_LENGTH = 40
 const IMAGES_LENGTH = 15
 /** The mod's own copies of the pasted images, under the local app data: Claude Code's may go. */
 const IMAGES_DIR = 'speedy-code/images'
+/** Where clipboard.py keeps the texts and images copied: one folder for every session, Claude Code's and OpenCode's. */
+const CLIPBOARD_DIR = 'speedy-code/clipboard'
 /** The color of an `[Image #N]`: painted in the prompt, and on the chips above it. */
 const IMAGE_COLOR = '#74c0fc'
 /**
@@ -331,6 +333,9 @@ const isLoadingSessions = atom({ plugin: 'speedy-code', key: 'isLoadingSessions'
 const permissionMode = atom({ plugin: 'speedy-code', key: 'permissionMode' } as const, '' as PermissionMode)
 /** The images the mod keeps, newest first, as the 👁 menu lists them. */
 const pastedImages = atom({ plugin: 'speedy-code', key: 'pastedImages' } as const, [] as PastedImage[])
+/** The texts and the images copied to the clipboard, newest first, as the ▾ menus beside 📥 and 🖼️ list them. */
+const copiedTexts = atom({ plugin: 'speedy-code', key: 'copiedTexts' } as const, [] as CopiedText[])
+const copiedImages = atom({ plugin: 'speedy-code', key: 'copiedImages' } as const, [] as CopiedImage[])
 /** The image numbers the draft names, in order: a chip each above the prompt. */
 const draftIds = atom({ plugin: 'speedy-code', key: 'draftIds' } as const, [] as number[])
 /** The kept narration playing from the 📎 menu: its path; empty when none. Its row shows ⏸ or ⏵. */
@@ -550,6 +555,8 @@ async function openMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
       await update($, pastedImages, () => found)
     }).catch(() => {})
   }
+  // The copies kept, read as the menu opens: clipboard.py writes them as they are copied.
+  if (which === 'texts' || which === 'copied') await readCopies($)
   // The conversations kept, read by Python after the menu is open: it says so while they are read.
   if (which === 'sessions') {
     await update($, isLoadingSessions, () => true)
@@ -1583,6 +1590,14 @@ async function repasteImage ($: EngineInterface, image: PastedImage) {
     await $.prompt.fill({ text: `${before}[Image #${image.id}] `, mode: 'insert' })
     return
   }
+  await pasteImageFile($, image.path)
+}
+
+/**
+ * Pastes an image file as 🖼️ pastes the clipboard's: it goes on the clipboard, then Windows presses Alt+V (Ctrl+V
+ * on a Mac) and Claude Code attaches it with a number of its own.
+ */
+async function pasteImageFile ($: EngineInterface, path: string) {
   const script = [
     'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
     '$picture = [System.Drawing.Image]::FromFile($env:SPEEDY_IMAGE)',
@@ -1592,9 +1607,89 @@ async function repasteImage ($: EngineInterface, image: PastedImage) {
   ].join('; ')
   const result = await $.process.run(
     (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-STA', '-Command', script] : MAC.repasteImage,
-    { env: { SPEEDY_IMAGE: await nativePath($, image.path) } }
+    { env: { SPEEDY_IMAGE: await nativePath($, path) } }
   ).catch(() => undefined)
   if (result?.stdout.trim() !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
+}
+
+/** The folder clipboard.py keeps the copies in. */
+async function clipboardDir ($: EngineInterface) {
+  return appDataDir($, CLIPBOARD_DIR)
+}
+
+/**
+ * Starts clipboard.py watching the clipboard for this session, as long as it runs: every text and image copied
+ * goes to its history, the last 15 of each. One writes the folder at a time; the others wait to take over.
+ */
+async function watchClipboard ($: EngineInterface) {
+  if (!(await $.fs.exists(await python($)).catch(() => false))) return
+  try {
+    const watcher = $.process.spawn({
+      argv: [await python($), '-u', `${$.plugin.root}/hooks/clipboard.py`, 'watch', await nativePath($, await clipboardDir($))],
+      env: { PYTHONIOENCODING: 'utf-8' }
+    })
+    for await (const _ of watcher) { /* it says nothing the session needs */ }
+  } catch {
+    // A watcher that cannot start leaves the menus with what was kept before.
+  }
+}
+
+/** The copies clipboard.py keeps, newest first; none while it has kept none. */
+export function copiesOf (json: string, folder: string): { texts: CopiedText[], images: CopiedImage[] } {
+  let data: { texts?: unknown, images?: unknown }
+  try {
+    data = JSON.parse(json) as typeof data
+  } catch {
+    return { texts: [], images: [] }
+  }
+  const texts = (Array.isArray(data.texts) ? data.texts : []).flatMap(one => {
+    const text = one as Partial<CopiedText>
+    return typeof text.id === 'number' && typeof text.text === 'string' ? [{ id: text.id, text: text.text, at: String(text.at ?? '') }] : []
+  })
+  const images = (Array.isArray(data.images) ? data.images : []).flatMap(one => {
+    const image = one as Partial<CopiedImage> & { file?: unknown }
+    const thumb = image.thumb
+    if (typeof image.id !== 'number' || typeof image.file !== 'string' || !thumb || !Array.isArray(thumb.pixels)) return []
+    return [{ id: image.id, path: `${folder}/${image.file}`, at: String(image.at ?? ''), width: Number(image.width) || 0, height: Number(image.height) || 0, thumb }]
+  })
+  return { texts, images }
+}
+
+/** Reads the copies again; the menus draw again only when they changed. */
+async function readCopies ($: EngineInterface) {
+  const folder = await clipboardDir($)
+  const json = await $.fs.read(`${folder}/history.json`).catch(() => '')
+  const { texts, images } = copiesOf(typeof json === 'string' ? json : '', folder)
+  const stamp = (list: Array<{ id: number, at: string }>) => list.map(one => `${one.id}@${one.at}`).join('|')
+  if (stamp(texts) !== stamp(await read($, copiedTexts))) await update($, copiedTexts, () => texts)
+  if (stamp(images) !== stamp(await read($, copiedImages))) await update($, copiedImages, () => images)
+}
+
+/** While a ▾ menu of copies is open, what is copied meanwhile shows in it. */
+async function followCopies ($: EngineInterface) {
+  const shown = await read($, menu)
+  if (shown === 'texts' || shown === 'copied') await readCopies($)
+}
+
+/** A thumb's pixels as a Raster's cells: ▀ in the top pixel's color over the bottom one's, a cell each. */
+export function rasterCells (thumb: CopiedImage['thumb']) {
+  const rows = Math.floor(thumb.height / 2)
+  const words = new Uint32Array(thumb.width * rows * 3)
+  const color = (hex: string | undefined) => Number.parseInt(hex ?? '000000', 16) || 0
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < thumb.width; column++) {
+      const at = (row * thumb.width + column) * 3
+      words[at] = 0x2580
+      words[at + 1] = color(thumb.pixels[row * 2 * thumb.width + column])
+      words[at + 2] = color(thumb.pixels[(row * 2 + 1) * thumb.width + column])
+    }
+  }
+  return (new Uint8Array(words.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
+}
+
+/** A copied text in one line of `most` cells: its lines joined by ⏎, its spaces run together. */
+export function textLine (text: string, most: number) {
+  return cutCells(text.trim().replace(/\r?\n/g, ' ⏎ ').replace(/[\t ]+/g, ' '), most)
 }
 
 /** The image `[Image #N]` names in this session: Claude Code's file, else the mod's copy of it. */
@@ -1831,6 +1926,70 @@ async function imagesMenu ($: EngineInterface, e: Drawn) {
       <Box marginTop={1} flexDirection="row">
         <Client key="speedy:images-clear" module="./control.tsx" width={cells(clear)} props={{ label: clear, color: '#ff6b6b', bold: true }} />
       </Box>
+    </Box>
+  )
+}
+
+/** The color of the ▾ menus of copies: 📥's and 🖼️'s, with Nerd Fonts. */
+const TEXTS_COLOR = '#63e6be'
+const COPIED_COLOR = '#b197fc'
+
+/** The ▾ menu beside 📥: the texts copied, newest first, a row each; a press pastes it as 📥 does. */
+async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
+  const elements = glyphed($.ui.resolve(e))
+  if (!('Client' in elements)) return null
+  const { Box, Client, Text } = elements
+  const list = await read($, copiedTexts)
+  if (list.length === 0) return <Text dimColor>{'  Todavía no copiaste ningún texto.'}</Text>
+  // The frame and its padding take four cells; the number, the time and the gaps between them, the rest.
+  const room = Math.max(10, width - 4 - 4 - 8)
+  return (
+    <Box flexDirection="column">
+      {list.map((one, index) => {
+        const label = ` ${textLine(one.text, room)} `
+        const lines = one.text.split('\n').length
+        return (
+          <Box key={`copied-text:${one.id}`} flexDirection="row">
+            <Text bold color={TEXTS_COLOR}>{`${index + 1}`.padStart(2)}</Text>
+            <Client key={`speedy:copied-text:${one.id}`} module="./control.tsx" width={cells(label)} props={{ label, color: '#e9ecef' }} />
+            <Text dimColor>{`${lines > 1 ? `${lines} líneas · ` : ''}${one.at.slice(11)}`}</Text>
+          </Box>
+        )
+      })}
+    </Box>
+  )
+}
+
+/** The cells a copied image's tile takes: its thumb, the widest one, and a gap after it. */
+const TILE_COLUMNS = 18
+
+/**
+ * The ▾ menu beside 🖼️: the images copied, newest first, each its preview over its number and the time it was
+ * copied, as many in a row as fit; a press on one pastes it as 🖼️ pastes.
+ */
+async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
+  const elements = glyphed($.ui.resolve(e))
+  if (!('Client' in elements)) return null
+  const { Box, Client, Text } = elements
+  const list = await read($, copiedImages)
+  if (list.length === 0) return <Text dimColor>{'  Todavía no copiaste ninguna imagen.'}</Text>
+  const perRow = Math.max(1, Math.floor((width - 4) / TILE_COLUMNS))
+  const rows = Array.from({ length: Math.ceil(list.length / perRow) }, (_, row) => list.slice(row * perRow, (row + 1) * perRow))
+  return (
+    <Box flexDirection="column">
+      {rows.map((row, rowIndex) => (
+        <Box key={`copied-row:${rowIndex}`} flexDirection="row" alignItems="flex-end" marginBottom={rowIndex < rows.length - 1 ? 1 : 0}>
+          {row.map((one, index) => (
+            <Box key={`copied-image:${one.id}`} flexDirection="column" width={TILE_COLUMNS} flexShrink={0}>
+              <Client key={`speedy:copied-image:${one.id}`} module="./thumb.tsx" width={one.thumb.width} height={Math.floor(one.thumb.height / 2)} props={{ width: one.thumb.width, height: one.thumb.height, pixels: one.thumb.pixels, cells: rasterCells(one.thumb) }} />
+              <Text>
+                <Text bold color={COPIED_COLOR}>{`${rowIndex * perRow + index + 1}`}</Text>
+                <Text dimColor>{` · ${one.at.slice(11)}`}</Text>
+              </Text>
+            </Box>
+          ))}
+        </Box>
+      ))}
     </Box>
   )
 }
@@ -2556,7 +2715,9 @@ function glyphed<T extends object> (elements: T): T {
 const NERD_COLORS: Readonly<Record<string, string>> = {
   'speedy:copy': '#74c0fc',
   'speedy:paste': '#63e6be',
+  'speedy:texts': '#63e6be',
   'speedy:image': '#b197fc',
+  'speedy:copied': '#b197fc',
   'speedy:shot': SHOT_COLOR,
   'speedy:clear': '#ff8787',
   'speedy:reload': '#4dabf7',
@@ -4473,7 +4634,10 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const named = [
     { group: 'copy', key: 'speedy:copy', footer: ' 📋 ', panel: ' 📋 copiar ', color: '#adb5bd', tip: 'copiar' },
     { group: 'paste', key: 'speedy:paste', footer: ' 📥 ', panel: ' 📥 pegar ', color: '#adb5bd', tip: 'pegar' },
+    // Beside each paste, as beside the microphone: the last copies, to paste one of them.
+    { group: 'paste', key: 'speedy:texts', footer: '▾ ', panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
     { group: 'image', key: 'speedy:image', footer: ' 🖼️ ', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
+    { group: 'image', key: 'speedy:copied', footer: '▾ ', panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
     { group: 'image', key: 'speedy:images', footer: ' 👁️ ', panel: ' 👁️ ver imágenes ', color: '#74c0fc', tip: 'ver imágenes' },
     // An emoji takes no color: the glyph tells it is at work.
     { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ corregir ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'corregir el texto' },
@@ -5508,6 +5672,11 @@ export const register: Register = on => {
     $.clock.every(1500, () => followImages($))
     // The draft's [Image #N], painted and with a chip each above the prompt: see followDraft.
     if (e.isInteractive) $.clock.every(500, () => followDraft($))
+    // The texts and images copied, kept by clipboard.py while the session runs, and shown as they come.
+    if (e.isInteractive) {
+      void watchClipboard($)
+      $.clock.every(1500, () => followCopies($))
+    }
     // The mode known before a reload stands; a new session starts where the settings say.
     modeKnown = { ...modeKnown, now: modeKnown.now || (await read($, permissionMode)), start: await settingsMode($) }
     // The permission mode as it is put together, handed to the footer: see followMode.
@@ -5864,6 +6033,24 @@ export const register: Register = on => {
       else await startConversation($, '')
     } else if (e.element === 'speedy:image') {
       await pasteImage($)
+    } else if (e.element === 'speedy:texts') {
+      await closeMenu($, 'more')
+      await openMenu($, 'texts')
+    } else if (e.element === 'speedy:copied') {
+      await closeMenu($, 'more')
+      await openMenu($, 'copied')
+    } else if (e.element.startsWith('speedy:copied-text:')) {
+      // As 📥 pastes the clipboard's text: at the caret. The menu closes, as Windows + V's does.
+      const id = Number(e.element.slice('speedy:copied-text:'.length))
+      const picked = (await read($, copiedTexts)).find(one => one.id === id)
+      await closeMenu($, 'texts')
+      if (picked) await $.prompt.fill({ text: picked.text, mode: 'insert' })
+    } else if (e.element.startsWith('speedy:copied-image:')) {
+      // As 🖼️ pastes: the image goes on the clipboard and is pasted, and Claude Code numbers it.
+      const id = Number(e.element.slice('speedy:copied-image:'.length))
+      const picked = (await read($, copiedImages)).find(one => one.id === id)
+      await closeMenu($, 'copied')
+      if (picked) await pasteImageFile($, picked.path)
     } else if (e.element === 'speedy:shot') {
       void takeShot($)
     } else if (e.element === 'speedy:clear') {
@@ -5895,8 +6082,8 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : 'Configuración'} `
-      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : '#adb5bd'
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
+      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the
       // tree (drawn over it) and column-reverse puts it on top, pulled one row down onto the border:
@@ -5905,7 +6092,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column-reverse" width={width}>
           <Box flexDirection="column" width={width} borderStyle="single" borderColor={color} paddingX={1} paddingTop={1}>
-            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : await settingsMenu($, e, width, e.props.maxRows)}
+            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'texts' ? await textsMenu($, e, width) : shown === 'copied' ? await copiedMenu($, e, width) : await settingsMenu($, e, width, e.props.maxRows)}
           </Box>
           <Box flexDirection="row" width={width} marginBottom={-1}>
             <Box flexGrow={1} justifyContent="center">

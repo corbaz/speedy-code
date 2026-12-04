@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -39,6 +39,8 @@ const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false }
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
 /** The files written by the mod: each its path and its text. */
 const WRITTEN: Array<[string, string]> = []
+/** What clipboard.py has kept of the clipboard: its history.json, empty while it has kept nothing. */
+const COPIES = { history: '' }
 /** Another machine's disk, as remote.py answers for it: the machines there are, what was asked, and its folders. */
 const REMOTE = {
   hosts: [] as string[],
@@ -186,7 +188,10 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('env.get', (_, e) => ({ value: system === 'mac' && e.name in MAC_ENV ? MAC_ENV[e.name] : 'C:/Users/test' }))
   // Every command run or started, its argv whole.
   const ran: string[][] = []
-  on('fs.read', () => { throw new Error('missing') })
+  on('fs.read', (_, e) => {
+    if (COPIES.history && e.path.replace(/\\/g, '/').endsWith('speedy-code/clipboard/history.json')) return { value: COPIES.history }
+    throw new Error('missing')
+  })
   // What is installed beside the code: all of it, unless the test says nothing is.
   on('fs.exists', () => ({ value: installed }))
   const written: Array<{ path: string; text: string }> = []
@@ -241,6 +246,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (e.argv.some(arg => arg.includes("SendWait('{ENTER}')"))) {
       pressed.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: 'sent\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // An image file pasted: PowerShell puts it on the clipboard, then presses Alt+V.
+    if (e.argv.some(arg => arg.includes('SetImage') && arg.includes("SendWait('%v')"))) {
+      pressed.push(`image ${e.init?.env?.SPEEDY_IMAGE ?? ''}`)
+      return { value: { exitCode: 0, stdout: 'pasted\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // The image button: PowerShell presses Alt+V when the clipboard holds an image.
     if (e.argv.some(arg => arg.includes('ContainsImage'))) {
@@ -359,6 +369,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   const switched: string[] = []
   on('process.spawn', async function * (_, e) {
     ran.push([...e.argv])
+    // The clipboard's watcher says it watches, and keeps on until the session ends.
+    if (e.argv.some(arg => arg.endsWith('clipboard.py'))) {
+      yield { stream: 'stdout' as const, text: 'watching\n' }
+      return { value: { code: 0, signal: null } }
+    }
     // The setup: install.ps1 says each step as it starts and ends.
     if (e.argv.some(arg => arg.endsWith('uninstall.ps1'))) {
       SETUP.ran.push('uninstall')
@@ -1081,6 +1096,93 @@ test('the image button asks Windows to press Alt+V, only when the clipboard hold
   expect(w.pressed[0]).toContain('ContainsImage()')
   expect(w.pressed[0]).toContain("SendWait('%v')")
   await ui.unmount()
+})
+
+/** A history as clipboard.py writes it: two texts and two images, newest first. */
+const HISTORY = JSON.stringify({
+  next: 9,
+  texts: [
+    { id: 8, text: 'git status\ngit log', at: '2026-12-04 10:31' },
+    { id: 6, text: 'Hola, ¿qué tal?', at: '2026-12-04 09:05' }
+  ],
+  images: [
+    { id: 7, file: 'images/7.png', at: '2026-12-04 10:20', width: 40, height: 20, hash: 'a', thumb: { width: 2, height: 2, pixels: ['ff0000', '0000ff', '00ff00', 'ffffff'] } },
+    { id: 5, file: 'images/5.png', at: '2026-12-04 08:00', width: 10, height: 10, hash: 'b', thumb: { width: 2, height: 2, pixels: ['000000', '000000', '000000', '000000'] } }
+  ]
+})
+
+test('the session starts clipboard.py watching the clipboard, in the folder every session shares', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  const watcher = w.ran.find(argv => argv.some(arg => arg.endsWith('clipboard.py')))
+  expect(watcher?.slice(-2)).toEqual(['watch', 'C:\\Users\\test\\speedy-code\\clipboard'])
+  await ui.unmount()
+})
+
+test('▾ beside 📥 lists the texts copied, newest first; a press pastes one at the caret, as 📥 does, and closes the menu', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  const filled: Array<{ text: string; mode: string }> = []
+  try {
+    on('prompt.fill', (_, e) => { filled.push({ text: e.text, mode: e.mode }); return { isFilled: true } })
+    const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    // The arrow is beside 📥, in its group, as the microphone has its own.
+    expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe('▾ ')
+    await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
+    expect((await band.find({ type: 'Text', in: 'speedy:copied-text:8' }))?.text).toBe(' git status ⏎ git log ')
+    expect((await band.find({ type: 'Text', in: 'speedy:copied-text:6' }))?.text).toBe(' Hola, ¿qué tal? ')
+    expect(await band.find({ type: 'Text', text: '2 líneas · 10:31' })).toBeDefined()
+    await band.post({ isClicked: true }, { in: 'speedy:copied-text:8' })
+    expect(filled).toEqual([{ text: 'git status\ngit log', mode: 'insert' }])
+    await band.unmount()
+    const after = await $.ui.mount(BAND)
+    expect(await after.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeUndefined()
+    await after.unmount()
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+  }
+})
+
+test('▾ beside 🖼️ shows the images copied as previews, newest first; a press pastes one as 🖼️ does', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: 'Text', text: / 🖼️ Imágenes copiadas / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: ' · 10:20' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: ' · 08:00' })).toBeDefined()
+    await band.post({ isClicked: true }, { in: 'speedy:copied-image:5' })
+    expect(w.pressed).toEqual(['image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'])
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+  }
+})
+
+test('the ▾ menus of copies say so when nothing was copied yet', { timeoutMs: 30000 }, async ($, on) => {
+  const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /Todavía no copiaste ningún texto/ })).toBeDefined()
+  await band.unmount()
+  await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+  const images = await $.ui.mount(BAND)
+  expect(await images.find({ type: 'Text', text: /Todavía no copiaste ninguna imagen/ })).toBeDefined()
+  await images.unmount()
+  await ui.unmount()
+})
+
+test('copiesOf reads clipboard.py\'s history, and textLine puts a text copied in one line', () => {
+  const copies = copiesOf(HISTORY, 'C:/Users/test/speedy-code/clipboard')
+  expect(copies.texts.map(one => one.id)).toEqual([8, 6])
+  expect(copies.images.map(one => one.path)).toEqual(['C:/Users/test/speedy-code/clipboard/images/7.png', 'C:/Users/test/speedy-code/clipboard/images/5.png'])
+  expect(copiesOf('not json', '/x')).toEqual({ texts: [], images: [] })
+  expect(textLine('  uno\r\ndos\t\ttres  ', 40)).toBe('uno ⏎ dos tres')
+  expect(textLine('una línea muy larga que no entra', 10)).toBe('una línea…')
 })
 
 test('+ beside ⏎ asks the name of the new conversation, then starts it by /clear and names it by /rename', { timeoutMs: 30000 }, async ($, on) => {
@@ -1943,7 +2045,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   expect(await has(ui, 'speedy:socials')).toBe(true)
   expect(await has(ui, 'speedy:more')).toBe(false)
   await ui.unmount()
-  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 74, rows: 30 } })
+  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 78, rows: 30 } })
   for (const key of ['speedy:copy', 'speedy:send', 'speedy:model', 'speedy:voice', 'speedy:shot', 'speedy:clear', 'speedy:exit', 'speedy:more']) expect(await has(narrow, key)).toBe(true)
   for (const key of ['speedy:socials', 'speedy:reload', 'speedy:mic']) expect(await has(narrow, key)).toBe(false)
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })

@@ -14,8 +14,15 @@ export type Listening = 'off' | 'loading' | 'on'
 export type Heard = { number: number; text: string }
 
 /** A menu shown above the prompt: none, the voices, the microphones, the settings, the Claude models, the
- * more panel, the narrations kept (📎), or the images pasted in this session (👁). */
-export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode'
+ * more panel, the narrations kept (📎), the images pasted in this session (👁), or the texts and the images
+ * copied to the clipboard (the arrows beside paste and paste image). */
+export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode' | 'texts' | 'copied'
+
+/** A text copied to the clipboard, as clipboard.py keeps it: its number, the text and when (`yyyy-mm-dd hh:mm`). */
+export type CopiedText = { id: number; text: string; at: string }
+
+/** An image copied to the clipboard: its PNG, whole path, its size and its thumb, `pixels` row by row (`rrggbb`). */
+export type CopiedImage = { id: number; path: string; at: string; width: number; height: number; thumb: { width: number; height: number; pixels: string[] } }
 
 /** A pasted image: its number, as `[Image #N]` names it, and its file; `stamp`, when the mod kept its
  * copy (`yy-mm-dd_hh-mm-ss`), for the mod's own copies. */
@@ -140,6 +147,8 @@ declare module 'claude-code' {
       pastedImages: PastedImage[]
       /** The image numbers the draft names, in order: a chip each above the prompt. */
       draftIds: number[]
+      copiedTexts: CopiedText[]
+      copiedImages: CopiedImage[]
       /** The size, in points, the terminal's font was last set to from here; 0 while it never was. */
       fontSize: number
       /** The font the terminal was last set to from here. */
