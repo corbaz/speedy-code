@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: the ▾ menus of copies read in columns: numbers of two digits (01 to 15), every text cut with … where its row ends, and its lines and time in a column of their own. The previews of the images are twice as large (16 cells by 10 rows at most) and each of their pixels blends the part of the image it stands for.
 - Footer: the ▾ menus of copies have **🗑️ borrar historial**, which forgets their texts or their images. On Windows a copy the program that made it still holds (the snipping bar renders its image a moment later) is tried again for five seconds instead of being lost, a blank text beside an image no longer hides the image, and what could not be kept goes to `watch.log` (the kinds the clipboard held, never what it held). On macOS nothing watches the clipboard (endpoint security ends a program that does): `hooks/clipboard.js` keeps what 📥 and 🖼️ paste.
 - Footer: ▾ beside 📥 and beside 🖼️, as the microphone has its own. They open the last 15 texts and the last 15 images copied to the clipboard, kept by `hooks/clipboard.py` as Windows + V keeps them, on Windows and macOS, while a session of Claude Code or OpenCode is open; the images as small previews in the terminal's cells. A press pastes the one picked as 📥 and 🖼️ paste.
 - Footer: each capture keeps its own preview. 📸 again closes none: the new one opens a step aside from the last (on Windows; on macOS over it), and all of them stay on the screen until each is closed by hand. A capture is kept in a file of its own, which goes as its preview closes.

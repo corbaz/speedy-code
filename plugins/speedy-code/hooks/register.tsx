@@ -1961,18 +1961,22 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
   const { Box, Client, Text } = elements
   const list = await read($, copiedTexts)
   if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ningún texto: en macOS se guardan los que pegás con 📥.' : '  Todavía no copiaste ningún texto.'}</Text>
-  // The frame and its padding take four cells; the number, the time and the gaps between them, the rest.
-  const room = Math.max(10, width - 4 - 4 - 8)
+  // A row each, in columns: the number, the text cut with … to what is left, and how many lines and when.
+  const metas = list.map(one => copiedMeta(one.text, one.at))
+  const metaWidth = Math.max(...metas.map(cells))
+  // The frame and its padding take four cells; the number two, the gaps around the text three, and one is
+  // left to spare: a row one cell too wide would wrap.
+  const room = Math.max(10, width - 4 - 2 - 3 - metaWidth - 1)
   return (
     <Box flexDirection="column">
       {list.map((one, index) => {
-        const label = ` ${textLine(one.text, room)} `
-        const lines = one.text.split('\n').length
+        const line = textLine(one.text, room)
+        const label = ` ${line}${' '.repeat(Math.max(0, room - cells(line)))} `
         return (
           <Box key={`copied-text:${one.id}`} flexDirection="row">
-            <Text bold color={TEXTS_COLOR}>{`${index + 1}`.padStart(2)}</Text>
+            <Text bold color={TEXTS_COLOR}>{copiedNumber(index)}</Text>
             <Client key={`speedy:copied-text:${one.id}`} module="./control.tsx" width={cells(label)} props={{ label, color: '#e9ecef' }} />
-            <Text dimColor>{`${lines > 1 ? `${lines} líneas · ` : ''}${one.at.slice(11)}`}</Text>
+            <Text dimColor>{` ${(metas[index] ?? '').padStart(metaWidth)}`}</Text>
           </Box>
         )
       })}
@@ -1985,8 +1989,19 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
 const COPIES_TRASH = ' 🗑️ borrar historial '
 
 
-/** The cells a copied image's tile takes: its thumb, the widest one, and a gap after it. */
-const TILE_COLUMNS = 18
+/** A copy's number in its menu, two digits so they stand in one column: 01 to 15. */
+export function copiedNumber (index: number) {
+  return `${index + 1}`.padStart(2, '0')
+}
+
+/** What a copied text's row says after it: how many lines it has, when more than one, and when it was copied. */
+export function copiedMeta (text: string, at: string) {
+  const lines = text.split('\n').length
+  return `${lines > 1 ? `${lines} líneas · ` : ''}${at.slice(11)}`
+}
+
+/** The cells a copied image's tile takes: its thumb, the widest one (32), and a gap after it. */
+const TILE_COLUMNS = 34
 
 /**
  * The ▾ menu beside 🖼️: the images copied, newest first, each its preview over its number and the time it was
@@ -2008,7 +2023,7 @@ async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
             <Box key={`copied-image:${one.id}`} flexDirection="column" width={TILE_COLUMNS} flexShrink={0}>
               <Client key={`speedy:copied-image:${one.id}`} module="./thumb.tsx" width={one.thumb.width} height={Math.floor(one.thumb.height / 2)} props={{ width: one.thumb.width, height: one.thumb.height, pixels: one.thumb.pixels, cells: rasterCells(one.thumb) }} />
               <Text>
-                <Text bold color={COPIED_COLOR}>{`${rowIndex * perRow + index + 1}`}</Text>
+                <Text bold color={COPIED_COLOR}>{copiedNumber(rowIndex * perRow + index)}</Text>
                 <Text dimColor>{` · ${one.at.slice(11)}`}</Text>
               </Text>
             </Box>

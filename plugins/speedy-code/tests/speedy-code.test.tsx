@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -1133,9 +1133,16 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
-    expect((await band.find({ type: 'Text', in: 'speedy:copied-text:8' }))?.text).toBe(' git status ⏎ git log ')
-    expect((await band.find({ type: 'Text', in: 'speedy:copied-text:6' }))?.text).toBe(' Hola, ¿qué tal? ')
-    expect(await band.find({ type: 'Text', text: '2 líneas · 10:31' })).toBeDefined()
+    // In columns: the numbers in two digits, every text as wide (padded), and how many lines and when after it.
+    expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: '02' })).toBeDefined()
+    const first = (await band.find({ type: 'Text', in: 'speedy:copied-text:8' }))?.text ?? ''
+    const second = (await band.find({ type: 'Text', in: 'speedy:copied-text:6' }))?.text ?? ''
+    expect(first.startsWith(' git status ⏎ git log ')).toBe(true)
+    expect(second.startsWith(' Hola, ¿qué tal? ')).toBe(true)
+    expect(cells(first)).toBe(cells(second))
+    expect(await band.find({ type: 'Text', text: ' 2 líneas · 10:31' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: `${' '.repeat(12)}09:05` })).toBeDefined()
     await band.post({ isClicked: true }, { in: 'speedy:copied-text:8' })
     expect(filled).toEqual([{ text: 'git status\ngit log', mode: 'insert' }])
     await band.unmount()
@@ -1158,6 +1165,8 @@ test('▾ beside 🖼️ shows the images copied as previews, newest first; a pr
     expect(await band.find({ type: 'Text', text: / 🖼️ Imágenes copiadas / })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 10:20' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 08:00' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: '02' })).toBeDefined()
     await band.post({ isClicked: true }, { in: 'speedy:copied-image:5' })
     expect(w.pressed).toEqual(['image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'])
     await band.unmount()
@@ -1187,6 +1196,9 @@ test('copiesOf reads clipboard.py\'s history, and textLine puts a text copied in
   expect(copiesOf('not json', '/x')).toEqual({ texts: [], images: [] })
   expect(textLine('  uno\r\ndos\t\ttres  ', 40)).toBe('uno ⏎ dos tres')
   expect(textLine('una línea muy larga que no entra', 10)).toBe('una línea…')
+  expect([copiedNumber(0), copiedNumber(14)]).toEqual(['01', '15'])
+  expect(copiedMeta('uno\ndos\ntres', '2026-12-04 16:24')).toBe('3 líneas · 16:24')
+  expect(copiedMeta('uno', '2026-12-04 16:24')).toBe('16:24')
 })
 
 test('🗑️ under each ▾ menu of copies forgets them all: clipboard.py clears the texts, or the images', { timeoutMs: 30000 }, async ($, on) => {
