@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Clipboard: an image copied with the file it was saved to is kept: the snipping tool puts both on the clipboard, and the watcher took it for files copied and left it out. Files copied alone are still not kept. The watcher is version 3, so it takes the folder from the one before.
+- Footer: the popup of ▾ beside 🖼️ shows the last 12 images copied in 3 columns of 4 rows; the history keeps 12 images (and 15 texts).
 - Footer: 👁️ and its menu of the images pasted are gone; the images copied are seen and pasted from ▾ beside 🖼️. The chips above the prompt still open their image.
 - Footer: the ▾ menu of texts copied keeps its columns with emoji and wide letters in a text: each is counted as wide as the terminal draws it, and what takes no cell goes.
 - Footer: ▾ beside 🖼️ shows the images copied in a popup, as Windows + V does: a card each with the picture itself, sharp, its number, time and size; a card pressed pastes it, and **Borrar historial** forgets them. `copies.ps1` draws it on Windows, `copies.py` and `copies.html` on macOS; the menu of previews in the terminal's cells is left for a Mac with no pywebview.

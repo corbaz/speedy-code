@@ -1539,7 +1539,7 @@ async function clipboardDir ($: EngineInterface) {
 
 /**
  * Starts clipboard.py watching Windows' clipboard for this session, as long as it runs: every text and image
- * copied goes to its history, the last 15 of each. One writes the folder at a time; the others wait to take
+ * copied goes to its history, the last 15 texts and 12 images. One writes the folder at a time; the others wait to take
  * over. macOS has none (its endpoint security ends a program that watches the clipboard): see keepPasted.
  */
 async function watchClipboard ($: EngineInterface) {
