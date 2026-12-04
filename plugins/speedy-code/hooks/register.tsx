@@ -1618,10 +1618,12 @@ async function clipboardDir ($: EngineInterface) {
 }
 
 /**
- * Starts clipboard.py watching the clipboard for this session, as long as it runs: every text and image copied
- * goes to its history, the last 15 of each. One writes the folder at a time; the others wait to take over.
+ * Starts clipboard.py watching Windows' clipboard for this session, as long as it runs: every text and image
+ * copied goes to its history, the last 15 of each. One writes the folder at a time; the others wait to take
+ * over. macOS has none (its endpoint security ends a program that watches the clipboard): see keepPasted.
  */
 async function watchClipboard ($: EngineInterface) {
+  if ((await osNow($)) !== 'windows') return
   if (!(await $.fs.exists(await python($)).catch(() => false))) return
   try {
     const watcher = $.process.spawn({
@@ -1632,6 +1634,24 @@ async function watchClipboard ($: EngineInterface) {
   } catch {
     // A watcher that cannot start leaves the menus with what was kept before.
   }
+}
+
+/** On macOS, what 📥 or 🖼️ just pasted goes to the history: clipboard.js keeps it as clipboard.py would. */
+async function keepPasted ($: EngineInterface) {
+  if ((await osNow($)) !== 'mac') return
+  await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'keep', await clipboardDir($)]).catch(() => undefined)
+  await readCopies($)
+}
+
+/** 🗑️ in a ▾ menu of copies: every text, or every image, forgotten. */
+async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
+  const folder = await nativePath($, await clipboardDir($))
+  const argv = (await osNow($)) === 'mac'
+    ? ['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'clear', folder, kind]
+    : [await python($), `${$.plugin.root}/hooks/clipboard.py`, 'clear', folder, kind]
+  const said = (await $.process.run(argv).catch(() => undefined))?.stdout.trim() ?? ''
+  if (said !== 'cleared') $.ui.toast('speedy-code: no pude borrar el historial.')
+  await readCopies($)
 }
 
 /** The copies clipboard.py keeps, newest first; none while it has kept none. */
@@ -1940,7 +1960,7 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
   if (!('Client' in elements)) return null
   const { Box, Client, Text } = elements
   const list = await read($, copiedTexts)
-  if (list.length === 0) return <Text dimColor>{'  Todavía no copiaste ningún texto.'}</Text>
+  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ningún texto: en macOS se guardan los que pegás con 📥.' : '  Todavía no copiaste ningún texto.'}</Text>
   // The frame and its padding take four cells; the number, the time and the gaps between them, the rest.
   const room = Math.max(10, width - 4 - 4 - 8)
   return (
@@ -1956,9 +1976,14 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
           </Box>
         )
       })}
+      <Box marginTop={1} flexDirection="row"><Client key="speedy:copied-clear:texts" module="./control.tsx" width={cells(COPIES_TRASH)} props={{ label: COPIES_TRASH, color: '#ff6b6b', bold: true }} /></Box>
     </Box>
   )
 }
+
+/** 🗑️ under a ▾ menu of copies: a press forgets them all (speedy:copied-clear:texts or :images). */
+const COPIES_TRASH = ' 🗑️ borrar historial '
+
 
 /** The cells a copied image's tile takes: its thumb, the widest one, and a gap after it. */
 const TILE_COLUMNS = 18
@@ -1972,7 +1997,7 @@ async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
   if (!('Client' in elements)) return null
   const { Box, Client, Text } = elements
   const list = await read($, copiedImages)
-  if (list.length === 0) return <Text dimColor>{'  Todavía no copiaste ninguna imagen.'}</Text>
+  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ninguna imagen: en macOS se guardan las que pegás con 🖼️.' : '  Todavía no copiaste ninguna imagen.'}</Text>
   const perRow = Math.max(1, Math.floor((width - 4) / TILE_COLUMNS))
   const rows = Array.from({ length: Math.ceil(list.length / perRow) }, (_, row) => list.slice(row * perRow, (row + 1) * perRow))
   return (
@@ -1990,6 +2015,7 @@ async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
           ))}
         </Box>
       ))}
+      <Box marginTop={1} flexDirection="row"><Client key="speedy:copied-clear:images" module="./control.tsx" width={cells(COPIES_TRASH)} props={{ label: COPIES_TRASH, color: '#ff6b6b', bold: true }} /></Box>
     </Box>
   )
 }
@@ -2250,6 +2276,7 @@ async function pasteImage ($: EngineInterface) {
   const said = result?.stdout.trim() ?? ''
   if (said === 'none') $.ui.toast('speedy-code: el portapapeles no tiene una imagen.')
   else if (said !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
+  else await keepPasted($)
 }
 
 /** Whether a capture is under way: the state's `isShooting` says so to the footer a moment later. */
@@ -6018,7 +6045,10 @@ export const register: Register = on => {
     } else if (e.element === 'speedy:paste') {
       const text = await clipboardText($)
       if (!text) $.ui.toast('speedy-code: el portapapeles está vacío.')
-      else await $.prompt.fill({ text, mode: 'insert' })
+      else {
+        await $.prompt.fill({ text, mode: 'insert' })
+        await keepPasted($)
+      }
     } else if (e.element === 'speedy:polish') {
       void polish($)
     } else if (e.element === 'speedy:send') {
@@ -6039,6 +6069,8 @@ export const register: Register = on => {
     } else if (e.element === 'speedy:copied') {
       await closeMenu($, 'more')
       await openMenu($, 'copied')
+    } else if (e.element === 'speedy:copied-clear:texts' || e.element === 'speedy:copied-clear:images') {
+      await clearCopies($, e.element.endsWith('texts') ? 'texts' : 'images')
     } else if (e.element.startsWith('speedy:copied-text:')) {
       // As 📥 pastes the clipboard's text: at the caret. The menu closes, as Windows + V's does.
       const id = Number(e.element.slice('speedy:copied-text:'.length))

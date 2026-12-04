@@ -206,6 +206,10 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   // edge-tts lists the voices of VOICES; PowerShell answers the clipboard.
   on('process.run', async (_, e) => {
     ran.push([...e.argv])
+    // The history's own commands: clipboard.py or clipboard.js forget a kind; clipboard.js keeps a paste on macOS.
+    if (e.argv.some(arg => arg.endsWith('clipboard.py') || arg.endsWith('clipboard.js'))) {
+      return { value: { exitCode: 0, stdout: e.argv.includes('clear') ? 'cleared' + String.fromCharCode(10) : 'text' + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (e.argv.some(arg => arg.endsWith('sessions.py'))) {
       await SESSIONS.gate
       return { value: { exitCode: 0, stdout: SESSIONS.rows, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -1183,6 +1187,61 @@ test('copiesOf reads clipboard.py\'s history, and textLine puts a text copied in
   expect(copiesOf('not json', '/x')).toEqual({ texts: [], images: [] })
   expect(textLine('  uno\r\ndos\t\ttres  ', 40)).toBe('uno ⏎ dos tres')
   expect(textLine('una línea muy larga que no entra', 10)).toBe('una línea…')
+})
+
+test('🗑️ under each ▾ menu of copies forgets them all: clipboard.py clears the texts, or the images', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+    const texts = await $.ui.mount(BAND)
+    expect((await texts.find({ type: 'Text', in: 'speedy:copied-clear:texts' }))?.text).toBe(' 🗑️ borrar historial ')
+    await texts.post({ isClicked: true }, { in: 'speedy:copied-clear:texts' })
+    await texts.unmount()
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    const images = await $.ui.mount(BAND)
+    await images.post({ isClicked: true }, { in: 'speedy:copied-clear:images' })
+    await images.unmount()
+    expect(w.ran.filter(argv => argv.includes('clear')).map(argv => [argv.at(-4)?.split('/').at(-1), ...argv.slice(-3)])).toEqual([
+      ['clipboard.py', 'clear', 'C:\\Users\\test\\speedy-code\\clipboard', 'texts'],
+      ['clipboard.py', 'clear', 'C:\\Users\\test\\speedy-code\\clipboard', 'images']
+    ])
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+  }
+})
+
+test('on a Mac nothing watches the clipboard: 📥 keeps the text it pastes, by clipboard.js, and its menu says so', { timeoutMs: 30000 }, async ($, on) => {
+  on('prompt.fill', () => ({ isFilled: true }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'hola', { on: false }, undefined, 'mac')
+  expect(w.ran.some(argv => argv.some(arg => arg.endsWith('clipboard.py')))).toBe(false)
+  await ui.post({ isClicked: true }, { in: 'speedy:paste' })
+  const keeps = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')))
+  expect(keeps.map(argv => [...argv.slice(0, 3), ...argv.slice(-2)])).toEqual([['osascript', '-l', 'JavaScript', 'keep', '/Users/test/Library/Application Support/speedy-code/clipboard']])
+  await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+  const band = await $.ui.mount(BAND)
+  expect(await band.find({ type: 'Text', text: /en macOS se guardan los que pegás con 📥/ })).toBeDefined()
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('on a Mac 🖼️ keeps the image it pasted, and 🗑️ clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  try {
+    const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image', { on: false }, undefined, 'mac')
+    await ui.post({ isClicked: true }, { in: 'speedy:image' })
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:copied-clear:images' })
+    await band.unmount()
+    const scripts = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')))
+    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['clear', folder, 'images']])
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+  }
 })
 
 test('+ beside ⏎ asks the name of the new conversation, then starts it by /clear and names it by /rename', { timeoutMs: 30000 }, async ($, on) => {
