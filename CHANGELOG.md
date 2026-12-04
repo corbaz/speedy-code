@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: the popup of images copied follows the history by itself: an image copied, or a capture of 📸, while it is up comes in within a second, with no press of ⟳; a capture's preview opened over it stays in front.
 - Footer: the ▾ menu of texts copied is a grid: number, time and lines first, the text last, so a sign the terminal draws wider than counted (⏎ in Windows Terminal) no longer moves the columns of its row.
 - Footer: the popup of images copied has 🗑️ before **Borrar historial** and ⟳ beside it, which reads the history again: an image copied while the popup is up comes in, and the popup grows to its rows.
 - Clipboard: an image copied with the file it was saved to is kept: the snipping tool puts both on the clipboard, and the watcher took it for files copied and left it out. Files copied alone are still not kept. The watcher is version 3, so it takes the folder from the one before.
