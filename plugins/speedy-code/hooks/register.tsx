@@ -1654,6 +1654,64 @@ async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
   await readCopies($)
 }
 
+/** The popup of the images copied, while it is up: a second ▾ closes it and opens it again. */
+let copiesPopup: AbortController | undefined
+
+/**
+ * ▾ beside 🖼️: the images copied in a popup, as Windows + V shows them, each the picture itself on a card
+ * (copies.ps1 on Windows, copies.py on macOS). A card pressed says `pick <id>` once the popup is gone, and that
+ * image is pasted as 🖼️ pastes; "Borrar historial" says `clear`. Where the popup does not come up (macOS
+ * with no pywebview), the menu above the prompt shows them instead. It returns once the popup is up, or the
+ * menu open; the popup is followed after that.
+ */
+async function openCopies ($: EngineInterface) {
+  copiesPopup?.abort()
+  const controller = new AbortController()
+  copiesPopup = controller
+  let up = () => {}
+  const isUp = new Promise<void>(resolve => { up = resolve })
+  const follow = async () => {
+    let isShown = false
+    try {
+      const isWindows = (await osNow($)) === 'windows'
+      const folder = await nativePath($, await clipboardDir($))
+      const popup = $.process.spawn({
+        argv: isWindows
+          ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/copies.ps1`]
+          : [await python($), `${$.plugin.root}/hooks/copies.py`],
+        env: { ...signEnv(), SPEEDY_COPIES: folder, PYTHONIOENCODING: 'utf-8' }
+      })
+      let pending = ''
+      for await (const { stream, text } of popup) {
+        if (controller.signal.aborted) break
+        if (stream !== 'stdout') continue
+        pending += text
+        const lines = pending.split(/\r?\n/)
+        pending = lines.pop() ?? ''
+        for (const line of lines.map(one => one.trim())) {
+          if (line === 'shown') {
+            isShown = true
+            up()
+          } else if (line === 'clear') await clearCopies($, 'images')
+          else if (line.startsWith('pick ')) {
+            await readCopies($)
+            const picked = (await read($, copiedImages)).find(one => one.id === Number(line.slice('pick '.length)))
+            if (picked) await pasteImageFile($, picked.path)
+          }
+        }
+      }
+    } catch (error) {
+      $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+    } finally {
+      if (copiesPopup === controller) copiesPopup = undefined
+    }
+    if (!isShown && !controller.signal.aborted) await openMenu($, 'copied')
+    up()
+  }
+  void follow()
+  await isUp
+}
+
 /** The copies clipboard.py keeps, newest first; none while it has kept none. */
 export function copiesOf (json: string, folder: string): { texts: CopiedText[], images: CopiedImage[] } {
   let data: { texts?: unknown, images?: unknown }
@@ -6083,7 +6141,7 @@ export const register: Register = on => {
       await openMenu($, 'texts')
     } else if (e.element === 'speedy:copied') {
       await closeMenu($, 'more')
-      await openMenu($, 'copied')
+      await openCopies($)
     } else if (e.element === 'speedy:copied-clear:texts' || e.element === 'speedy:copied-clear:images') {
       await clearCopies($, e.element.endsWith('texts') ? 'texts' : 'images')
     } else if (e.element.startsWith('speedy:copied-text:')) {

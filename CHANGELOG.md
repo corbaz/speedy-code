@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: ▾ beside 🖼️ shows the images copied in a popup, as Windows + V does: a card each with the picture itself, sharp, its number, time and size; a card pressed pastes it, and **Borrar historial** forgets them. `copies.ps1` draws it on Windows, `copies.py` and `copies.html` on macOS; the menu of previews in the terminal's cells is left for a Mac with no pywebview.
 - Clipboard: a watcher of a newer version takes the folder from an older one, of any session: a session left open from before an update no longer keeps the new watcher waiting behind its old one (the images of the snipping bar were lost that way). `watch.owner` says the version.
 - Footer: the ▾ menus of copies read in columns: numbers of two digits (01 to 15), every text cut with … where its row ends, and its lines and time in a column of their own. The previews of the images are twice as large (16 cells by 10 rows at most) and each of their pixels blends the part of the image it stands for.
 - Footer: the ▾ menus of copies have **🗑️ borrar historial**, which forgets their texts or their images. On Windows a copy the program that made it still holds (the snipping bar renders its image a moment later) is tried again for five seconds instead of being lost, a blank text beside an image no longer hides the image, and what could not be kept goes to `watch.log` (the kinds the clipboard held, never what it held). On macOS nothing watches the clipboard (endpoint security ends a program that does): `hooks/clipboard.js` keeps what 📥 and 🖼️ paste.
