@@ -1141,7 +1141,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
-    // In columns: the numbers in two digits, every text as wide (padded), and how many lines and when after it.
+    // In a grid: the numbers in two digits, when and how many lines before the text, every text as wide (padded).
     expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: '02' })).toBeDefined()
     const first = (await band.find({ type: 'Text', in: 'speedy:copied-text:8' }))?.text ?? ''
@@ -1149,8 +1149,8 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     expect(first.startsWith(' git status ⏎ git log ')).toBe(true)
     expect(second.startsWith(' Hola, ¿qué tal? ')).toBe(true)
     expect(cells(first)).toBe(cells(second))
-    expect(await band.find({ type: 'Text', text: ' 2 líneas · 10:31' })).toBeDefined()
-    expect(await band.find({ type: 'Text', text: `${' '.repeat(12)}09:05` })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: ' 10:31 · 2 líneas' })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: ` 09:05${' '.repeat(11)}` })).toBeDefined()
     await band.post({ isClicked: true }, { in: 'speedy:copied-text:8' })
     expect(filled).toEqual([{ text: 'git status\ngit log', mode: 'insert' }])
     await band.unmount()
@@ -1240,7 +1240,7 @@ test('copiesOf reads clipboard.py\'s history, and textLine puts a text copied in
   expect(textLine('a​b 👍🏽 c 🗑 d ✈︎ e', 40)).toBe('ab 👍️ c 🗑️ d ✈ e')
   expect(cells(textLine('✅✅✅✅✅✅', 7))).toBeLessThanOrEqual(7)
   expect([copiedNumber(0), copiedNumber(14)]).toEqual(['01', '15'])
-  expect(copiedMeta('uno\ndos\ntres', '2026-12-04 16:24')).toBe('3 líneas · 16:24')
+  expect(copiedMeta('uno\ndos\ntres', '2026-12-04 16:24')).toBe('16:24 · 3 líneas')
   expect(copiedMeta('uno', '2026-12-04 16:24')).toBe('16:24')
 })
 

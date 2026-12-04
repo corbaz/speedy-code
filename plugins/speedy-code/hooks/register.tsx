@@ -1931,7 +1931,9 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
   const { Box, Client, Text } = elements
   const list = await read($, copiedTexts)
   if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ningún texto: en macOS se guardan los que pegás con 📥.' : '  Todavía no copiaste ningún texto.'}</Text>
-  // A row each, in columns: the number, the text cut with … to what is left, and how many lines and when.
+  // A row each, in a grid: the number, when it was copied and how many lines it has, then the text cut with … to
+  // what is left. The text goes last: a sign the terminal draws wider than counted moves only what follows it
+  // on its row, never the columns.
   const metas = list.map(one => copiedMeta(one.text, one.at))
   const metaWidth = Math.max(...metas.map(cells))
   // The frame and its padding take four cells; the number two, the gaps around the text three, and one is
@@ -1945,9 +1947,9 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
         return (
           <Box key={`copied-text:${one.id}`} flexDirection="row">
             <Text bold color={TEXTS_COLOR}>{copiedNumber(index)}</Text>
-            <Client key={`speedy:copied-text:${one.id}`} module="./control.tsx" width={cells(label)} props={{ label, color: '#e9ecef' }} />
             {/* Never on a second line: at worst it is cut. */}
-            <Text dimColor wrap="truncate-end">{` ${(metas[index] ?? '').padStart(metaWidth)}`}</Text>
+            <Text dimColor wrap="truncate-end">{` ${(metas[index] ?? '').padEnd(metaWidth)}`}</Text>
+            <Client key={`speedy:copied-text:${one.id}`} module="./control.tsx" width={cells(label)} props={{ label, color: '#e9ecef' }} />
           </Box>
         )
       })}
@@ -1965,10 +1967,10 @@ export function copiedNumber (index: number) {
   return `${index + 1}`.padStart(2, '0')
 }
 
-/** What a copied text's row says after it: how many lines it has, when more than one, and when it was copied. */
+/** What a copied text's row says before it: when it was copied, and how many lines it has when more than one. */
 export function copiedMeta (text: string, at: string) {
   const lines = text.split('\n').length
-  return `${lines > 1 ? `${lines} líneas · ` : ''}${at.slice(11)}`
+  return `${at.slice(11)}${lines > 1 ? ` · ${lines} líneas` : ''}`
 }
 
 /** The cells a copied image's tile takes: its thumb, the widest one (32), and a gap after it. */
