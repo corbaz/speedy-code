@@ -752,14 +752,11 @@ test('the 📎 menu with no narration kept says so, and clear is always there', 
   await ui.unmount()
 })
 
-test('👁️ opens the images menu, which says so when nothing was pasted', { timeoutMs: 30000 }, async ($, on) => {
-  on('session.id', () => ({ value: 'test-session' }))
+test('the footer has no 👁️: the images copied are seen from ▾ beside 🖼️', { timeoutMs: 30000 }, async ($, on) => {
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
-  await ui.post({ isClicked: true }, { in: 'speedy:images' })
-  const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: / Imágenes / })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /Todavía no hay imágenes en el historial/ })).toBeDefined()
-  await band.unmount()
+  const missing = await ui.find({ type: 'Text', in: 'speedy:images' }).then(() => '', (error: unknown) => String(error))
+  expect(missing).toMatch(/no Client keyed "speedy:images"/)
+  expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
   await ui.unmount()
 })
 
@@ -1237,6 +1234,11 @@ test('copiesOf reads clipboard.py\'s history, and textLine puts a text copied in
   expect(copiesOf('not json', '/x')).toEqual({ texts: [], images: [] })
   expect(textLine('  uno\r\ndos\t\ttres  ', 40)).toBe('uno ⏎ dos tres')
   expect(textLine('una línea muy larga que no entra', 10)).toBe('una línea…')
+  // A sign every terminal draws two cells wide is counted so, whatever it was written with: its row keeps its
+  // columns. What takes no cell (joiners, zero-width spaces, skin tones) goes.
+  expect(textLine('listo ✅ y 漢 ok', 40)).toBe('listo ✅️ y 漢️ ok')
+  expect(textLine('a​b 👍🏽 c 🗑 d ✈︎ e', 40)).toBe('ab 👍️ c 🗑️ d ✈ e')
+  expect(cells(textLine('✅✅✅✅✅✅', 7))).toBeLessThanOrEqual(7)
   expect([copiedNumber(0), copiedNumber(14)]).toEqual(['01', '15'])
   expect(copiedMeta('uno\ndos\ntres', '2026-12-04 16:24')).toBe('3 líneas · 16:24')
   expect(copiedMeta('uno', '2026-12-04 16:24')).toBe('16:24')
@@ -2495,7 +2497,7 @@ test('nerdText: an emoji gives way to its Nerd Fonts glyph and the label keeps i
   // On macOS the cell after a glyph is a plain blank: Ghostty draws the glyph whole only before one.
   expect(nerdText(' 📋 ', ' ')).toBe(' \uf0c5  ')
   expect(nerdText(' × ', ' ')).toBe(' \uea76 ')
-  for (const label of [' 📋 ', ' 🖼️ imagen ', ' ⚙️ ', ' 🗣  Elena · ES ▾', ' 👁️ ver imágenes ']) expect(cells(nerdText(label))).toBe(cells(label))
+  for (const label of [' 📋 ', ' 🖼️ imagen ', ' ⚙️ ', ' 🗣  Elena · ES ▾', ' 👁️ ']) expect(cells(nerdText(label))).toBe(cells(label))
   // A one-cell sign's glyph brings the cell it spills over.
   for (const label of [' ⏸︎ ', ' ✔ ', ' ⏳ ']) expect(cells(nerdText(label))).toBe(cells(label) + 1)
 })

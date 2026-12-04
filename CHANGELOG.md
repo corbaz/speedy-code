@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Footer: 👁️ and its menu of the images pasted are gone; the images copied are seen and pasted from ▾ beside 🖼️. The chips above the prompt still open their image.
+- Footer: the ▾ menu of texts copied keeps its columns with emoji and wide letters in a text: each is counted as wide as the terminal draws it, and what takes no cell goes.
 - Footer: ▾ beside 🖼️ shows the images copied in a popup, as Windows + V does: a card each with the picture itself, sharp, its number, time and size; a card pressed pastes it, and **Borrar historial** forgets them. `copies.ps1` draws it on Windows, `copies.py` and `copies.html` on macOS; the menu of previews in the terminal's cells is left for a Mac with no pywebview.
 - Clipboard: a watcher of a newer version takes the folder from an older one, of any session: a session left open from before an update no longer keeps the new watcher waiting behind its old one (the images of the snipping bar were lost that way). `watch.owner` says the version.
 - Footer: the ▾ menus of copies read in columns: numbers of two digits (01 to 15), every text cut with … where its row ends, and its lines and time in a column of their own. The previews of the images are twice as large (16 cells by 10 rows at most) and each of their pixels blends the part of the image it stands for.

@@ -27,7 +27,6 @@ From left to right:
 | ▾ (beside 📥) | The texts copied: the last 15 texts that went through the clipboard, newest first, a line each numbered 01 to 15 (its lines joined by ⏎, cut with … where the row ends) with how many lines it has and when it was copied, in columns. A press pastes it at the cursor as 📥 does, and the menu closes. **🗑️ borrar historial**, under them, forgets them all |
 | 🖼️ | Pastes the clipboard's image (the system presses Alt+V on Windows, Ctrl+V on macOS, for you) |
 | ▾ (beside 🖼️) | The images copied, in a popup as Windows + V shows its history (`copies.ps1` on Windows, `copies.py` on macOS): the last 15 images that went through the clipboard, newest first, a card each with the picture itself (its own size when it fits, made smaller when not), its number, when it was copied and its size. A card pressed closes the popup and pastes that image as 🖼️ does: it goes on the clipboard and the system presses Alt+V (Ctrl+V on macOS). **Borrar historial**, on its top line, forgets them all and their files. Where the popup cannot come up (macOS with no pywebview), the menu above the prompt shows them as small previews drawn in the terminal's cells instead |
-| 👁️ | The image history: the mod keeps a copy of each pasted image in `%LOCALAPPDATA%\speedy-code\images`, the newest 15. Each row has 👁️, which opens it in a framed popup in the middle of the screen (its own proportions, up to 80% of the screen, never enlarged; its ✕ or Esc closes it and leaves the menu open), and 🖼️, which puts it in the prompt again: an image of this session, which Claude already has, by writing its `[Image #N]`, so no new number is taken; one of another session by pasting it (through the clipboard and Alt+V), when Claude Code gives it a new number. 🗑️ deletes the mod's copies only, never Claude Code's files |
 | 📸 | Takes a capture of the screen with the system's own tool: Windows' snipping bar (the one `Win+Shift+S` opens), macOS' `screencapture`. Every screen is offered, so you go to the one you want and mark a rectangle or a window; Escape takes nothing. The image is left on the clipboard, pasted in the prompt as 🖼️ pastes one, and shown in a popup, framed as the others: **Guardar**, on its top line, saves it as `captura_<date>_<time>.png` in `Pictures\speedy-code` and says where. Each capture keeps its own preview: another one closes none, so all of them stay on the screen until you close each. On Windows it opens a step aside from the one before; on macOS over it, and ✥ carries it elsewhere. The button shows ⏳ while it waits |
 | 🗑️ | Clears the draft |
 | │ *Model* · *effort* ▾ | Opens the model menu (see below); a bar sets it apart from the tools |
@@ -50,7 +49,7 @@ From left to right:
 Each `[Image #N]` in the draft is painted blue in the prompt, and gets a chip above it: a click opens
 that image in the popup, with no menu.
 
-Each menu (voices, microphones, models, audios, images, settings) shows framed above the prompt; its icon, clicked again,
+Each menu (voices, microphones, models, audios, texts copied, settings) shows framed above the prompt; its icon, clicked again,
 closes it, as its ✕ does.
 
 ## Reading aloud

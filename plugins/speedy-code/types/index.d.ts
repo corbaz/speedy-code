@@ -14,9 +14,9 @@ export type Listening = 'off' | 'loading' | 'on'
 export type Heard = { number: number; text: string }
 
 /** A menu shown above the prompt: none, the voices, the microphones, the settings, the Claude models, the
- * more panel, the narrations kept (📎), the images pasted in this session (👁), or the texts and the images
+ * more panel, the narrations kept (📎), or the texts and the images
  * copied to the clipboard (the arrows beside paste and paste image). */
-export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'images' | 'socials' | 'new' | 'sessions' | 'mode' | 'texts' | 'copied'
+export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'socials' | 'new' | 'sessions' | 'mode' | 'texts' | 'copied'
 
 /** A text copied to the clipboard, as clipboard.py keeps it: its number, the text and when (`yyyy-mm-dd hh:mm`). */
 export type CopiedText = { id: number; text: string; at: string }
@@ -143,8 +143,6 @@ declare module 'claude-code' {
       clips: HistoryClip[]
       /** The kept narration playing from the 📎 menu: its path; empty when none. */
       clipNow: string
-      /** The images the mod keeps, newest first, as the 👁 menu lists them. */
-      pastedImages: PastedImage[]
       /** The image numbers the draft names, in order: a chip each above the prompt. */
       draftIds: number[]
       copiedTexts: CopiedText[]

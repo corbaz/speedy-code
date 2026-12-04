@@ -26,7 +26,7 @@ const HISTORY_DIR = 'speedy-code/audio'
 const HISTORY_LENGTH = 10
 /** How much of a narration's text names its file. */
 const HISTORY_NAME_LENGTH = 40
-/** How many of the newest pasted images the mod keeps copies of, and its menu lists. */
+/** How many of the newest pasted images the mod keeps copies of, for the chips above the prompt. */
 const IMAGES_LENGTH = 15
 /** The mod's own copies of the pasted images, under the local app data: Claude Code's may go. */
 const IMAGES_DIR = 'speedy-code/images'
@@ -73,7 +73,6 @@ export const MAC = {
   /** A file to the Trash by Finder, where Put Back brings it again. */
   trash: (path: string) => ['osascript', '-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'return "deleted"', '-e', 'end run', path],
   clearClips: ['/bin/sh', '-c', 'rm -f "$SPEEDY_HISTORY"/*.mp3 "$SPEEDY_HISTORY"/*.txt'],
-  clearImages: ['/bin/sh', '-c', 'find "$SPEEDY_DIR" -maxdepth 1 -type f -delete 2>/dev/null; true'],
   /** As Windows keeps them: a copy whose bytes are already kept is skipped, and the newest SPEEDY_KEEP by name stay. */
   keepImages: ['/bin/sh', '-c', [
     'mkdir -p "$SPEEDY_DIR"',
@@ -332,7 +331,6 @@ const sessionRows = atom({ plugin: 'speedy-code', key: 'sessionRows' } as const,
 const isLoadingSessions = atom({ plugin: 'speedy-code', key: 'isLoadingSessions' } as const, false)
 const permissionMode = atom({ plugin: 'speedy-code', key: 'permissionMode' } as const, '' as PermissionMode)
 /** The images the mod keeps, newest first, as the 👁 menu lists them. */
-const pastedImages = atom({ plugin: 'speedy-code', key: 'pastedImages' } as const, [] as PastedImage[])
 /** The texts and the images copied to the clipboard, newest first, as the ▾ menus beside 📥 and 🖼️ list them. */
 const copiedTexts = atom({ plugin: 'speedy-code', key: 'copiedTexts' } as const, [] as CopiedText[])
 const copiedImages = atom({ plugin: 'speedy-code', key: 'copiedImages' } as const, [] as CopiedImage[])
@@ -544,16 +542,6 @@ async function openMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
   if (which === 'history') {
     const found = await listClips($)
     await update($, clips, () => withStarted(found))
-  }
-  // The images too: the copies kept are listed at once, and one pasted a moment ago is copied after
-  // the menu is open, by PowerShell on Windows, slow to start: the menu shows it as it comes.
-  if (which === 'images') {
-    const kept = await ourImages($)
-    await update($, pastedImages, () => kept)
-    void keepImages($).then(async () => {
-      const found = await ourImages($)
-      await update($, pastedImages, () => found)
-    }).catch(() => {})
   }
   // The copies kept, read as the menu opens: clipboard.py writes them as they are copied.
   if (which === 'texts' || which === 'copied') await readCopies($)
@@ -955,13 +943,9 @@ function voiceTitle (chosen: Picks) {
   return `Voz: ${nameOf(id).name} (${languageName(active)} - ${countryOf(id)})`
 }
 
-/** Closes a menu, wherever it shows. The images menu takes its open picture with it. */
+/** Closes a menu, wherever it shows. */
 async function closeMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
   await dropEmptyAccounts($)
-  if (which === 'images') {
-    viewing.page?.abort()
-    viewing.page = undefined
-  }
   if ((await read($, menu)) === which) await update($, menu, () => '')
 }
 
@@ -1461,31 +1445,17 @@ async function imagesDir ($: EngineInterface) {
   return appDataDir($, IMAGES_DIR)
 }
 
-/** The mod's copies, newest first: what the 👁 menu lists. */
-async function ourImages ($: EngineInterface): Promise<PastedImage[]> {
-  const dir = await imagesDir($)
-  return (await $.fs.list(dir).catch(() => []))
-    .flatMap(entry => {
-      const kept = keptImage(entry.name)
-      return kept ? [{ id: kept.id, path: `${dir}/${entry.name}`, stamp: kept.stamp, session: kept.session }] : []
-    })
-    .sort((a, b) => b.stamp.localeCompare(a.stamp) || b.id - a.id)
-    .slice(0, IMAGES_LENGTH)
-}
-
 /** The session images already copied in this run, by `<session>-<N>`: none is copied twice. */
 const copied = new Set<string>()
 
 /**
  * Copies the session's newest pasted images Claude Code holds into the mod's own folder, once each, and
- * keeps the newest IMAGES_LENGTH there. Those at or under the number the history was last cleared at,
- * in this session, are not copied again: clearing would undo itself. One with the same bytes as a copy
- * already kept is not copied either: pasting a kept image again does not list it twice.
+ * keeps the newest IMAGES_LENGTH there: a chip above the prompt opens its image from there once Claude
+ * Code's file is gone. One with the same bytes as a copy already kept is not copied again.
  */
 async function keepImages ($: EngineInterface) {
   const session = (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
   if (!session) return
-  const cleared = ((await $.store.get('imagesCleared')) ?? {}) as Record<string, number>
   const dir = await imagesDir($)
   const ours = new Set((await $.fs.list(dir).catch(() => [])).flatMap(entry => {
     const kept = keptImage(entry.name)
@@ -1493,7 +1463,7 @@ async function keepImages ($: EngineInterface) {
   }))
   const fresh = (await sessionImages($)).filter(image => {
     const key = `${session}-${image.id}`
-    return image.id > (cleared[session] ?? 0) && !ours.has(key) && !copied.has(key)
+    return !ours.has(key) && !copied.has(key)
   })
   if (fresh.length === 0) return
   const stamp = stampOf(new Date())
@@ -1505,7 +1475,7 @@ async function keepImages ($: EngineInterface) {
   await $.process.run(
     !isWindows ? MAC.keepImages : ['powershell', '-NoProfile', '-NonInteractive', '-Command', [
       'New-Item -ItemType Directory -Force -Path $env:SPEEDY_DIR | Out-Null',
-      // An image already kept, pasted again (from the menu's 🖼️), has the same bytes: it is not kept twice.
+      // An image already kept, pasted again, has the same bytes: it is not kept twice.
       // SHA-256 by .NET itself: Get-FileHash is missing from some PowerShell 5.1 setups.
       '$sha = [Security.Cryptography.SHA256]::Create(); function Hash($path) { try { [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))) } catch { "" } }',
       '$known = @{}; Get-ChildItem -LiteralPath $env:SPEEDY_DIR -File | ForEach-Object { $known[(Hash $_.FullName)] = $true }',
@@ -1514,37 +1484,6 @@ async function keepImages ($: EngineInterface) {
     ].join('; ')],
     { env: { SPEEDY_DIR: await nativePath($, dir), SPEEDY_COPIES: copies.join('\n'), SPEEDY_KEEP: String(IMAGES_LENGTH) } }
   ).catch(() => undefined)
-}
-
-/**
- * Deletes the mod's copies, every one, and notes the highest number of this session cleared: those are not
- * copied again. Claude Code's own files are never touched: it may still need them.
- */
-async function clearImages ($: EngineInterface) {
-  viewing.page?.abort()
-  viewing.page = undefined
-  const session = (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
-  const highest = Math.max(0, ...(await sessionImages($, Infinity)).map(image => image.id))
-  if (session) await $.store.set('imagesCleared', { ...((await $.store.get('imagesCleared')) ?? {}) as Record<string, number>, [session]: highest })
-  const gone = (await ourImages($)).length
-  await $.process.run(
-    (await osNow($)) === 'windows'
-      ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', 'Get-ChildItem -LiteralPath $env:SPEEDY_DIR -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue']
-      : MAC.clearImages,
-    { env: { SPEEDY_DIR: await nativePath($, await imagesDir($)) } }
-  ).catch(() => undefined)
-  await update($, pastedImages, () => [])
-  $.ui.toast(`speedy-code: borré ${gone} imágenes del historial.`)
-}
-
-/** While the images menu is open, keeps and lists the images again: one pasted meanwhile shows. */
-async function followImages ($: EngineInterface) {
-  if ((await read($, menu)) !== 'images') return
-  await keepImages($)
-  const found = await ourImages($)
-  const shown = await read($, pastedImages)
-  // Only a change draws the menu again.
-  if (found.map(image => image.path).join('|') !== shown.map(image => image.path).join('|')) await update($, pastedImages, () => found)
 }
 
 /** The draft as last painted: painting again only on a change. */
@@ -1572,25 +1511,6 @@ async function followDraft ($: EngineInterface) {
   isPainted = runs.length > 0
   // Not painted (the box changed meanwhile): the next look tries again.
   if (runs.length > 0 && !painted?.isPainted) paintedDraft = undefined
-}
-
-/**
- * Puts a kept image in the prompt again. One of this session Claude already has: its `[Image #N]` is
- * written at the caret, so no new number is taken and the clipboard is left alone. One of another session
- * is pasted: it goes on the clipboard, then Windows presses Alt+V, as the 🖼️ button pastes (no mod can
- * attach an image to the draft), and Claude Code gives it a new number.
- */
-async function repasteImage ($: EngineInterface, image: PastedImage) {
-  const session = (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
-  // The session is read from the copy's own name: a list kept from before a reload may lack the field.
-  const owner = keptImage(image.path.split('/').pop() ?? '')?.session ?? image.session
-  if (session && owner === session) {
-    const draft = (await $.prompt.read().catch(() => ({ text: '' }))).text
-    const before = draft === '' || /\s$/.test(draft) ? '' : ' '
-    await $.prompt.fill({ text: `${before}[Image #${image.id}] `, mode: 'insert' })
-    return
-  }
-  await pasteImageFile($, image.path)
 }
 
 /**
@@ -1765,9 +1685,32 @@ export function rasterCells (thumb: CopiedImage['thumb']) {
   return (new Uint8Array(words.buffer) as Uint8Array & { toBase64: () => string }).toBase64()
 }
 
-/** A copied text in one line of `most` cells: its lines joined by ⏎, its spaces run together. */
+/** What takes no cell of its own: zero-width spaces and joiners, variation selectors, a soft hyphen, skin tones. */
+const UNSEEN = /[­​-‏⁠︎️﻿]|[\u{1f3fb}-\u{1f3ff}]/gu
+/** Signs drawn two cells wide: pictographs, and the wide letters of Chinese, Japanese and Korean. */
+const WIDE = /\p{Extended_Pictographic}|[ᄀ-ᅟ⺀-〾ぁ-㏿㐀-䶿一-鿿ꀀ-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/gu
+
+/**
+ * A copied text in one line of `most` cells: its lines joined by ⏎, its spaces run together, cut with … where
+ * it does not fit. Every sign a terminal draws two cells wide is followed by U+FE0F, which `cells` counts as
+ * two (a pictograph is drawn so in color, a wide letter is anyway); a pictograph drawn as text (✈, ©) is left
+ * one cell. What takes no cell goes. So the row is as wide as counted, and its columns hold.
+ */
 export function textLine (text: string, most: number) {
-  return cutCells(text.trim().replace(/\r?\n/g, ' ⏎ ').replace(/[\t ]+/g, ' '), most)
+  const plain = text.trim().replace(/\r?\n/g, ' ⏎ ').replace(/[\t ]+/g, ' ').replace(UNSEEN, '')
+  const marked = plain.replace(WIDE, sign => {
+    const code = sign.codePointAt(0) ?? 0
+    const isWide = code >= 0x1f000 || /\p{Emoji_Presentation}/u.test(sign) || !/\p{Extended_Pictographic}/u.test(sign)
+    return isWide ? `${sign}️` : sign
+  })
+  if (cells(marked) <= most) return marked
+  // Cut between signs, never between a sign and its U+FE0F.
+  let out = ''
+  for (const unit of marked.match(/.️?/gsu) ?? []) {
+    if (cells(out + unit) > most - 1) break
+    out += unit
+  }
+  return `${out}…`
 }
 
 /** The image `[Image #N]` names in this session: Claude Code's file, else the mod's copy of it. */
@@ -1977,37 +1920,6 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   }
 }
 
-/** The 👁 menu: the images kept, newest first, each with 👁️ to see it and 🖼️ to paste it again. */
-async function imagesMenu ($: EngineInterface, e: Drawn) {
-  const elements = glyphed($.ui.resolve(e))
-  if (!('Client' in elements)) return null
-  const { Box, Client, Text } = elements
-  const list = await read($, pastedImages)
-  if (list.length === 0) return <Text dimColor>{'  Todavía no hay imágenes en el historial.'}</Text>
-  const clear = ' 🗑️ limpiar historial '
-  const control = (key: string, label: string) => (
-    <Client key={key} module="./control.tsx" width={cells(label)} props={{ label, color: IMAGE_COLOR, bold: true }} />
-  )
-  return (
-    <Box flexDirection="column">
-      {list.map((image, index) => {
-        const label = `[Image #${image.id}]`
-        return (
-          <Box key={`image:${image.path}`} flexDirection="row">
-            {control(`speedy:image-view:${index}`, ' 👁️ ')}
-            {control(`speedy:image-paste:${index}`, ' 🖼️ ')}
-            <Text bold color={IMAGE_COLOR}>{` ${label.padEnd(12)}`}</Text>
-            <Text dimColor>{` ${image.stamp ?? ''}`}</Text>
-          </Box>
-        )
-      })}
-      <Box marginTop={1} flexDirection="row">
-        <Client key="speedy:images-clear" module="./control.tsx" width={cells(clear)} props={{ label: clear, color: '#ff6b6b', bold: true }} />
-      </Box>
-    </Box>
-  )
-}
-
 /** The color of the ▾ menus of copies: 📥's and 🖼️'s, with Nerd Fonts. */
 const TEXTS_COLOR = '#63e6be'
 const COPIED_COLOR = '#b197fc'
@@ -2034,7 +1946,8 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
           <Box key={`copied-text:${one.id}`} flexDirection="row">
             <Text bold color={TEXTS_COLOR}>{copiedNumber(index)}</Text>
             <Client key={`speedy:copied-text:${one.id}`} module="./control.tsx" width={cells(label)} props={{ label, color: '#e9ecef' }} />
-            <Text dimColor>{` ${(metas[index] ?? '').padStart(metaWidth)}`}</Text>
+            {/* Never on a second line: at worst it is cut. */}
+            <Text dimColor wrap="truncate-end">{` ${(metas[index] ?? '').padStart(metaWidth)}`}</Text>
           </Box>
         )
       })}
@@ -4738,7 +4651,6 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'paste', key: 'speedy:texts', footer: '▾ ', panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
     { group: 'image', key: 'speedy:image', footer: ' 🖼️ ', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
     { group: 'image', key: 'speedy:copied', footer: '▾ ', panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
-    { group: 'image', key: 'speedy:images', footer: ' 👁️ ', panel: ' 👁️ ver imágenes ', color: '#74c0fc', tip: 'ver imágenes' },
     // An emoji takes no color: the glyph tells it is at work.
     { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ corregir ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'corregir el texto' },
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
@@ -5768,8 +5680,6 @@ export const register: Register = on => {
     await update($, isShooting, () => false)
     // The model in use, followed as it changes: see followModel.
     $.clock.every(1500, () => followModel($))
-    // The images menu, kept in step with what is pasted while it is open: see followImages.
-    $.clock.every(1500, () => followImages($))
     // The draft's [Image #N], painted and with a chip each above the prompt: see followDraft.
     if (e.isInteractive) $.clock.every(500, () => followDraft($))
     // The texts and images copied, kept by clipboard.py while the session runs, and shown as they come.
@@ -6071,16 +5981,6 @@ export const register: Register = on => {
       const chosenGender = e.element.slice('speedy:gender:'.length) === 'Male' ? 'Male' : 'Female'
       await update($, gender, () => chosenGender)
       await update($, page, () => 0)
-    } else if (e.element === 'speedy:images') {
-      await openMenu($, 'images')
-    } else if (e.element === 'speedy:images-clear') {
-      await clearImages($)
-    } else if (e.element.startsWith('speedy:image-view:')) {
-      const image = (await read($, pastedImages))[Number(e.element.slice('speedy:image-view:'.length))]
-      if (image) void openView($, image)
-    } else if (e.element.startsWith('speedy:image-paste:')) {
-      const image = (await read($, pastedImages))[Number(e.element.slice('speedy:image-paste:'.length))]
-      if (image) await repasteImage($, image)
     } else if (e.element.startsWith('speedy:draft-image:')) {
       // A chip above the prompt: its image opens straight in the popup, with no menu.
       const image = await draftImage($, Number(e.element.slice('speedy:draft-image:'.length)))
@@ -6187,8 +6087,8 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'images' ? 'Imágenes' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
-      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'images' ? '#74c0fc' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
+      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the
       // tree (drawn over it) and column-reverse puts it on top, pulled one row down onto the border:
@@ -6197,7 +6097,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column-reverse" width={width}>
           <Box flexDirection="column" width={width} borderStyle="single" borderColor={color} paddingX={1} paddingTop={1}>
-            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'images' ? await imagesMenu($, e) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'texts' ? await textsMenu($, e, width) : shown === 'copied' ? await copiedMenu($, e, width) : await settingsMenu($, e, width, e.props.maxRows)}
+            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'texts' ? await textsMenu($, e, width) : shown === 'copied' ? await copiedMenu($, e, width) : await settingsMenu($, e, width, e.props.maxRows)}
           </Box>
           <Box flexDirection="row" width={width} marginBottom={-1}>
             <Box flexGrow={1} justifyContent="center">
