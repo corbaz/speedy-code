@@ -1574,6 +1574,17 @@ async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
   await readCopies($)
 }
 
+/** 🗑️ on a card of the popup of copies: that one copy forgotten, an image's file too. */
+async function forgetCopy ($: EngineInterface, kind: 'texts' | 'images', id: number) {
+  const folder = await nativePath($, await clipboardDir($))
+  const argv = (await osNow($)) === 'mac'
+    ? ['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'forget', folder, kind, String(id)]
+    : [await python($), `${$.plugin.root}/hooks/clipboard.py`, 'forget', folder, kind, String(id)]
+  const said = (await $.process.run(argv).catch(() => undefined))?.stdout.trim() ?? ''
+  if (said !== 'forgot' && said !== 'none') $.ui.toast('speedy-code: no pude borrar la imagen.')
+  await readCopies($)
+}
+
 /** The popup of the images copied, while it is up: a second ▾ closes it and opens it again. */
 let copiesPopup: AbortController | undefined
 
@@ -1613,9 +1624,12 @@ async function openCopies ($: EngineInterface) {
             isShown = true
             up()
           } else if (line === 'clear') await clearCopies($, 'images')
-          else if (line.startsWith('pick ')) {
+          else if (/^delete \d+$/.test(line)) await forgetCopy($, 'images', Number(line.slice('delete '.length)))
+          else if (/^(pick|paste) \d+$/.test(line)) {
+            // `pick`: a card pressed, the popup gone. `paste`: a card checked, the popup still up, the keys
+            // already given back to the terminal. Each is pasted in turn, as 🖼️ pastes.
             await readCopies($)
-            const picked = (await read($, copiedImages)).find(one => one.id === Number(line.slice('pick '.length)))
+            const picked = (await read($, copiedImages)).find(one => one.id === Number(line.split(' ')[1]))
             if (picked) await pasteImageFile($, picked.path)
           }
         }

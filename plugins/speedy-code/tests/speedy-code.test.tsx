@@ -212,7 +212,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     ran.push([...e.argv])
     // The history's own commands: clipboard.py or clipboard.js forget a kind; clipboard.js keeps a paste on macOS.
     if (e.argv.some(arg => arg.endsWith('clipboard.py') || arg.endsWith('clipboard.js'))) {
-      return { value: { exitCode: 0, stdout: e.argv.includes('clear') ? 'cleared' + String.fromCharCode(10) : 'text' + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: 0, stdout: (e.argv.includes('clear') ? 'cleared' : e.argv.includes('forget') ? 'forgot' : 'text') + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.endsWith('sessions.py'))) {
       await SESSIONS.gate
@@ -1177,6 +1177,27 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / 🖼️ Imágenes copiadas / })).toBeUndefined()
     await band.unmount()
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+    COPIES.popupSays = ''
+    COPIES.popups = []
+  }
+})
+
+test('a card checked in the popup is pasted with the popup still up, one more for each; its 🗑️ forgets that one image', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  COPIES.popupSays = 'paste 7\r\npaste 5\r\ndelete 7\r\n'
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    await w.clock.settle()
+    expect(w.pressed).toEqual([
+      'image C:\\Users\\test\\speedy-code\\clipboard\\images\\7.png',
+      'image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'
+    ])
+    const forgot = w.ran.find(argv => argv.includes('forget'))
+    expect(forgot?.slice(-4)).toEqual(['forget', 'C:\\Users\\test\\speedy-code\\clipboard', 'images', '7'])
     await ui.unmount()
   } finally {
     COPIES.history = ''
