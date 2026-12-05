@@ -1744,10 +1744,23 @@ async function readCopies ($: EngineInterface) {
   if (stamp(images) !== stamp(await read($, copiedImages))) await update($, copiedImages, () => images)
 }
 
+/** Whether a look at the clipboard for an open menu is under way: a slow osascript never has a second start. */
+let isFollowing = false
+
 /** While a ▾ menu of copies is open, what is copied meanwhile shows in it. */
 async function followCopies ($: EngineInterface) {
   const shown = await read($, menu)
   if (shown !== 'texts' && shown !== 'copied') return
+  if (isFollowing) return
+  isFollowing = true
+  try {
+    await lookAtClipboard($)
+  } finally {
+    isFollowing = false
+  }
+}
+
+async function lookAtClipboard ($: EngineInterface) {
   // On macOS no watcher keeps them: while the menu is open, a copy made meanwhile is kept by clipboard.js,
   // once, when the clipboard's change count moved.
   if ((await osNow($)) === 'mac') {
