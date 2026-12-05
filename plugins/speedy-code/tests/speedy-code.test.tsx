@@ -3189,9 +3189,13 @@ test('while a capture is waited for 📸 shows ⏳ and another press only says s
   SHOT.gate = new Promise<void>(resolve => { open = resolve })
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    // Its name over it, while the pointer is on it; none while the capture is marked: it would be in it.
+    const shotTip = async () => (await ui.findAll({})).some(element => element.type === 'Box' && element.key === 'tip:speedy:shot')
+    expect(await shotTip()).toBe(true)
     await ui.post({ isClicked: true }, { in: 'speedy:shot' })
     await w.clock.advance(100)
     expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' ⏳ ')
+    expect(await shotTip()).toBe(false)
     await ui.post({ isClicked: true }, { in: 'speedy:shot' })
     await w.clock.advance(100)
     expect(SHOT.taken.length).toBe(1)
@@ -3200,6 +3204,7 @@ test('while a capture is waited for 📸 shows ⏳ and another press only says s
     await w.clock.advance(100)
     expect(TOASTS).toContain('speedy-code: no pude tomar la captura: no pude abrir el recorte de Windows')
     expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
+    expect(await shotTip()).toBe(true)
     await ui.unmount()
   } finally {
     open()
