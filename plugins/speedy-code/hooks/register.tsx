@@ -618,7 +618,7 @@ export const MODES: ReadonlyArray<readonly [Exclude<PermissionMode, ''>, string,
   ['default', 'Manual', 'Manual', '#e9ecef', 'Pregunta antes de editar un archivo o de correr un comando: vos aprobás cada acción.'],
   ['acceptEdits', 'Aceptar ediciones', 'Ediciones', '#b197fc', 'Edita los archivos sin preguntar; los comandos y lo demás siguen pidiendo permiso.'],
   ['plan', 'Plan', 'Plan', '#38d9a9', 'Solo lee e investiga, y propone un plan: no cambia nada hasta que lo aprobás.'],
-  ['bypassPermissions', 'Sin permisos (YOLO)', 'Sin permisos', '#ff6b6b', 'No pregunta nada: edita y ejecuta todo. Solo para carpetas de confianza.'],
+  ['bypassPermissions', 'YOLO', 'YOLO', '#ff6b6b', 'No pregunta nada: edita y ejecuta todo. Solo para carpetas de confianza.'],
   ['auto', 'Auto', 'Auto', '#ffd43b', 'No te pregunta: otro modelo revisa cada acción, deja pasar lo seguro y frena lo riesgoso.']
 ]
 const MODE_COLOR = '#ffa94d'
@@ -714,7 +714,7 @@ async function modeMenu ($: EngineInterface, e: Drawn) {
         </Box>
       ))}
       <Box marginTop={1}>
-        <Text dimColor>{'  shift+tab también lo cambia. Auto y Sin permisos solo están si la sesión los tiene habilitados.'}</Text>
+        <Text dimColor>{'  shift+tab también lo cambia. Auto y YOLO solo están si la sesión los tiene habilitados.'}</Text>
       </Box>
     </Box>
   )
@@ -1390,7 +1390,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
           </Box>
           )
         })}
-      <Box marginTop={1} flexDirection="row">{action('speedy:clip-clear', ' 🗑️ limpiar historial ', '#ff6b6b')}</Box>
+      <Box marginTop={1} flexDirection="row">{action('speedy:clip-clear', ' 🗑️ borrar historial ', '#ff6b6b')}</Box>
     </Box>
   )
 }
@@ -1655,18 +1655,38 @@ async function copiesInDraft ($: EngineInterface) {
 let copiesPopup: AbortController | undefined
 
 /**
- * ▾ beside 🖼️: the images copied in a popup, as Windows + V shows them, each the picture itself on a card
- * (copies.ps1 on Windows, copies.py on macOS). A card pressed says `pick <id>` once the popup is gone, and that
- * image is pasted as 🖼️ pastes; "Borrar historial" says `clear`. Where the popup does not come up (macOS
- * with no pywebview), the menu above the prompt shows them instead. It returns once the popup is up, or the
- * menu open; the popup is followed after that.
+ * A popup of the images copied, started: it gets ready unseen and comes up once the mod writes its wake file
+ * (SPEEDY_STANDBY), at once when that is written before it starts. `up` says whether it came up.
  */
-async function openCopies ($: EngineInterface) {
-  copiesPopup?.abort()
+type CopiesRun = { controller: AbortController, wake: string, isAlive: boolean, up: Promise<boolean> }
+
+/** The popup standing by for the next ▾: started ahead, so it comes up at once instead of in two seconds. */
+let copiesStandby: CopiesRun | undefined
+/** A ▾ is bringing the popup up: a second press meanwhile does nothing (it would close it and start over). */
+let isOpeningCopies = false
+/** The popup never came up when woken (macOS with no pywebview): none stands by. */
+let isCopiesMissing = false
+
+/** A wake file of its own for a popup about to start. */
+async function copiesWake ($: EngineInterface) {
+  return homeFile($, `${CONTROL_DIR}/copies-${crypto.randomUUID()}.wake`)
+}
+
+/** What a wake file says: the ids already in the prompt and the popup's signature, a line each. */
+export function wakeText (checked: readonly number[], folder: string, branch: string) {
+  return `checked ${checked.join(',')}\nplace ${folder}\nbranch ${branch}\n`
+}
+
+/**
+ * Starts the popup of the images copied (copies.ps1 on Windows, copies.py on macOS), standing by on `wake`.
+ * A card pressed says `pick <id>` once the popup is gone, and that image is pasted as 🖼️ pastes; a box
+ * checked says `paste <id>`, unchecked `unpaste <id>`; a card's 🗑 says `delete <id>`, "Borrar historial"
+ * says `clear`.
+ */
+function startCopies ($: EngineInterface, wake: string): CopiesRun {
   const controller = new AbortController()
-  copiesPopup = controller
-  let up = () => {}
-  const isUp = new Promise<void>(resolve => { up = resolve })
+  let tell: (isShown: boolean) => void = () => {}
+  const run: CopiesRun = { controller, wake, isAlive: true, up: new Promise<boolean>(resolve => { tell = resolve }) }
   const follow = async () => {
     let isShown = false
     try {
@@ -1676,7 +1696,7 @@ async function openCopies ($: EngineInterface) {
         argv: isWindows
           ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/copies.ps1`]
           : [await python($), `${$.plugin.root}/hooks/copies.py`],
-        env: { ...signEnv(), SPEEDY_COPIES: folder, SPEEDY_CHECKED: (await copiesInDraft($)).join(','), PYTHONIOENCODING: 'utf-8' }
+        env: { ...signEnv(), SPEEDY_COPIES: folder, SPEEDY_STANDBY: await nativePath($, wake), PYTHONIOENCODING: 'utf-8' }
       })
       let pending = ''
       for await (const { stream, text } of popup) {
@@ -1688,7 +1708,7 @@ async function openCopies ($: EngineInterface) {
         for (const line of lines.map(one => one.trim())) {
           if (line === 'shown') {
             isShown = true
-            up()
+            tell(true)
           } else if (line === 'clear') await clearCopies($, 'images')
           else if (/^delete \d+$/.test(line)) await forgetCopy($, 'images', Number(line.slice('delete '.length)))
           else if (/^unpaste \d+$/.test(line)) await unpasteCopy($, Number(line.slice('unpaste '.length)))
@@ -1704,13 +1724,58 @@ async function openCopies ($: EngineInterface) {
     } catch (error) {
       $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
     } finally {
+      run.isAlive = false
       if (copiesPopup === controller) copiesPopup = undefined
+      if (copiesStandby === run) copiesStandby = undefined
     }
-    if (!isShown && !controller.signal.aborted) await openMenu($, 'copied')
-    up()
+    tell(isShown)
   }
   void follow()
-  await isUp
+  return run
+}
+
+/** A popup started ahead to stand by for the next ▾, unless one does already. */
+async function readyCopies ($: EngineInterface) {
+  if (isCopiesMissing || copiesStandby?.isAlive) return
+  copiesStandby = startCopies($, await copiesWake($))
+}
+
+/**
+ * ▾ beside 🖼️: the images copied in a popup, as Windows + V shows them, each the picture itself on a card. The
+ * popup standing by is woken, and another starts to stand by for the next time; with none, one starts woken
+ * already. Where the popup does not come up (macOS with no pywebview), the menu above the prompt shows them
+ * instead. It returns once the popup is up, or the menu open; the popup is followed after that.
+ */
+async function openCopies ($: EngineInterface) {
+  if (isOpeningCopies) return
+  isOpeningCopies = true
+  try {
+    copiesPopup?.abort()
+    const standing = copiesStandby?.isAlive ? copiesStandby : undefined
+    copiesStandby = undefined
+    const said = wakeText(await copiesInDraft($), place.folder, place.branch)
+    // The one standing by, else one started now: either comes up as it reads its wake file.
+    // A second try reads the same wake file, so none that the first never read is left behind.
+    const wake = standing?.wake ?? await copiesWake($)
+    let isShown = false
+    for (let attempt = 0; attempt < 2 && !isShown; attempt++) {
+      const run = attempt === 0 && standing ? standing : startCopies($, wake)
+      await $.fs.write(run.wake, said)
+      copiesPopup = run.controller
+      if (attempt === 0) void readyCopies($)
+      isShown = await run.up
+      if (run.controller.signal.aborted) return
+      // One woken from standing by that had ended meanwhile gets a second try, started now.
+      if (!isShown && run !== standing) break
+    }
+    if (!isShown) {
+      isCopiesMissing = true
+      await keepPasted($)
+      await openMenu($, 'copied')
+    }
+  } finally {
+    isOpeningCopies = false
+  }
 }
 
 /** The copies clipboard.py keeps, newest first; none while it has kept none. */
@@ -2705,7 +2770,7 @@ async function followModel ($: EngineInterface) {
  */
 const FOOTER_RANKS: Record<string, number> = {
   copy: 0, paste: 0, image: 0, polish: 0, send: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
-  mode: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
+  closeall: 1, mode: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
 }
 /**
  * The groups always drawn that give way, in this order, when even their short forms do not fit: they
@@ -2757,6 +2822,7 @@ export const NERD_ICONS: Readonly<Record<string, string>> = {
   '⏳': '\uf252', // fa-hourglass_half
   '🔄': '\uf021', // fa-refresh
   '⚙': '\uf013', // fa-gear
+  '🧹': '\uede4', // fa-broom
   '×': '\uea76', // cod-close: thin, and no wider than its cell
   // Signs a terminal may draw as emojis, in a color and a width of their own.
   '✔': '\uf00c', // fa-check
@@ -2837,6 +2903,9 @@ function glyphed<T extends object> (elements: T): T {
   return drawn as T
 }
 
+/** 🧹's color, with Nerd Fonts glyphs and in its menu entry. */
+const CLOSE_ALL_COLOR = '#ffa94d'
+
 /** The colors the footer's tools take with Nerd Fonts glyphs: with emojis they are gray, since an emoji takes none. */
 const NERD_COLORS: Readonly<Record<string, string>> = {
   'speedy:copy': '#74c0fc',
@@ -2847,7 +2916,8 @@ const NERD_COLORS: Readonly<Record<string, string>> = {
   'speedy:shot': SHOT_COLOR,
   'speedy:clear': '#ff8787',
   'speedy:reload': '#4dabf7',
-  'speedy:settings': '#ced4da'
+  'speedy:settings': '#ced4da',
+  'speedy:closeall': CLOSE_ALL_COLOR
 }
 
 export type FooterFit = { shown: Set<string>, compact: Set<string> }
@@ -3912,6 +3982,21 @@ async function ownDrives ($: EngineInterface, os: Os) {
 }
 
 /**
+ * 🧹, left of the footer's ×: every popup and panel the mod has open goes, the explorer alone stays (with
+ * the dialogs it asks in). The menu above the prompt closes; the popups of files, narrations, captures and
+ * images copied end; every pane beside the chat but the explorer's closes.
+ */
+async function closeAll ($: EngineInterface) {
+  const shown = await read($, menu)
+  if (shown) await closeMenu($, shown)
+  for (const popup of [viewing.sound, viewing.page, popupPlay, copiesPopup, ...capturePopups]) popup?.abort()
+  copiesPopup = undefined
+  capturePopups.clear()
+  const panes = await $.ui.panes().catch(() => [])
+  for (const pane of panes.filter(one => one.id !== EXPLORER_PANE)) await $.ui.close({ id: pane.id }).catch(() => undefined)
+}
+
+/**
  * The footer's folder: opens the explorer beside the chat, open down to the session's folder and read
  * afresh; clicked while it is open, it closes it.
  */
@@ -4849,6 +4934,8 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     namedGroup('send'),
     namedGroup('reload'),
     namedGroup('settings'),
+    // 🧹 beside ×; short of room it waits in the ⋯ panel, ranked with the mode and ⚙️.
+    { name: 'closeall', width: wide(' 🧹 '), node: <Box key="group:closeall" flexShrink={0}>{control('speedy:closeall', ' 🧹 ', CLOSE_ALL_COLOR, false, 'cerrar ventanas')}</Box>, panel: [control('speedy:closeall', ' 🧹 cerrar ventanas ', CLOSE_ALL_COLOR)], labels: [cells(' 🧹 cerrar ventanas ')] },
     { name: 'exit', width: wide(' × '), node: <Box key="group:exit" flexShrink={0}>{control('speedy:exit', ' × ', '#ff6b6b', true, 'salir')}</Box>, panel: [], labels: [] }
   ]
 }
@@ -4981,7 +5068,7 @@ const MORE_COLUMNS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['VOZ', ['voice', 'narrator']],
   ['DICTADO', ['mic', 'polish']],
   ['PROMPT', ['copy', 'paste', 'image', 'clear', 'send']],
-  ['SESIÓN', ['model', 'mode', 'reload', 'settings']]
+  ['SESIÓN', ['model', 'mode', 'reload', 'settings', 'closeall']]
 ]
 
 /** The color of an effort level: its traffic-light color in EFFORTS, gray for one it does not list. */
@@ -5810,6 +5897,8 @@ export const register: Register = on => {
     if (e.isInteractive) {
       void watchClipboard($)
       $.clock.every(1500, () => followCopies($))
+      // The popup of the images copied, ready ahead and unseen: ▾ brings it up at once.
+      void readyCopies($)
     }
     // The mode known before a reload stands; a new session starts where the settings say.
     modeKnown = { ...modeKnown, now: modeKnown.now || (await read($, permissionMode)), start: await settingsMode($) }
@@ -5954,9 +6043,10 @@ export const register: Register = on => {
         {beneath}
         {/* The dot sets the controls off the mode labels: with none, there is nothing to set off. */}
         {e.props.modes.length > 0 ? <Text dimColor> · </Text> : null}
-        {groups.filter(group => shown.has(group.name) && group.name !== 'exit').map(drawn)}
+        {groups.filter(group => shown.has(group.name) && group.name !== 'exit' && group.name !== 'closeall').map(drawn)}
         {/* What did not fit waits behind ⋯, in a panel above the prompt. */}
         {hiddenGroups.length > 0 ? <Client key="speedy:more" module="./control.tsx" width={MORE_WIDTH} props={{ label: ' ⋯ ', color: '#adb5bd', bold: true }} /> : null}
+        {shown.has('closeall') ? groups.find(group => group.name === 'closeall')?.node : null}
         {groups.find(group => group.name === 'exit')?.node}
         {isPlaced
           ? (
@@ -6126,6 +6216,8 @@ export const register: Register = on => {
       await openMenu($, 'models')
     } else if (e.element === 'speedy:reload') {
       await updateAndReload($)
+    } else if (e.element === 'speedy:closeall') {
+      await closeAll($)
     } else if (e.element === 'speedy:exit') {
       // As the person typing /exit: the session ends, and session.end copies how to come back.
       await $.command.run({ command: 'exit' }).catch(() => { $.ui.toast('speedy-code: no pude salir; escribí /exit.') })
@@ -6165,8 +6257,8 @@ export const register: Register = on => {
       await keepPasted($)
       await openMenu($, 'texts')
     } else if (e.element === 'speedy:copied') {
+      // On macOS the popup keeps what the clipboard holds itself, once up: it comes up without waiting for it.
       await closeMenu($, 'more')
-      await keepPasted($)
       await openCopies($)
     } else if (e.element === 'speedy:copied-clear:texts' || e.element === 'speedy:copied-clear:images') {
       await clearCopies($, e.element.endsWith('texts') ? 'texts' : 'images')

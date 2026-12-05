@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -44,7 +44,7 @@ const WRITTEN: Array<[string, string]> = []
  * The history of copies, as clipboard.py keeps it, and its popup (copies.ps1, copies.py): what it says once up
  * (`pick <id>`, `clear`), or `missing` where it does not come up, as copies.py on a Mac with no pywebview.
  */
-const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[], hold: undefined as Promise<void> | undefined }
+const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[], hold: undefined as Promise<void> | undefined, wakes: new Map<string, string>(), waiting: new Map<string, () => void>(), started: 0, said: [] as string[], slow: undefined as Promise<void> | undefined }
 /** Another machine's disk, as remote.py answers for it: the machines there are, what was asked, and its folders. */
 const REMOTE = {
   hosts: [] as string[],
@@ -178,6 +178,8 @@ test('idle, the footer switches the narrator off and on', async ($, on) => {
  * A path as the mod wrote it, with `/`. The engine running on macOS takes a path of Windows (`C:/Users/...`) for
  * a relative one and puts its own folder before it: what comes after that folder is the path the mod wrote.
  */
+/** A wake file's path as both sides name it: the host writes a macOS path under this machine's drive. */
+const wakeKey = (path: string) => asWritten(path).replace(/^[A-Za-z]:/, '')
 const asWritten = (path: string) => path.replace(/\\/g, '/').replace(/^\/.*?\/(?=[A-Za-z]:(\/|$))/, '').replace(/^([A-Za-z]:)$/, '$1/')
 
 function world (on: On, store: Record<string, unknown>, reply = '', talks = { on: false }, clipboard = '', mic = { on: false }, polish = { reply: '', sent: [] as string[] }, installed = true, line = { on: false }, system: 'windows' | 'mac' = 'windows') {
@@ -204,6 +206,12 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (e.path.endsWith('levels.json')) files.push(e.text)
     else written.push({ path: asWritten(e.path), text: e.text })
     WRITTEN.push([asWritten(e.path), e.text])
+    // A wake file: the popup of images standing by on it comes up.
+    if (e.path.endsWith('.wake')) {
+      COPIES.wakes.set(wakeKey(e.path), e.text)
+      COPIES.waiting.get(wakeKey(e.path))?.()
+      COPIES.waiting.delete(wakeKey(e.path))
+    }
     return { value: undefined }
   })
   on('ui.log', () => ({ value: undefined }))
@@ -384,9 +392,18 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     ran.push([...e.argv])
     // The popup of the images copied: up, then what a press in it said; or it never comes up.
     if (e.argv.some(arg => arg.endsWith('copies.ps1') || arg.endsWith('copies.py'))) {
-      COPIES.popups.push(`${(e.argv.at(-1) ?? '').split('/').at(-1)} ${e.env?.SPEEDY_COPIES ?? ''}`)
-      COPIES.checked.push(e.env?.SPEEDY_CHECKED ?? '')
+      COPIES.started += 1
       if (COPIES.isPopupMissing) return { value: { code: 3, signal: null } }
+      // It stands by, unseen, until its wake file is written (before it starts, or later).
+      const wake = wakeKey(e.env?.SPEEDY_STANDBY ?? '')
+      if (!COPIES.wakes.has(wake)) await new Promise<void>(resolve => { COPIES.waiting.set(wake, resolve) })
+      const said = COPIES.wakes.get(wake) ?? ''
+      COPIES.wakes.delete(wake)
+      COPIES.popups.push(`${(e.argv.at(-1) ?? '').split('/').at(-1)} ${e.env?.SPEEDY_COPIES ?? ''}`)
+      COPIES.checked.push(/^checked (.*)$/m.exec(said)?.[1] ?? '')
+      COPIES.said.push(said)
+      // Slow to come up, until the test lets it.
+      if (COPIES.slow) await COPIES.slow
       yield { stream: 'stdout' as const, text: `shown\r\n.\r\n${COPIES.popupSays}` }
       // Held up until the test lets it go, as the person leaves it open.
       if (COPIES.hold) await COPIES.hold
@@ -751,7 +768,8 @@ test('the 📎 menu with no narration kept says so, and clear is always there', 
   await ui.post({ isClicked: true }, { in: 'speedy:clip' })
   const band = await $.ui.mount(BAND)
   expect(await band.find({ type: 'Text', text: /Todavía no hay audios/ })).toBeDefined()
-  expect(await band.find({ type: 'Text', in: 'speedy:clip-clear' })).toBeDefined()
+  // Borrar historial, as the menus of copies and the popup of images call it.
+  expect((await band.find({ type: 'Text', in: 'speedy:clip-clear' }))?.text).toBe(' 🗑️ borrar historial ')
   // The selection's row plays with ▶, as the narrations kept do; 📎 is in the title.
   expect((await band.find({ type: 'Text', in: 'speedy:clip-read' }))?.text).toBe(' ▶ ')
   expect((await band.find({ type: 'Text', in: 'speedy:clip-name:read' }))?.text).toBe(' leer selección')
@@ -1171,6 +1189,46 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
   }
 })
 
+test('the popup of images stands by from the session’s start: ▾ wakes it, at once, and another stands by for the next ▾; a second ▾ while it comes up does nothing', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  COPIES.said = []
+  let letUp = () => {}
+  try {
+    const before = COPIES.started
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await w.clock.advance(100)
+    // Started as the session starts, unseen: no popup is up yet.
+    expect(COPIES.started).toBe(before + 1)
+    expect(COPIES.popups).toEqual([])
+    COPIES.slow = new Promise<void>(resolve => { letUp = resolve })
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    await w.clock.advance(100)
+    // Woken, not started anew; the next one already stands by.
+    expect(COPIES.popups).toEqual(['copies.ps1 C:\\Users\\test\\speedy-code\\clipboard'])
+    expect(COPIES.started).toBe(before + 2)
+    expect(COPIES.said[0]).toMatch(/^checked \nplace .*\nbranch .*\n$/)
+    // Pressed again before it is up: nothing closes it, nothing starts.
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    await w.clock.advance(100)
+    letUp()
+    await w.clock.advance(100)
+    expect(COPIES.popups.length).toBe(1)
+    expect(COPIES.started).toBe(before + 2)
+    await ui.unmount()
+  } finally {
+    letUp()
+    COPIES.slow = undefined
+    COPIES.history = ''
+    COPIES.popups = []
+    COPIES.checked = []
+  }
+})
+
+test('wakeText: the ids already in the prompt and the signature, a line each', () => {
+  expect(wakeText([7, 5], '~\\proyectos', 'main')).toBe('checked 7,5\nplace ~\\proyectos\nbranch main\n')
+  expect(wakeText([], '', '')).toBe('checked \nplace \nbranch \n')
+})
+
 test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does; the one picked is pasted as 🖼️ pastes', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
   COPIES.popupSays = 'pick 5\r\n'
@@ -1281,12 +1339,13 @@ test('on a Mac a card of ▼ imágenes pasted again goes by clipboard.js put, so
 })
 
 test('the ▾ menus of copies say so when nothing was copied yet', { timeoutMs: 30000 }, async ($, on) => {
+  // The popup of images never comes up, from the start: the menu above the prompt shows them.
+  COPIES.isPopupMissing = true
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   await ui.post({ isClicked: true }, { in: 'speedy:texts' })
   const band = await $.ui.mount(BAND)
   expect(await band.find({ type: 'Text', text: /Todavía no copiaste ningún texto/ })).toBeDefined()
   await band.unmount()
-  COPIES.isPopupMissing = true
   try {
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     const images = await $.ui.mount(BAND)
@@ -1355,7 +1414,7 @@ test('on a Mac nothing watches the clipboard: 📥 keeps the text it pastes, by 
   await ui.unmount()
 })
 
-test('on a Mac 🖼️ keeps the image it pasted, ▾ keeps what the clipboard holds and opens copies.py, and its Borrar historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
+test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py at once (the popup keeps what the clipboard holds itself), and its Borrar historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
   try {
     const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'
@@ -1366,7 +1425,7 @@ test('on a Mac 🖼️ keeps the image it pasted, ▾ keeps what the clipboard h
     await w.clock.settle()
     expect(COPIES.popups).toEqual([`copies.py ${folder}`])
     const scripts = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')))
-    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['keep', folder], ['clear', folder, 'images']])
+    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['clear', folder, 'images']])
     await ui.unmount()
   } finally {
     COPIES.history = ''
@@ -2289,6 +2348,9 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   const panel = await $.ui.mount(BAND)
   expect((await panel.find({ type: 'Text', in: 'speedy:clear' }))?.text).toBe(' 🗑️ borrar ')
   expect(await has(panel, 'speedy:voice')).toBe(true)
+  // 🧹 gives way as the mode does, and waits in the panel with its name.
+  expect(await has(tiny, 'speedy:closeall')).toBe(false)
+  expect((await panel.find({ type: 'Text', in: 'speedy:closeall' }))?.text).toBe(' 🧹 cerrar ventanas ')
   await panel.unmount()
   await tiny.post({ isClicked: true }, { in: 'speedy:more' })
   await tiny.unmount()
@@ -2749,10 +2811,13 @@ test('the footer names the permission mode in force; its menu explains each one,
   // The line is left as Claude Code draws it.
   expect((await hint.find({ type: 'Text' }))?.text).toBe('modes')
   await w.clock.advance(300)
-  expect((await ui.find({ type: 'Text', in: 'speedy:mode' }))?.text).toBe(' Sin permisos ▾ ')
+  expect((await ui.find({ type: 'Text', in: 'speedy:mode' }))?.text).toBe(' YOLO ▾ ')
   await ui.post({ isClicked: true }, { in: 'speedy:mode' })
   const band = await $.ui.mount(BAND)
   expect((await band.find({ type: 'Text', text: /Modo de permisos/ }))?.text).toBe(' Modo de permisos ')
+  // The mode with no questions is named YOLO alone, in the menu and in its note.
+  expect(await band.find({ type: 'Text', text: /Sin permisos/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /Auto y YOLO solo están/ })).toBeDefined()
   for (const [id, , , , what] of MODES) {
     expect(await band.find({ key: `mode-set:${id}` })).toBeDefined()
     expect((await band.find({ type: 'Text', text: what }))?.text).toBe(`    ${what}`)
@@ -3004,6 +3069,44 @@ test('📸 again leaves the preview of the capture before open: each one stands 
     expect(SHOT.open).toBe(2)
     // The second is told one stands already: it opens a step aside, so both are seen.
     expect(SHOT.shifts).toEqual(['0', '1'])
+    await ui.unmount()
+  } finally {
+    SHOT.stays = false
+  }
+})
+
+test('🧹, left of ×, closes every popup and panel the mod has open but the explorer', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.previews.length = 0
+  SHOT.says = 'shot 800x600 attached'
+  SHOT.stays = true
+  const panes: string[] = []
+  on('ui.open', (_, e) => { if (!panes.includes(e.id)) panes.push(e.id); return { value: { isPlaced: true } } })
+  on('ui.close', (_, e) => { panes.splice(panes.indexOf(e.id), 1); return { value: undefined } })
+  on('ui.panes', () => ({ value: panes.map(id => ({ id, title: id, isShown: true, isFocused: false, isPlaced: true })) }))
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await w.clock.advance(100)
+    // Right before ×, as its own control.
+    const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
+    expect(controls[controls.indexOf('speedy:exit') - 1]).toBe('speedy:closeall')
+    expect((await ui.find({ type: 'Text', in: 'speedy:closeall' }))?.text).toBe(' 🧹 ')
+    // A capture's preview up, another pane beside the explorer and the menu of texts open.
+    panes.push('otro-panel')
+    const before = SHOT.open
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(1500)
+    expect(SHOT.open).toBe(before + 1)
+    await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
+    await band.unmount()
+    await ui.post({ isClicked: true }, { in: 'speedy:closeall' })
+    await w.clock.advance(300)
+    expect(SHOT.open).toBe(before)
+    expect(panes).toEqual(['speedy-code-explorer'])
+    const after = await $.ui.mount(BAND)
+    expect(await after.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeUndefined()
+    await after.unmount()
     await ui.unmount()
   } finally {
     SHOT.stays = false
