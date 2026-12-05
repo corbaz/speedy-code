@@ -90,9 +90,9 @@ export const MAC = {
     'ls -1 "$SPEEDY_DIR" | sort -r | tail -n +$((SPEEDY_KEEP + 1)) | while IFS= read -r name; do rm -f "$SPEEDY_DIR/$name"; done'
   ].join('\n')],
   pasteImage: ['/bin/sh', '-c', `if osascript -e 'clipboard info' 2>/dev/null | grep -qE 'PNGf|TIFF|JPEG|GIFf'; then osascript -e 'tell application "System Events" to keystroke "v" using control down' >/dev/null && echo pasted; else echo none; fi`],
+  // clipboard.js puts it marked as not for histories: an image pasted from the history is not kept again.
   repasteImage: ['/bin/sh', '-c', [
-    "case \"$SPEEDY_IMAGE\" in *.[jJ][pP][gG]|*.[jJ][pP][eE][gG]) kind='JPEG picture' ;; *) kind='«class PNGf»' ;; esac",
-    'osascript -e \'on run argv\' -e "set the clipboard to (read (POSIX file (item 1 of argv)) as $kind)" -e \'end run\' "$SPEEDY_IMAGE" >/dev/null &&',
+    'osascript -l JavaScript "$SPEEDY_CLIPBOARD_JS" put "$SPEEDY_IMAGE" | grep -q set &&',
     '  osascript -e \'tell application "System Events" to keystroke "v" using control down\' >/dev/null && echo pasted'
   ].join('\n')],
   cycleMode: ['osascript', '-e', 'tell application "System Events" to key code 48 using shift down', '-e', 'return "sent"'],
@@ -1532,7 +1532,7 @@ async function pasteImageFile ($: EngineInterface, path: string) {
   ].join('; ')
   const result = await $.process.run(
     (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-STA', '-Command', script] : MAC.repasteImage,
-    { env: { SPEEDY_IMAGE: await nativePath($, path) } }
+    { env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_CLIPBOARD_JS: `${$.plugin.root}/hooks/clipboard.js` } }
   ).catch(() => undefined)
   if (result?.stdout.trim() !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
 }
@@ -1747,7 +1747,13 @@ async function readCopies ($: EngineInterface) {
 /** While a ▾ menu of copies is open, what is copied meanwhile shows in it. */
 async function followCopies ($: EngineInterface) {
   const shown = await read($, menu)
-  if (shown === 'texts' || shown === 'copied') await readCopies($)
+  if (shown !== 'texts' && shown !== 'copied') return
+  // On macOS no watcher keeps them: while the menu is open, a copy made meanwhile is kept by clipboard.js,
+  // once, when the clipboard's change count moved.
+  if ((await osNow($)) === 'mac') {
+    await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'follow', await clipboardDir($)]).catch(() => undefined)
+  }
+  await readCopies($)
 }
 
 /** A thumb's pixels as a Raster's cells: ▀ in the top pixel's color over the bottom one's, a cell each. */

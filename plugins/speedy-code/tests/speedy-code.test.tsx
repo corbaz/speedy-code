@@ -1348,6 +1348,22 @@ test('on a Mac 🖼️ keeps the image it pasted, ▾ keeps what the clipboard h
   }
 })
 
+test('on a Mac, while ▼ textos is open, clipboard.js follows the clipboard: a copy made meanwhile comes in', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  try {
+    const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image', { on: false }, undefined, 'mac')
+    await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+    await w.clock.advance(3100)
+    const follows = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')) && argv.includes('follow'))
+    expect(follows.length).toBeGreaterThanOrEqual(2)
+    expect(follows[0]?.slice(4)).toEqual(['follow', folder])
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+  }
+})
+
 test('+ beside ⏎ asks the name of the new conversation, then starts it by /clear and names it by /rename', { timeoutMs: 30000 }, async ($, on) => {
   const commands: Array<[string, string | undefined]> = []
   on('command.run', (_, e) => { commands.push([e.command, e.args]); return { text: '' } })
