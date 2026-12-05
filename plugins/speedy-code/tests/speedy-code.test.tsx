@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -44,7 +44,7 @@ const WRITTEN: Array<[string, string]> = []
  * The history of copies, as clipboard.py keeps it, and its popup (copies.ps1, copies.py): what it says once up
  * (`pick <id>`, `clear`), or `missing` where it does not come up, as copies.py on a Mac with no pywebview.
  */
-const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[] }
+const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[] }
 /** Another machine's disk, as remote.py answers for it: the machines there are, what was asked, and its folders. */
 const REMOTE = {
   hosts: [] as string[],
@@ -380,6 +380,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // The popup of the images copied: up, then what a press in it said; or it never comes up.
     if (e.argv.some(arg => arg.endsWith('copies.ps1') || arg.endsWith('copies.py'))) {
       COPIES.popups.push(`${(e.argv.at(-1) ?? '').split('/').at(-1)} ${e.env?.SPEEDY_COPIES ?? ''}`)
+      COPIES.checked.push(e.env?.SPEEDY_CHECKED ?? '')
       if (COPIES.isPopupMissing) return { value: { code: 3, signal: null } }
       yield { stream: 'stdout' as const, text: `shown\r\n.\r\n${COPIES.popupSays}` }
       return { value: { code: 0, signal: null } }
@@ -1185,25 +1186,48 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
   }
 })
 
-test('a card checked in the popup is pasted with the popup still up, one more for each; its 🗑️ forgets that one image', { timeoutMs: 30000 }, async ($, on) => {
+test('a box checked in the popup pastes its image with the popup still up, one more for each; unchecked, takes it out of the prompt; its 🗑️ forgets that one image', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
-  COPIES.popupSays = 'paste 7\r\npaste 5\r\ndelete 7\r\n'
+  COPIES.popupSays = 'paste 7\r\npaste 5\r\nunpaste 7\r\ndelete 7\r\n'
+  COPIES.checked = []
+  // The draft as Claude Code keeps it: an `[Image #N]` for each image pasted, until the mod writes it anew.
+  let pasted: string[] = []
+  let written: string | undefined
+  const fills: Array<{ text: string, mode?: string }> = []
+  on('prompt.read', () => ({ value: { text: written ?? `Mirá ${pasted.map((_, index) => `[Image #${index + 1}]`).join(' ')} esto`, cursor: 0 } }))
+  on('prompt.fill', (_, e) => { fills.push({ text: e.text, mode: e.mode }); written = e.text; return { isFilled: true } })
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    pasted = w.pressed
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     await w.clock.settle()
     expect(w.pressed).toEqual([
       'image C:\\Users\\test\\speedy-code\\clipboard\\images\\7.png',
       'image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'
     ])
+    // 7 was [Image #1]: unchecked, it leaves the prompt, and the rest stays as it was.
+    expect(fills).toEqual([{ text: 'Mirá [Image #2] esto', mode: 'replace' }])
     const forgot = w.ran.find(argv => argv.includes('forget'))
     expect(forgot?.slice(-4)).toEqual(['forget', 'C:\\Users\\test\\speedy-code\\clipboard', 'images', '7'])
+    // Opened again, the popup checks the box of 5, still in the prompt.
+    COPIES.popupSays = ''
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    await w.clock.settle()
+    expect(COPIES.checked).toEqual(['', '5'])
     await ui.unmount()
   } finally {
     COPIES.history = ''
     COPIES.popupSays = ''
     COPIES.popups = []
+    COPIES.checked = []
   }
+})
+
+test('withoutImage takes one [Image #N] out of the draft, and a space beside it', () => {
+  expect(withoutImage('Mirá [Image #1] [Image #2] esto', 1)).toBe('Mirá [Image #2] esto')
+  expect(withoutImage('Mirá [Image #2]', 2)).toBe('Mirá')
+  expect(withoutImage('[Image #3]', 3)).toBe('')
+  expect(withoutImage('sin imágenes', 4)).toBe('sin imágenes')
 })
 
 test('where the popup does not come up (a Mac with no pywebview) ▾ beside 🖼️ shows the previews above the prompt; a press pastes one', { timeoutMs: 30000 }, async ($, on) => {

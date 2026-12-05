@@ -1515,13 +1515,18 @@ async function followDraft ($: EngineInterface) {
 
 /**
  * Pastes an image file as 🖼️ pastes the clipboard's: it goes on the clipboard, then Windows presses Alt+V (Ctrl+V
- * on a Mac) and Claude Code attaches it with a number of its own.
+ * on a Mac) and Claude Code attaches it with a number of its own. On Windows the clipboard says it is not for
+ * monitors (ExcludeClipboardContentFromMonitorProcessing): an image pasted again from the history is not kept
+ * in it again, so the history and its popup stay as they were.
  */
 async function pasteImageFile ($: EngineInterface, path: string) {
   const script = [
     'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
     '$picture = [System.Drawing.Image]::FromFile($env:SPEEDY_IMAGE)',
-    '[System.Windows.Forms.Clipboard]::SetImage($picture)',
+    '$data = New-Object System.Windows.Forms.DataObject',
+    '$data.SetImage($picture)',
+    "$data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object System.IO.MemoryStream(, [byte[]](0, 0, 0, 0))))",
+    '[System.Windows.Forms.Clipboard]::SetDataObject($data, $true)',
     '$picture.Dispose()',
     "[System.Windows.Forms.SendKeys]::SendWait('%v'); 'pasted'"
   ].join('; ')
@@ -1585,6 +1590,63 @@ async function forgetCopy ($: EngineInterface, kind: 'texts' | 'images', id: num
   await readCopies($)
 }
 
+/**
+ * The images of the history pasted from its popup, by their id there, and the number Claude Code gave each in
+ * the draft (`[Image #N]`): a box unchecked takes that one out of the prompt again, and the popup opens with the
+ * boxes of those still in the draft checked.
+ */
+const pastedCopies = new Map<number, number>()
+
+/** The draft with `[Image #n]` taken out, and one space beside it, so no two are left together. */
+export function withoutImage (draft: string, n: number) {
+  const tag = `[Image #${n}]`
+  const at = draft.indexOf(tag)
+  if (at < 0) return draft
+  let start = at
+  let end = at + tag.length
+  if (draft[end] === ' ') end += 1
+  else if (start > 0 && draft[start - 1] === ' ') start -= 1
+  return draft.slice(0, start) + draft.slice(end)
+}
+
+/** The draft's text; empty when it cannot be read. */
+async function draftText ($: EngineInterface) {
+  return (await $.prompt.read().catch(() => ({ text: '' }))).text
+}
+
+/**
+ * An image of the history pasted as 🖼️ pastes, and the number Claude Code gave it noted: the one `[Image #N]`
+ * the draft names after the paste and did not before (looked for up to two seconds).
+ */
+async function pasteCopy ($: EngineInterface, image: CopiedImage) {
+  const before = draftImages(await draftText($))
+  await pasteImageFile($, image.path)
+  for (let look = 0; look < 20; look++) {
+    const fresh = [...draftImages(await draftText($))].find(n => !before.has(n))
+    if (fresh !== undefined) {
+      pastedCopies.set(image.id, fresh)
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
+/** A box unchecked in the popup: that image's `[Image #N]` out of the prompt, the rest of it as it was. */
+async function unpasteCopy ($: EngineInterface, id: number) {
+  const n = pastedCopies.get(id)
+  pastedCopies.delete(id)
+  if (n === undefined) return
+  const draft = await draftText($)
+  const text = withoutImage(draft, n)
+  if (text !== draft) await $.prompt.fill({ text, mode: 'replace' }).catch(() => undefined)
+}
+
+/** The ids of the history's images pasted from the popup that the draft still names. */
+async function copiesInDraft ($: EngineInterface) {
+  const named = draftImages(await draftText($))
+  return [...pastedCopies].filter(([, n]) => named.has(n)).map(([id]) => id)
+}
+
 /** The popup of the images copied, while it is up: a second ▾ closes it and opens it again. */
 let copiesPopup: AbortController | undefined
 
@@ -1610,7 +1672,7 @@ async function openCopies ($: EngineInterface) {
         argv: isWindows
           ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/copies.ps1`]
           : [await python($), `${$.plugin.root}/hooks/copies.py`],
-        env: { ...signEnv(), SPEEDY_COPIES: folder, PYTHONIOENCODING: 'utf-8' }
+        env: { ...signEnv(), SPEEDY_COPIES: folder, SPEEDY_CHECKED: (await copiesInDraft($)).join(','), PYTHONIOENCODING: 'utf-8' }
       })
       let pending = ''
       for await (const { stream, text } of popup) {
@@ -1625,12 +1687,13 @@ async function openCopies ($: EngineInterface) {
             up()
           } else if (line === 'clear') await clearCopies($, 'images')
           else if (/^delete \d+$/.test(line)) await forgetCopy($, 'images', Number(line.slice('delete '.length)))
+          else if (/^unpaste \d+$/.test(line)) await unpasteCopy($, Number(line.slice('unpaste '.length)))
           else if (/^(pick|paste) \d+$/.test(line)) {
             // `pick`: a card pressed, the popup gone. `paste`: a card checked, the popup still up, the keys
             // already given back to the terminal. Each is pasted in turn, as 🖼️ pastes.
             await readCopies($)
             const picked = (await read($, copiedImages)).find(one => one.id === Number(line.split(' ')[1]))
-            if (picked) await pasteImageFile($, picked.path)
+            if (picked) await pasteCopy($, picked)
           }
         }
       }

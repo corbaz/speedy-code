@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: a box unchecked in the popup of images copied takes that image out of the prompt (its `[Image #N]`, and its mark in OpenCode); the popup opens with the boxes of the images still in the prompt checked. An image pasted from the history goes on the clipboard marked not for monitors, so it is not kept again: the popup no longer redraws its cards, nor drops the box just checked, at each paste.
 - Footer: each card of the popup of images copied has a box and a 🗑️. A box checked pastes that image and leaves the popup up (it hands the keys back to the terminal first), so several images go to the prompt one after another; 🗑️ forgets that image and its file (`clipboard.py forget`, `clipboard.js forget`).
 - Footer: the popup of images copied follows the history by itself: an image copied, or a capture of 📸, while it is up comes in within a second, with no press of ⟳; a capture's preview opened over it stays in front.
 - Footer: the ▾ menu of texts copied is a grid: number, time and lines first, the text last, so a sign the terminal draws wider than counted (⏎ in Windows Terminal) no longer moves the columns of its row.
