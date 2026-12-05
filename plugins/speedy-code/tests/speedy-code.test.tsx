@@ -3488,8 +3488,8 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(new Set(menus?.dir?.items.map(item => cells(item.text))).size).toBe(1)
   expect(menus?.dir?.width).toBe(cells('Cambiar espacio de trabajo'))
   expect(menus?.dir?.items.map(item => cells(item.icon))).toEqual([2, 2, 2, 2, 2, 2, 2])
-  // A file's row has the four that are a file's: no 📁, no 📥, no 📍.
-  expect(menus?.file?.items.map(item => item.text.trimEnd())).toEqual(['Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  // A file's row has the five that are a file's: 📂 opens it, as a double click does; no 📁, no 📥, no 📍.
+  expect(menus?.file?.items.map(item => item.text.trimEnd())).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
   // A disk's root has a folder's, to paste into it and to copy its path: 📋, ✏ and 🗑 are grey there, and say why.
   expect(menus?.disk?.items.filter(item => item.isIdle).map(item => item.text.trimEnd())).toEqual(['Copiar: no se hace con un disco', 'Pegar: primero copiá algo', 'Renombrar: no se hace con un disco', 'Borrar: no se hace con un disco'])
   expect([toolTip('copy', false), toolTip('rename', false), toolTip('trash', false)]).toEqual(['Copiar archivo', 'Renombrar archivo', 'Borrar archivo'])
@@ -3684,7 +3684,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   const rowAt = async (path: string) => (await treeProps(pane))?.rows.findIndex(row => row.path === path) ?? -1
   const drawn = async (path: string) => (await pane.findAll({ type: 'Text', in: TREE_KEY }))[await rowAt(path)]
   const press = async (path: string, x: number, how: { button?: 'left' | 'right', ctrl?: true } = {}) => pane.pointer({ type: 'down', x, y: await rowAt(path), button: how.button ?? 'left', ...(how.ctrl ? { ctrl: true } : {}), in: TREE_KEY })
-  const menuTexts = async () => (await pane.findAll({ type: 'Text', in: TREE_KEY })).map(one => one.text ?? '').filter(text => /^(Crear|Copiar|Pegar|Renombrar|Borrar|Cambiar)/.test(text)).map(text => text.trimEnd())
+  const menuTexts = async () => (await pane.findAll({ type: 'Text', in: TREE_KEY })).map(one => one.text ?? '').filter(text => /^(Abrir|Crear|Copiar|Pegar|Renombrar|Borrar|Cambiar)/.test(text)).map(text => text.trimEnd())
   const viewers = () => w.ran.filter(argv => argv.some(arg => arg.endsWith('view_file.ps1'))).length
   // A click selects a file: its row stays filled, with ⋯ at its end, and nothing opens.
   const opened = viewers()
@@ -3741,7 +3741,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await drawn('C:/Windows'))?.props).toMatchObject({ backgroundColor: '#74c0fc' })
   // Ctrl with a click opens it too, and so does ⋯ at the end of the row selected, from the tree's right edge.
   await press('C:/setup.exe', 6, { ctrl: true })
-  expect(await menuTexts()).toEqual(['Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
   // A press outside the menu closes it and does nothing else: the row under it is not selected.
   await press('C:/Users', 8)
   expect(await menu()).toBeUndefined()
@@ -3749,15 +3749,25 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await drawn('C:/Users'))?.props?.backgroundColor).toBeUndefined()
   const width = (await treeProps(pane))?.width ?? 0
   await press('C:/setup.exe', width - 1)
-  expect(await menuTexts()).toEqual(['Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
   // Asked at ⋯, the menu ends at the tree's right edge.
-  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1, left: width - (cells('Renombrar archivo') + 8), width: cells('Renombrar archivo') + 8, height: 6 })
+  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1, left: width - (cells('Renombrar archivo') + 8), width: cells('Renombrar archivo') + 8, height: 7 })
   // In a room with no rows left under the row, its menu stands over it.
   await pane.redraw({ ...PANE.props, title: 'Explorador', bodyColumns: 48, scroll: { offset: 0, bodyRows: 16 } })
   expect((await treeProps(pane))?.room).toBe(12)
-  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) - 6 })
+  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) - 7 })
   await pane.redraw({ ...PANE.props, title: 'Explorador', bodyColumns: 48 })
   expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1 })
+  // 📂 Abrir archivo opens the file in the viewer, as a double click on its name does, and the menu closes.
+  const before = viewers()
+  await pane.pointer({ type: 'down', x: width - cells('Renombrar archivo') - 4, y: (await rowAt('C:/setup.exe')) + 2, button: 'left', in: TREE_KEY })
+  await w.clock.advance(100)
+  expect(viewers()).toBe(before + 1)
+  expect(w.spoken.at(-1)?.SPEEDY_FILE).toBe('C:\\setup.exe')
+  expect(await menu()).toBeUndefined()
+  await w.clock.advance(1000)
+  await press('C:/setup.exe', width - 1)
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
   // The frame takes no press; a grey tool says why it does nothing, and asks nothing.
   await pane.pointer({ type: 'down', x: width - 1, y: (await rowAt('C:/setup.exe')) + 1, button: 'left', in: TREE_KEY })
   expect(await menu()).toBeDefined()
