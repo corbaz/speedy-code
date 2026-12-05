@@ -1532,7 +1532,7 @@ async function pasteImageFile ($: EngineInterface, path: string) {
   ].join('; ')
   const result = await $.process.run(
     (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-STA', '-Command', script] : MAC.repasteImage,
-    { env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_CLIPBOARD_JS: `${$.plugin.root}/hooks/clipboard.js` } }
+    { env: { SPEEDY_IMAGE: await nativePath($, path), SPEEDY_CLIPBOARD_JS: clipboardScript($) } }
   ).catch(() => undefined)
   if (result?.stdout.trim() !== 'pasted') $.ui.toast('speedy-code: no pude pegar la imagen.')
 }
@@ -1568,7 +1568,7 @@ async function watchClipboard ($: EngineInterface) {
  */
 async function keepPasted ($: EngineInterface) {
   if ((await osNow($)) !== 'mac') return
-  await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'keep', await clipboardDir($)]).catch(() => undefined)
+  await $.process.run(['osascript', '-l', 'JavaScript', clipboardScript($), 'keep', await clipboardDir($)]).catch(() => undefined)
   await readCopies($)
 }
 
@@ -1576,7 +1576,7 @@ async function keepPasted ($: EngineInterface) {
 async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
   const folder = await nativePath($, await clipboardDir($))
   const argv = (await osNow($)) === 'mac'
-    ? ['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'clear', folder, kind]
+    ? ['osascript', '-l', 'JavaScript', clipboardScript($), 'clear', folder, kind]
     : [await python($), `${$.plugin.root}/hooks/clipboard.py`, 'clear', folder, kind]
   const said = (await $.process.run(argv).catch(() => undefined))?.stdout.trim() ?? ''
   if (said !== 'cleared') $.ui.toast('speedy-code: no pude borrar el historial.')
@@ -1587,7 +1587,7 @@ async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
 async function forgetCopy ($: EngineInterface, kind: 'texts' | 'images', id: number) {
   const folder = await nativePath($, await clipboardDir($))
   const argv = (await osNow($)) === 'mac'
-    ? ['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'forget', folder, kind, String(id)]
+    ? ['osascript', '-l', 'JavaScript', clipboardScript($), 'forget', folder, kind, String(id)]
     : [await python($), `${$.plugin.root}/hooks/clipboard.py`, 'forget', folder, kind, String(id)]
   const said = (await $.process.run(argv).catch(() => undefined))?.stdout.trim() ?? ''
   if (said !== 'forgot' && said !== 'none') $.ui.toast('speedy-code: no pude borrar la imagen.')
@@ -1744,6 +1744,14 @@ async function readCopies ($: EngineInterface) {
   if (stamp(images) !== stamp(await read($, copiedImages))) await update($, copiedImages, () => images)
 }
 
+/** clipboard.js, which keeps the history on macOS (osascript -l JavaScript). */
+function clipboardScript ($: EngineInterface) {
+  return `${$.plugin.root}/hooks/clipboard.js`
+}
+
+/** What 🖼️'s settings row says when the Nerd glyphs show as squares. */
+const NERD_HINT = '(¿cuadrados? falta una Nerd Font)'
+
 /** Whether a look at the clipboard for an open menu is under way: a slow osascript never has a second start. */
 let isFollowing = false
 
@@ -1764,7 +1772,7 @@ async function lookAtClipboard ($: EngineInterface) {
   // On macOS no watcher keeps them: while the menu is open, a copy made meanwhile is kept by clipboard.js,
   // once, when the clipboard's change count moved.
   if ((await osNow($)) === 'mac') {
-    await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'follow', await clipboardDir($)]).catch(() => undefined)
+    await $.process.run(['osascript', '-l', 'JavaScript', clipboardScript($), 'follow', await clipboardDir($)]).catch(() => undefined)
   }
   await readCopies($)
 }
@@ -2030,7 +2038,7 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
   if (!('Client' in elements)) return null
   const { Box, Client, Text } = elements
   const list = await read($, copiedTexts)
-  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ningún texto: en macOS se guardan los que pegás con 📥.' : '  Todavía no copiaste ningún texto.'}</Text>
+  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no hay textos copiados: copiá uno con este menú abierto y aparece acá.' : '  Todavía no copiaste ningún texto.'}</Text>
   // A row each, in a grid: the number, when it was copied and how many lines it has, then the text cut with … to
   // what is left. The text goes last: a sign the terminal draws wider than counted moves only what follows it
   // on its row, never the columns.
@@ -2085,7 +2093,7 @@ async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
   if (!('Client' in elements)) return null
   const { Box, Client, Text } = elements
   const list = await read($, copiedImages)
-  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no pegaste ninguna imagen: en macOS se guardan las que pegás con 🖼️.' : '  Todavía no copiaste ninguna imagen.'}</Text>
+  if (list.length === 0) return <Text dimColor>{(await osNow($)) === 'mac' ? '  Todavía no hay imágenes copiadas: copiá una con este menú abierto y aparece acá.' : '  Todavía no copiaste ninguna imagen.'}</Text>
   const perRow = Math.max(1, Math.floor((width - 4) / TILE_COLUMNS))
   const rows = Array.from({ length: Math.ceil(list.length / perRow) }, (_, row) => list.slice(row * perRow, (row + 1) * perRow))
   return (
@@ -2433,8 +2441,9 @@ async function takeShot ($: EngineInterface) {
     : `speedy-code: captura${size} copiada al portapapeles; pegala en el prompt con 🖼️.`)
   // On macOS, where no watcher sees it, the capture goes to the history of images copied.
   await keepPasted($)
-  // Its preview, after the paste: the popup takes the keys as it comes up.
-  void runViewer($, 'view.ps1', file, '', undefined, name)
+  // Its preview, after the paste: the popup takes the keys as it comes up. With the popup of images copied up,
+  // none: the capture comes into it as the newest card, and a second window over it would hide it.
+  if (!copiesPopup) void runViewer($, 'view.ps1', file, '', undefined, name)
 }
 
 /**
@@ -5284,7 +5293,8 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
   // when they do not fit: a large font or a panel beside the chat leave few cells, and nothing spills past
   // the border. With too little room left, they go under the name, as narrow puts them.
   const actionsRoom = inside - NAME_WIDTH - STATE_WIDTH
-  const isStacked = narrow || actionsRoom < 24
+  // Under the widest single button (' Usar barra speedy-code '), they go under the name.
+  const isStacked = narrow || actionsRoom < cells(' Usar barra speedy-code ')
   const setting = (key: string, name: string, tint: string, state: string, isOn: boolean, actions: RenderChildren, isLast = false) => (
     <Box key={`bar-row:${key}`} flexDirection={isStacked ? 'column' : 'row'} marginBottom={isStacked || isLast ? 1 : 0}>
       <Box flexDirection="row" flexWrap="wrap" width={isStacked ? inside : undefined} flexShrink={0}>
@@ -5320,7 +5330,7 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
         // The glyphs themselves, whatever the set: they tell whether the terminal's font has them.
         <Text key="bar:icons:proof" color="#b197fc">{' prueba: \uf0c5 \uf0ea \uf03e \uf130 \uf013 '}</Text>,
         // Only where it fits in one line: cut in two it reads as two notes.
-        narrow || actionsRoom < 34 ? null : <Text key="bar:icons:hint" dimColor>(¿cuadrados? falta una Nerd Font)</Text>
+        narrow || actionsRoom < cells(NERD_HINT) + 1 ? null : <Text key="bar:icons:hint" dimColor>{NERD_HINT}</Text>
       ])}
       {setting('labels', ' ⓘ  Ver labels ', LABEL_FILL, isLabeled ? '● al pasar el mouse' : '○ ocultas', isLabeled, (
         <Button key="bar:labels" plain onPress={() => { void switchLabels($) }}>

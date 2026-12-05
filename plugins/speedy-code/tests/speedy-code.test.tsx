@@ -44,7 +44,7 @@ const WRITTEN: Array<[string, string]> = []
  * The history of copies, as clipboard.py keeps it, and its popup (copies.ps1, copies.py): what it says once up
  * (`pick <id>`, `clear`), or `missing` where it does not come up, as copies.py on a Mac with no pywebview.
  */
-const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[] }
+const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[], hold: undefined as Promise<void> | undefined }
 /** Another machine's disk, as remote.py answers for it: the machines there are, what was asked, and its folders. */
 const REMOTE = {
   hosts: [] as string[],
@@ -255,6 +255,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       pressed.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: 'sent\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    // On macOS, clipboard.js puts it on the clipboard marked for no history, then System Events presses Ctrl+V.
+    if (e.argv[0] === '/bin/sh' && e.argv.some(arg => arg.includes('"$SPEEDY_CLIPBOARD_JS" put "$SPEEDY_IMAGE"') && arg.includes('keystroke "v" using control down'))) {
+      pressed.push(`mac image ${e.init?.env?.SPEEDY_IMAGE ?? ''} by ${e.init?.env?.SPEEDY_CLIPBOARD_JS ?? ''}`)
+      return { value: { exitCode: 0, stdout: 'pasted\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     // An image file pasted: PowerShell puts it on the clipboard, then presses Alt+V.
     if (e.argv.some(arg => arg.includes('SetImage') && arg.includes("SendWait('%v')"))) {
       pressed.push(`image ${e.init?.env?.SPEEDY_IMAGE ?? ''}`)
@@ -383,6 +388,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       COPIES.checked.push(e.env?.SPEEDY_CHECKED ?? '')
       if (COPIES.isPopupMissing) return { value: { code: 3, signal: null } }
       yield { stream: 'stdout' as const, text: `shown\r\n.\r\n${COPIES.popupSays}` }
+      // Held up until the test lets it go, as the person leaves it open.
+      if (COPIES.hold) await COPIES.hold
       return { value: { code: 0, signal: null } }
     }
     // The clipboard's watcher says it watches, and keeps on until the session ends.
@@ -1253,6 +1260,26 @@ test('where the popup does not come up (a Mac with no pywebview) ▾ beside 🖼
   }
 })
 
+test('on a Mac a card of ▼ imágenes pasted again goes by clipboard.js put, so the history does not keep it twice', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY
+  COPIES.isPopupMissing = true
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image', { on: false }, undefined, 'mac')
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:copied-image:5' })
+    const repasted = w.pressed.filter(one => one.startsWith('mac image'))
+    expect(repasted.length).toBe(1)
+    expect(repasted[0]).toMatch(/^mac image \/Users\/test\/Library\/Application Support\/speedy-code\/clipboard\/images\/5\.png by .*speedy-code\/hooks\/clipboard\.js$/)
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+    COPIES.isPopupMissing = false
+    COPIES.popups = []
+  }
+})
+
 test('the ▾ menus of copies say so when nothing was copied yet', { timeoutMs: 30000 }, async ($, on) => {
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   await ui.post({ isClicked: true }, { in: 'speedy:texts' })
@@ -1323,7 +1350,7 @@ test('on a Mac nothing watches the clipboard: 📥 keeps the text it pastes, by 
   expect(keeps.map(argv => [...argv.slice(0, 3), ...argv.slice(-2)])).toEqual([['osascript', '-l', 'JavaScript', 'keep', '/Users/test/Library/Application Support/speedy-code/clipboard']])
   await ui.post({ isClicked: true }, { in: 'speedy:texts' })
   const band = await $.ui.mount(BAND)
-  expect(await band.find({ type: 'Text', text: /en macOS se guardan los que pegás con 📥/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /Todavía no hay textos copiados: copiá uno con este menú abierto/ })).toBeDefined()
   await band.unmount()
   await ui.unmount()
 })
@@ -1354,10 +1381,19 @@ test('on a Mac, while ▼ textos is open, clipboard.js follows the clipboard: a 
     const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image', { on: false }, undefined, 'mac')
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
+    const band = await $.ui.mount(BAND)
+    const rows = async () => (await band.findAll({ type: 'Client' })).map(client => String(client.key ?? '')).filter(key => key.startsWith('speedy:copied-text:'))
+    expect(await rows()).toEqual(['speedy:copied-text:8', 'speedy:copied-text:6'])
+    // clipboard.js keeps the copy made meanwhile in history.json: the open menu shows it at the next look.
+    const history = JSON.parse(HISTORY)
+    history.texts.unshift({ id: 9, text: 'copiado recién', at: '2026-12-04 10:40' })
+    COPIES.history = JSON.stringify(history)
     await w.clock.advance(3100)
     const follows = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')) && argv.includes('follow'))
     expect(follows.length).toBeGreaterThanOrEqual(2)
     expect(follows[0]?.slice(4)).toEqual(['follow', folder])
+    expect(await rows()).toEqual(['speedy:copied-text:9', 'speedy:copied-text:8', 'speedy:copied-text:6'])
+    expect((await band.find({ type: 'Text', in: 'speedy:copied-text:9' }))?.text.startsWith(' copiado recién ')).toBe(true)
     await ui.unmount()
   } finally {
     COPIES.history = ''
@@ -2224,7 +2260,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   expect(await has(ui, 'speedy:socials')).toBe(true)
   expect(await has(ui, 'speedy:more')).toBe(false)
   await ui.unmount()
-  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 78, rows: 30 } })
+  const narrow = await $.ui.mount({ ...FOOTER, viewport: { columns: 74, rows: 30 } })
   for (const key of ['speedy:copy', 'speedy:send', 'speedy:model', 'speedy:voice', 'speedy:shot', 'speedy:clear', 'speedy:exit', 'speedy:more']) expect(await has(narrow, key)).toBe(true)
   for (const key of ['speedy:socials', 'speedy:reload', 'speedy:mic']) expect(await has(narrow, key)).toBe(false)
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })
@@ -2901,6 +2937,37 @@ test('📸 stands at the left of 🗑️: the capture goes to the clipboard and 
     await ui.unmount()
   } finally {
     SHOT.popupSays = ''
+  }
+})
+
+test('📸 with the popup of images copied up shows no preview: the capture comes into the popup instead', { timeoutMs: 30000 }, async ($, on) => {
+  SHOT.taken.length = 0
+  SHOT.previews.length = 0
+  SHOT.says = 'shot 800x600 attached'
+  COPIES.history = HISTORY
+  let letGo = () => {}
+  COPIES.hold = new Promise<void>(resolve => { letGo = resolve })
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:copied' })
+    await w.clock.advance(200)
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(200)
+    expect(SHOT.taken.length).toBe(1)
+    expect(SHOT.previews).toEqual([])
+    // The popup closed, the next capture has its preview again.
+    letGo()
+    await w.clock.settle()
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.advance(200)
+    expect(SHOT.previews.length).toBe(1)
+    await ui.unmount()
+  } finally {
+    letGo()
+    COPIES.hold = undefined
+    COPIES.history = ''
+    COPIES.popups = []
+    COPIES.checked = []
   }
 })
 
