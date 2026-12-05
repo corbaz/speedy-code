@@ -757,7 +757,7 @@ test('the footer has no 👁️: the images copied are seen from ▾ beside 🖼
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   const missing = await ui.find({ type: 'Text', in: 'speedy:images' }).then(() => '', (error: unknown) => String(error))
   expect(missing).toMatch(/no Client keyed "speedy:images"/)
-  expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
+  expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe(' ▼ ')
   await ui.unmount()
 })
 
@@ -1138,7 +1138,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     on('prompt.fill', (_, e) => { filled.push({ text: e.text, mode: e.mode }); return { isFilled: true } })
     const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     // The arrow is beside 📥, in its group, as the microphone has its own.
-    expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe('▾ ')
+    expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe(' ▼ ')
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
@@ -1169,7 +1169,7 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
   COPIES.popupSays = 'pick 5\r\n'
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
-    expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
+    expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe(' ▼ ')
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     await w.clock.settle()
     expect(COPIES.popups).toEqual(['copies.ps1 C:\\Users\\test\\speedy-code\\clipboard'])

@@ -4733,9 +4733,10 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'copy', key: 'speedy:copy', footer: ' 📋 ', panel: ' 📋 copiar ', color: '#adb5bd', tip: 'copiar' },
     { group: 'paste', key: 'speedy:paste', footer: ' 📥 ', panel: ' 📥 pegar ', color: '#adb5bd', tip: 'pegar' },
     // Beside each paste, as beside the microphone: the last copies, to paste one of them.
-    { group: 'paste', key: 'speedy:texts', footer: '▾ ', panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
+    // A ▾ of its own is a glyph a cell wide: ▼, larger, with a cell each side, is a target the pointer finds.
+    { group: 'paste', key: 'speedy:texts', footer: ' ▼ ', panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
     { group: 'image', key: 'speedy:image', footer: ' 🖼️ ', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
-    { group: 'image', key: 'speedy:copied', footer: '▾ ', panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
+    { group: 'image', key: 'speedy:copied', footer: ' ▼ ', panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
     // An emoji takes no color: the glyph tells it is at work.
     { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ corregir ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'corregir el texto' },
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
@@ -4748,7 +4749,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} leer de nuevo `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'leer de nuevo' },
     { group: 'narrator', key: 'speedy:clip', footer: ' 📎 ', panel: ' 📎 audios y selección ', color: '#ffd43b', tip: 'audios y selección' },
     { group: 'mic', key: 'speedy:mic', footer: ` ${MIC_GLYPHS[listen]} `, panel: listen === 'off' ? ` ${MIC_GLYPHS.off} dictar ` : ` ${MIC_GLYPHS[listen]} dictando `, color: MIC_COLORS[listen], tip: listen === 'off' ? 'dictar' : 'dejar de dictar' },
-    { group: 'mic', key: 'speedy:mics', footer: '▾ ', panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
+    { group: 'mic', key: 'speedy:mics', footer: ' ▼ ', panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
     { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 recargar ', color: '#adb5bd', tip: 'recargar' },
     { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ compactar ', color: '#ff6b6b', tip: 'compactar' },
     { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }
@@ -5175,7 +5176,8 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
   const familyNow = await read($, fontFamily)
   const mark = { '': ['·', '#868e96'], working: ['…', '#ffd43b'], ok: ['✔', '#51cf66'], fail: ['✘', '#ff6b6b'] } as const
   // Wide, the steps go in two columns: Claude Code caps the band at half the terminal, and a row saved is a row seen.
-  const STEP_WIDTH = 50
+  // The longest step's name and a space after it: no name runs into its state.
+  const STEP_WIDTH = 51
   const isTwoColumns = !narrow && inside >= 2 * (STEP_WIDTH + 20) + 2
   const stepColumn = isTwoColumns ? Math.floor((inside - 2) / 2) : inside
   const stepRow = ([name, label]: readonly [string, string]) => {
@@ -5186,9 +5188,10 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
         <Box flexDirection="row">
           {/* A column of its own: ✔ is drawn two cells wide where it is counted as one. */}
           <Box width={4} flexShrink={0}><Text bold color={tint}>{` ${glyph}`}</Text></Box>
-          <Box width={narrow ? inside - 4 : STEP_WIDTH - 4}><Text bold color={check.state === 'fail' ? tint : '#74c0fc'}>{label}</Text></Box>
+          <Box width={narrow ? inside - 4 : STEP_WIDTH - 4} flexShrink={0}><Text bold color={check.state === 'fail' ? tint : '#74c0fc'}>{label}</Text></Box>
         </Box>
-        <Box paddingLeft={narrow ? 4 : 0}><Text color={tint} dimColor={check.state === ''}>{isTwoColumns ? fit(check.detail, stepColumn - STEP_WIDTH).trimEnd() : check.detail}</Text></Box>
+        {/* What it found, cut with … to the room left: a long version never pushes the row past the border. */}
+        <Box paddingLeft={narrow ? 4 : 0}><Text color={tint} dimColor={check.state === ''}>{narrow ? check.detail : fit(check.detail, (isTwoColumns ? stepColumn : inside) - STEP_WIDTH).trimEnd()}</Text></Box>
       </Box>
     )
   }
@@ -5258,13 +5261,19 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
   // The settings above the tables are a table too: a name, what is in use, and what changes it.
   const NAME_WIDTH = 28
   const STATE_WIDTH = 27
+  // What changes a setting takes the room the name and the state leave, its buttons going on to a next line
+  // when they do not fit: a large font or a panel beside the chat leave few cells, and nothing spills past
+  // the border. With too little room left, they go under the name, as narrow puts them.
+  const actionsRoom = inside - NAME_WIDTH - STATE_WIDTH
+  const isStacked = narrow || actionsRoom < 24
   const setting = (key: string, name: string, tint: string, state: string, isOn: boolean, actions: RenderChildren, isLast = false) => (
-    <Box key={`bar-row:${key}`} flexDirection={narrow ? 'column' : 'row'} marginBottom={narrow || isLast ? 1 : 0}>
-      <Box flexDirection="row" flexShrink={0}>
-        <Box width={NAME_WIDTH} flexShrink={0}><Text bold color={tint}>{name}</Text></Box>
-        <Box width={narrow ? undefined : STATE_WIDTH} flexShrink={0}><Text bold color={isOn ? '#51cf66' : '#868e96'}>{state}</Text></Box>
+    <Box key={`bar-row:${key}`} flexDirection={isStacked ? 'column' : 'row'} marginBottom={isStacked || isLast ? 1 : 0}>
+      <Box flexDirection="row" flexWrap="wrap" width={isStacked ? inside : undefined} flexShrink={0}>
+        {/* Stacked, the name takes its own width: a column of 28 and the state after it run past a narrow frame. */}
+        <Box width={isStacked ? undefined : NAME_WIDTH} marginRight={isStacked ? 2 : 0} flexShrink={0}><Text bold color={tint}>{name}</Text></Box>
+        <Box width={isStacked ? undefined : STATE_WIDTH} flexShrink={0}><Text bold color={isOn ? '#51cf66' : '#868e96'}>{state}</Text></Box>
       </Box>
-      <Box flexDirection="row" columnGap={1} paddingLeft={narrow ? 1 : 0} flexShrink={0}>{actions}</Box>
+      <Box flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={isStacked ? 1 : 0} width={isStacked ? inside - 1 : actionsRoom} flexShrink={0}>{actions}</Box>
     </Box>
   )
   // Claude Code caps the band at half the terminal, so the tables take as few rows as the width lets them:
@@ -5291,7 +5300,8 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
         </Button>,
         // The glyphs themselves, whatever the set: they tell whether the terminal's font has them.
         <Text key="bar:icons:proof" color="#b197fc">{' prueba: \uf0c5 \uf0ea \uf03e \uf130 \uf013 '}</Text>,
-        narrow ? null : <Text key="bar:icons:hint" dimColor>(¿cuadrados? falta una Nerd Font)</Text>
+        // Only where it fits in one line: cut in two it reads as two notes.
+        narrow || actionsRoom < 34 ? null : <Text key="bar:icons:hint" dimColor>(¿cuadrados? falta una Nerd Font)</Text>
       ])}
       {setting('labels', ' ⓘ  Ver labels ', LABEL_FILL, isLabeled ? '● al pasar el mouse' : '○ ocultas', isLabeled, (
         <Button key="bar:labels" plain onPress={() => { void switchLabels($) }}>
