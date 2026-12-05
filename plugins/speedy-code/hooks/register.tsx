@@ -1561,7 +1561,11 @@ async function watchClipboard ($: EngineInterface) {
   }
 }
 
-/** On macOS, what 📥 or 🖼️ just pasted goes to the history: clipboard.js keeps it as clipboard.py would. */
+/**
+ * On macOS, what the clipboard holds goes to the history: clipboard.js keeps it as clipboard.py would. There
+ * no watcher may run, so it is kept as the mod's buttons touch the clipboard: 📥 or 🖼️ pasting it, 📸 putting
+ * a capture on it, and a ▾ opening, so the last thing copied is in the history it shows.
+ */
 async function keepPasted ($: EngineInterface) {
   if ((await osNow($)) !== 'mac') return
   await $.process.run(['osascript', '-l', 'JavaScript', `${$.plugin.root}/hooks/clipboard.js`, 'keep', await clipboardDir($)]).catch(() => undefined)
@@ -2408,6 +2412,8 @@ async function takeShot ($: EngineInterface) {
   $.ui.toast(taken.isAttached
     ? `speedy-code: captura${size} copiada al portapapeles y adjunta al prompt.`
     : `speedy-code: captura${size} copiada al portapapeles; pegala en el prompt con 🖼️.`)
+  // On macOS, where no watcher sees it, the capture goes to the history of images copied.
+  await keepPasted($)
   // Its preview, after the paste: the popup takes the keys as it comes up.
   void runViewer($, 'view.ps1', file, '', undefined, name)
 }
@@ -6117,9 +6123,11 @@ export const register: Register = on => {
       await pasteImage($)
     } else if (e.element === 'speedy:texts') {
       await closeMenu($, 'more')
+      await keepPasted($)
       await openMenu($, 'texts')
     } else if (e.element === 'speedy:copied') {
       await closeMenu($, 'more')
+      await keepPasted($)
       await openCopies($)
     } else if (e.element === 'speedy:copied-clear:texts' || e.element === 'speedy:copied-clear:images') {
       await clearCopies($, e.element.endsWith('texts') ? 'texts' : 'images')

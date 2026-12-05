@@ -1328,7 +1328,7 @@ test('on a Mac nothing watches the clipboard: 📥 keeps the text it pastes, by 
   await ui.unmount()
 })
 
-test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py, and its Borrar historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
+test('on a Mac 🖼️ keeps the image it pasted, ▾ keeps what the clipboard holds and opens copies.py, and its Borrar historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
   try {
     const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'
@@ -1339,7 +1339,7 @@ test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py, and its B
     await w.clock.settle()
     expect(COPIES.popups).toEqual([`copies.py ${folder}`])
     const scripts = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')))
-    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['clear', folder, 'images']])
+    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['keep', folder], ['clear', folder, 'images']])
     await ui.unmount()
   } finally {
     COPIES.history = ''
