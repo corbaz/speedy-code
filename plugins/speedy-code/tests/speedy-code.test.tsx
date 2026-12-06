@@ -26,12 +26,12 @@ const PASTE = { ran: [] as string[], says: 'done' }
 /** What 📸 was asked: the captures taken (where each is kept, and whether to paste it), the previews opened, what the capture says and what its popup does. */
 const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', app: '', gate: undefined as Promise<void> | undefined, stays: false, open: 0, shifts: [] as string[] }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
-const CLIPBOARD = { now: undefined as string | undefined }
+const CLIPBOARD = { now: undefined as string | undefined, isSlow: false }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
 const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[], names: [] as string[], queue: [] as string[], isLate: false }
 /** What the file viewer says after `shown`: a `copied <base64>` line when its Copiar is pressed. */
 /** Whether the speaker makes a narration asked to be only made; tests that look at what is spoken leave it off. */
-const SPEAKER = { makes: false }
+const SPEAKER = { makes: false, isSlow: false }
 /** Each setup script run: its name, and `lean` when it was asked without the dictation. */
 const SETUP = { ran: [] as string[] }
 const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false }
@@ -245,6 +245,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (e.argv.some(arg => arg.includes('clipboard info'))) return { value: { exitCode: 0, stdout: clipboard === 'image' ? 'pasted\n' : 'none\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv.some(arg => arg.includes('key code 36'))) return { value: { exitCode: 0, stdout: 'sent\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv.includes('edge_tts')) return { value: { exitCode: 0, stdout: VOICES.map(v => `${v.value}  ${v.gender}  General  Friendly`).join('\n'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    // A clipboard slow to be read (PowerShell slow to start) answers when the test lets it.
+    while (CLIPBOARD.isSlow && e.argv.some(arg => arg.includes('Get-Clipboard -Raw'))) await clock.sleep(100)
     if (e.argv.some(arg => arg.includes('Get-Clipboard -Raw'))) return { value: { exitCode: 0, stdout: CLIPBOARD.now ?? clipboard, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     // A social button: PowerShell opens the link in the browser.
     // The folder after ✕: open_folder.ps1 opens it in Explorer and brings its window to the front.
@@ -492,6 +494,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       return { value: { code: 0, signal: null } }
     }
     spoken.push(e.env ?? {})
+    // A voice slow to make its audio says nothing until the test lets it.
+    while (SPEAKER.isSlow) await clock.sleep(100)
     // A narration only made says so once its file is whole, and plays nothing.
     if (SPEAKER.makes && e.env?.NARRATOR_ONLY_MAKE === '1') {
       yield { stream: 'stdout' as const, text: '.\nmade\n' }
@@ -784,9 +788,10 @@ test('a dim bar sets the footer’s parts off: before the model, the narrator, t
   const drawn = (await ui.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : element.type === 'Text' && element.text === '│' ? ['│'] : [])
   const before = (key: string) => drawn[drawn.indexOf(key) - 1]
   expect(before('speedy:model')).toBe('│')
-  expect(drawn.slice(drawn.indexOf('speedy:compact'), drawn.indexOf('speedy:compact') + 3)).toEqual(['speedy:compact', '│', 'speedy:switch'])
+  expect(drawn.slice(drawn.indexOf('speedy:mode'), drawn.indexOf('speedy:mode') + 3)).toEqual(['speedy:mode', '│', 'speedy:switch'])
   expect(drawn.slice(drawn.indexOf('speedy:mics'), drawn.indexOf('speedy:mics') + 3)).toEqual(['speedy:mics', '│', 'speedy:polish'])
-  expect(drawn.slice(drawn.indexOf('speedy:sessions'), drawn.indexOf('speedy:sessions') + 3)).toEqual(['speedy:sessions', '│', 'speedy:reload'])
+  // Send, the chats kept, /compact and a new chat, in that order, then the bar before reload.
+  expect(drawn.slice(drawn.indexOf('speedy:send'), drawn.indexOf('speedy:send') + 6)).toEqual(['speedy:send', 'speedy:sessions', 'speedy:compact', 'speedy:new', '│', 'speedy:reload'])
   await ui.unmount()
 })
 
@@ -935,6 +940,64 @@ test('a text selected while the 📎 menu is open is the one leer selección rea
   CLIPBOARD.now = undefined
   await band.unmount()
   await ui.unmount()
+})
+
+test('a 📎 row pressed shows a yellow ⏸ at once, while the text is read and its audio made; ⏸ pressed ends it', { timeoutMs: 30000 }, async ($, on) => {
+  on('ui.selection', () => ({ value: undefined }))
+  CLIPBOARD.now = 'Texto que copié de otro lado, en el portapapeles.'
+  CLIPBOARD.isSlow = true
+  SPEAKER.isSlow = true
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+    await w.clock.advance(200)
+    const sign = async (key: string) => {
+      const band = await $.ui.mount(BAND)
+      const found = await band.find({ type: 'Text', in: key })
+      await band.unmount()
+      return [found?.text, found?.props.color]
+    }
+    const press = async (key: string) => {
+      const band = await $.ui.mount(BAND)
+      await band.post({ isClicked: true }, { in: key })
+      await band.unmount()
+    }
+    // From the press, before the clipboard is even read.
+    await press('speedy:clip-name:read-clipboard')
+    await w.clock.advance(50)
+    expect(await sign('speedy:clip-read-clipboard')).toEqual([' ⏸︎ ', '#ffd43b'])
+    // Read: it is the newest audio, its ⏸ yellow while the audio is made; the row that read is ready again.
+    CLIPBOARD.isSlow = false
+    await w.clock.advance(300)
+    expect(w.spoken.length).toBe(1)
+    expect(await sign('speedy:clip-play:0')).toEqual([' ⏸︎ ', '#ffd43b'])
+    expect(await sign('speedy:clip-read-clipboard')).toEqual([' ▶ ', '#63e6be'])
+    // ⏸ pressed while it is made ends it: ▶ again, and nothing plays after.
+    await press('speedy:clip-play:0')
+    await w.clock.advance(200)
+    expect(await sign('speedy:clip-play:0')).toEqual([' ▶ ', '#63e6be'])
+    SPEAKER.isSlow = false
+    await w.clock.advance(500)
+    expect(await sign('speedy:clip-play:0')).toEqual([' ▶ ', '#63e6be'])
+    expect(w.spoken.length).toBe(1)
+    // The row's own ⏸, pressed while the clipboard is still being read, ends it before anything is made.
+    CLIPBOARD.isSlow = true
+    await press('speedy:clip-read-clipboard')
+    await w.clock.advance(50)
+    expect(await sign('speedy:clip-read-clipboard')).toEqual([' ⏸︎ ', '#ffd43b'])
+    await press('speedy:clip-read-clipboard')
+    await w.clock.advance(50)
+    expect(await sign('speedy:clip-read-clipboard')).toEqual([' ▶ ', '#63e6be'])
+    CLIPBOARD.isSlow = false
+    await w.clock.advance(500)
+    expect(w.spoken.length).toBe(1)
+    expect(await sign('speedy:clip-read-clipboard')).toEqual([' ▶ ', '#63e6be'])
+    await ui.unmount()
+  } finally {
+    CLIPBOARD.isSlow = false
+    SPEAKER.isSlow = false
+    CLIPBOARD.now = undefined
+  }
 })
 
 test('leer selección reads a long text whole, never told short; resumir selección tells even a short one in a few sentences', { timeoutMs: 30000 }, async ($, on) => {
@@ -1589,7 +1652,7 @@ test('+ beside ⏎ asks the name of the new conversation, then starts it by /cle
   await ui.post({ isClicked: true }, { in: 'speedy:new' })
   expect(commands).toEqual([])
   const band = await $.ui.mount(BAND)
-  expect((await band.find({ type: 'Text', text: /Conversación nueva/ }))?.text).toBe(' + Conversación nueva ')
+  expect((await band.find({ type: 'Text', text: /Nuevo Chat/ }))?.text).toBe(' + Nuevo Chat ')
   const field = (await band.find({ type: 'Input' }))?.key ?? ''
   // Enter in the field starts it.
   await band.input({ key: field, text: ' ahorro ', kind: 'submit' })

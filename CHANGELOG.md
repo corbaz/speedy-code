@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Footer: after 🖋️ come ⏎, ☰, 🗜️ and +, in that order (🗜️ moved there from beside the mode). Renamed: ☰ **Historial de Chats**, + **Nuevo Chat**, ⏎ **Enviar prompt**, 🖋️ **Corregir Prompt**.
+- 📎 menu: a row that reads shows a yellow ⏸ from the press, while the text is read and its audio made, and so does its row in the history while its audio is made; ⏸ pressed then ends it and nothing more is made or played.
 - 📎 menu: three rows that read, **leer selección** (the selection, else the clipboard), **leer portapapeles** and **✦ resumir selección**. The two that read do it whole: no summary of a long text, a translation whole of one in another language, cut at 8000 characters. With Ver labels on, the pointer on a row says what it does.
 - Voice menu: ▶ is green, and a yellow ⏸ from the press until the sample ends, which ends it. A sample once made is kept in `speedy-code/voices` under the app data (`NARRATOR_KEEP_IN` in speak.ps1 and speak.py), shared by both mods: the next ▶ of that voice says it at once.
 - Footer: a dim bar `│` between 🗜️ and the narrator, between the microphone and 🖋️, between ☰ and 🔄, and between ✕ and the folder, as the one before the model; each goes with the control after it.

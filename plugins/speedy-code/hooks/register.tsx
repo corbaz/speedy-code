@@ -878,7 +878,7 @@ async function newMenu ($: EngineInterface, e: Drawn) {
         : null}
       <Box flexDirection="row" marginTop={1} columnGap={2}>
         <Button key="new:start" plain onPress={() => { void startConversation($, newName) }}>
-          <Text bold color="black" backgroundColor={NEW_COLOR}>{folder ? ' Nueva conversación ' : ' Empezar '}</Text>
+          <Text bold color="black" backgroundColor={NEW_COLOR}>{folder ? ' Nuevo Chat ' : ' Empezar '}</Text>
         </Button>
         {folder
           ? (
@@ -991,7 +991,11 @@ let controlFile = ''
 /** The kept narration playing from the history menu, if any. */
 let historyPlay: AbortController | undefined
 
-async function stop ($: EngineInterface) {
+/** The 📎 row pressed last: one ended or followed by another while the clipboard is read makes nothing. */
+let readRun = 0
+
+/** Ends the narration under way and its popup. `isMarkKept`: its row stays marked, as one that goes on at once does. */
+async function stop ($: EngineInterface, isMarkKept = false) {
   isPausedByOff = false
   current?.abort()
   current = undefined
@@ -1000,6 +1004,9 @@ async function stop ($: EngineInterface) {
   // A narration sounding in the viewer's popup ends with it: its popup closes.
   popupPlay?.abort()
   popupPlay = undefined
+  if (isMarkKept) return
+  // A 📎 row still reading the clipboard makes nothing after this.
+  readRun += 1
   await update($, clipNow, () => '')
   await update($, speech, () => 'idle')
 }
@@ -1060,7 +1067,7 @@ async function narrationOf ($: EngineInterface, answer: string, lang: string, si
 
 /**
  * The rows of the 📎 menu that read a text, and what `clipNow` holds while each is being made: its row shows
- * ⧗ and ⏸ as a kept one does. `selection` reads whole what was selected (else the clipboard), `clipboard`
+ * ⏸ as a kept one does. `selection` reads whole what was selected (else the clipboard), `clipboard`
  * reads whole what was last copied, `summary` tells what was selected (else the clipboard) in a few sentences.
  */
 type ReadRow = 'selection' | 'clipboard' | 'summary'
@@ -1072,7 +1079,13 @@ const READ_ROWS: readonly string[] = ['selection', 'clipboard', 'summary']
  * played in the popup, with its bar to seek and its speeds; elsewhere it is spoken as it is made.
  */
 async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer') {
-  await stop($)
+  // A 📎 row that reads shows its ⏸ from the press: it is not blinked off here.
+  const isRead = READ_ROWS.includes(source)
+  await stop($, isRead)
+  if (isRead) {
+    await update($, clipNow, () => source)
+    await update($, speech, () => 'thinking')
+  }
   const controller = new AbortController()
   current = controller
   const hasPopup = inPopup && ((await osNow($)) === 'windows' || await macHasPopup($))
@@ -1406,6 +1419,16 @@ async function playInViewer ($: EngineInterface, path: string, source = '') {
  * opened: a text copied since is the one read.
  */
 async function readPending ($: EngineInterface, row: ReadRow) {
+  // Its ⏸, pressed while its narration is being made or sounds, ends it.
+  if ((await read($, clipNow)) === row && (await read($, speech)) !== 'idle') {
+    await stop($)
+    return
+  }
+  // ⏸ in yellow at once, from the press: the text is being read and its audio made, which takes a while.
+  await stop($, true)
+  const mine = ++readRun
+  await update($, clipNow, () => row)
+  await update($, speech, () => 'thinking')
   // A text selected while the menu is open counts too, and it is the newer.
   const selected = (await $.ui.selection().catch(() => undefined))?.text.trim() ?? ''
   if (selected) {
@@ -1414,7 +1437,10 @@ async function readPending ($: EngineInterface, row: ReadRow) {
   }
   const fromClipboard = row === 'clipboard' || !takenSelection
   const text = fromClipboard ? freshClipboard(await clipboardText($)) : takenSelection
+  // Ended while the clipboard was read (its ⏸, or another row or narration since): nothing is made.
+  if (mine !== readRun) return
   if (!text) {
+    await stop($)
     $.ui.toast(row === 'clipboard' ? 'speedy-code: copiá un texto primero.' : 'speedy-code: seleccioná o copiá un texto primero.')
     return
   }
@@ -1440,6 +1466,8 @@ const READ_KEYS: Readonly<Record<string, ReadRow>> = {
 async function clipPress ($: EngineInterface, clip: HistoryClip) {
   const playing = await read($, clipNow)
   const now = await read($, speech)
+  // Being made: its ⏸ ends it.
+  if (playing === clip.path && now === 'thinking') return stop($)
   if (playing === clip.path && now === 'playing') return control($, 'pause')
   if (playing === clip.path && now === 'paused') return control($, 'play')
   if (await playInViewer($, clip.path, clip.path)) return
@@ -1470,20 +1498,21 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   const named = (key: string, label: string, color?: string) => (
     <Client key={key} module="./control.tsx" width={cells(label)} props={{ label, ...(color ? { color, bold: true } : {}) }} />
   )
-  // A row that reads: ▶ (✦ to tell it short), ⧗ while Haiku writes, then ⏸ and ⏵. With ⚙ → Ver labels on, the
+  // A row that reads: ▶ (✦ to tell it short); from the press a yellow ⏸ that ends it, while Haiku writes and the
+  // audio is made, then ⏸ and ⏵ as it plays. With ⚙ → Ver labels on, the
   // pointer on it shows what it does after its name: the sign and the name share a hover group.
   const isLabeled = await read($, hasLabels)
   const readRow = (row: ReadRow, idle: string, name: string, tip: string) => {
     const keys = row === 'selection' ? ['speedy:clip-read', 'speedy:clip-name:read'] : [`speedy:clip-read-${row}`, `speedy:clip-name:read-${row}`]
     const isHere = playing === row
-    const glyph = isHere ? ({ idle, thinking: '⧗', playing: '⏸︎', paused: '⏵' } as const)[now] : idle
+    const glyph = isHere ? ({ idle, thinking: '⏸︎', playing: '⏸︎', paused: '⏵' } as const)[now] : idle
     const scope = `tip:read:${row}`
     const hover = isLabeled ? { hover: { scope } } : {}
     const sign = ` ${glyph} `
     const label = ` ${name}`
     return (
       <Box key={`read:${row}`} flexDirection="row">
-        <Client key={keys[0]} module="./control.tsx" width={cells(sign)} props={{ label: sign, color: isHere && now === 'playing' ? '#ffd43b' : '#63e6be', bold: true, ...hover }} />
+        <Client key={keys[0]} module="./control.tsx" width={cells(sign)} props={{ label: sign, color: isHere && (now === 'playing' || now === 'thinking') ? '#ffd43b' : '#63e6be', bold: true, ...hover }} />
         <Client key={keys[1]} module="./control.tsx" width={cells(label)} props={{ label, color: '#ffd43b', bold: true, ...hover }} />
         {isLabeled
           ? (
@@ -1497,17 +1526,19 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   }
   return (
     <Box flexDirection="column">
-      {/* The rows that read play as the narrations below do: their sign in the same column, ⧗ while Haiku writes. */}
+      {/* The rows that read play as the narrations below do: their sign in the same column, ⏸ from the press. */}
       {readRow('selection', '▶', 'leer selección', 'lee todo lo marcado')}
       {readRow('clipboard', '▶', 'leer portapapeles', 'lee todo lo último copiado')}
       {readRow('summary', '✦', 'resumir selección', 'lo resume en pocas oraciones')}
       {list.length === 0
         ? <Text dimColor>{'  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o una selección.'}</Text>
         : list.map((clip, index) => {
-          // The row playing shows what the footer shows: ⏸ while it plays, ⏵ paused, ▶ otherwise.
+          // The row playing shows what the footer shows: ⏸ in yellow while it is made and while it plays, ⏵
+          // paused, ▶ otherwise.
           const isHere = playing === clip.path
-          const glyph = isHere && now === 'playing' ? '⏸︎' : isHere && now === 'paused' ? '⏵' : '▶'
-          const color = isHere && now === 'playing' ? '#ffd43b' : '#63e6be'
+          const isBusy = isHere && (now === 'playing' || now === 'thinking')
+          const glyph = isBusy ? '⏸︎' : isHere && now === 'paused' ? '⏵' : '▶'
+          const color = isBusy ? '#ffd43b' : '#63e6be'
           return (
           <Box key={`clip:${clip.path}`} flexDirection="row">
             {action(`speedy:clip-play:${index}`, ` ${glyph} `, color)}
@@ -2894,7 +2925,7 @@ async function followModel ($: EngineInterface) {
  * The tools, the model, the voice and ✕ always stay; the networks go first.
  */
 const FOOTER_RANKS: Record<string, number> = {
-  shot: 0, copy: 0, paste: 0, image: 0, polish: 0, send: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
+  shot: 0, copy: 0, paste: 0, image: 0, polish: 0, send: 0, new: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
   closeall: 1, mode: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
 }
 /**
@@ -4987,10 +5018,10 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'image', key: 'speedy:image', footer: ' 🖼️', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
     { group: 'image', key: 'speedy:copied', footer: dropArrow, panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
     // An emoji takes no color: the glyph tells it is at work.
-    { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ corregir ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'corregir el texto' },
-    { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
-    { group: 'send', key: 'speedy:new', footer: ' + ', panel: ' + conversación nueva ', color: '#51cf66', tip: 'conversación nueva' },
-    { group: 'send', key: 'speedy:sessions', footer: ' ☰ ', panel: ' ☰ conversaciones ', color: SESSIONS_COLOR, tip: 'conversaciones' },
+    { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ Corregir Prompt ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'Corregir Prompt' },
+    { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ Enviar prompt ', color: '#51cf66', tip: 'Enviar prompt' },
+    { group: 'send', key: 'speedy:sessions', footer: ' ☰ ', panel: ' ☰ Historial de Chats ', color: SESSIONS_COLOR, tip: 'Historial de Chats' },
+    { group: 'new', key: 'speedy:new', footer: ' + ', panel: ' + Nuevo Chat ', color: '#51cf66', tip: 'Nuevo Chat' },
     // First of the tools, at the left of 📋: the hourglass while a capture is waited for, and no name over it
     // then: the pointer stays on it, and the name would be taken in the capture.
     { group: 'shot', key: 'speedy:shot', footer: shooting ? ' ⏳ ' : ' 📸 ', panel: shooting ? ' ⏳ capturando ' : ' 📸 captura ', color: '#adb5bd', tip: shooting ? '' : 'captura de pantalla' },
@@ -5065,13 +5096,15 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       panel: [control('speedy:mode', ` modo: ${modeName} `, modeColor, true)],
       labels: [cells(` modo: ${modeName} `)]
     },
-    // /compact, always in the footer: at hand whatever the context, as the ⋯ panel has it beside the context.
-    namedGroup('compact'),
     namedGroup('narrator'),
     // Dictate, clean up, send: the three in the order they are used, before reload.
     namedGroup('mic'),
     namedGroup('polish'),
+    // Send, the chats kept, /compact and a new chat, in that order: /compact always in the footer, at hand
+    // whatever the context, as the ⋯ panel has it beside the context.
     namedGroup('send'),
+    namedGroup('compact'),
+    namedGroup('new'),
     namedGroup('reload'),
     namedGroup('settings'),
     // 🧹 beside ×; short of room it waits in the ⋯ panel, ranked with the mode and ⚙️.
@@ -6472,7 +6505,7 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Conversación nueva' : shown === 'sessions' ? 'Conversaciones' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
       const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the

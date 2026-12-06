@@ -32,15 +32,15 @@ From left to right:
 | │ *Model* · *effort* ▾ | Opens the model menu (see below); a bar sets it apart from the tools |
 | 🗣 *Voice* · *LANG* ▾ | Opens the voice menu |
 | *Mode* ▾ | The permission mode in force (Manual, Ediciones, Plan, YOLO, Auto). Opens the menu that explains what each lets Claude Code do without asking; a click on one changes to it, by pressing shift+tab until it is reached. shift+tab itself works as ever, and Claude Code's own line under the prompt stays |
-| 🗜️ | Runs `/compact`; always shown, whatever the context used |
 | 🔊 / 🔇 | Switches the narrator on and off; off while it reads, it pauses, and on again it goes on |
 | ⏵ / ⏸︎ / ⧗ | Reads the last answer again / pauses / goes on; ⧗ while Haiku writes the narration. Gray only before the first answer; the narrator off (🔇) only keeps the answers from being read on their own, so this and 📎 work all the same |
 | 📎 | Opens the audio menu: reads aloud the text selected with the mouse (or the clipboard's), and lists the last 10 narrations kept, newest first, each with ▶ to play it; 🗑️ clears them from disk. A row's text takes the press as its ▶ does: the whole row plays, pauses and goes on. On Windows a kept narration plays in the viewer's popup, with its bar to seek back and forth; so does ⏵ once the answer was read and kept. With the narrator on, an answer's narration is made whole first and then plays in that popup by itself, as soon as it is ready; the popup of a sound or a video has a switch for the speed, x0.5 x0.75 x1 x1.25 x1.5 x2; a narration's popup has **Resumen** after x2: Groq (the system's `GROQ_API_KEY`) sums the narrated text up as a list of points, shown in a popup of its own over the player, drawn as a Markdown preview, with **Escuchar**, Copiar (the clipboard and the prompt), the move mark and the close mark; pressed again, it shows the same points at once. **Escuchar** reads those points aloud with the narrator's voice: they are made into one more narration, kept in the 📎 history, and play in the player in the narration's place; pressed again, it plays them again at once |
 | 🎙️ ▾ | Dictates into the prompt; ▾ picks the microphone |
-| 🖋️ | Sends the draft to Groq, which returns it with grammar, order and misheard technical words fixed; ⏳ while it works |
-| ⏎ | Sends the prompt (the system presses Enter for you, so pasted images and @ mentions go along) |
-| + | Asks the new conversation's name in a menu above the prompt, then runs `/clear` and, with a name, `/rename`: a new conversation in this terminal, its context empty again |
-| ☰ | Opens the menu of the conversations Claude Code keeps for this folder, newest first, each with when it last changed; a click goes back to one, as `/resume` |
+| 🖋️ | **Corregir Prompt**: sends the draft to Groq, which returns it with grammar, order and misheard technical words fixed; ⏳ while it works |
+| ⏎ | **Enviar prompt**: sends the prompt (the system presses Enter for you, so pasted images and @ mentions go along) |
+| ☰ | **Historial de Chats**: opens the menu of the conversations Claude Code keeps for this folder, newest first, each with when it last changed; a click goes back to one, as `/resume` |
+| 🗜️ | Runs `/compact`; always shown, whatever the context used |
+| + | **Nuevo Chat**: asks the new conversation's name in a menu above the prompt, then runs `/clear` and, with a name, `/rename`: a new conversation in this terminal, its context empty again |
 | 🔄 | Runs `/reload-plugins`. When GitHub has a newer version (a yellow ↓ after the version in the status line), it takes it first, as a fast-forward that never overwrites a change of your own, then reloads |
 | ⚙️ | Opens the settings |
 | 🧹 | Closes every popup and panel at once (the menus above the prompt, the popup of images copied, the previews of 📸, the narrator's and the audios' windows, the panes beside the chat), all but the explorer. Left of ×; in the ⋯ panel as **🧹 cerrar ventanas** when the footer is narrow |
@@ -69,7 +69,7 @@ closes it, as its ✕ does.
   clipboard holds it when pressed; **✦ resumir selección** tells what was selected (else the clipboard) in two
   to four sentences. Read whole means not told short: a text in the narrator's language is read as it is, one
   in another is translated whole, and past 8000 characters it is cut at the sentence end before. With
-  ⚙ → Ver labels on, the pointer on a row shows what it does. Where there is the viewer's popup it is made
+  ⚙ → Ver labels on, the pointer on a row shows what it does. From the press its sign is a yellow ⏸ while the text is read and its audio made, and its row in the history shows ⏸ while the audio is made; ⏸ pressed then ends it, and nothing more is made or played. Where there is the viewer's popup it is made
   whole first and plays there, with its bar, its speeds and Resumen, as an answer does. What it reads is in
   the history at once, and that row is the one playing (⏸ while it sounds, ⏵ paused); the rows that read
   stay ready for the next text. Clearing the history blanks them too, and passes over the text the clipboard
@@ -95,7 +95,7 @@ The popups (the viewer, the player and its Resumen, the image, the dialogs of �
 
 ## A narrow terminal
 
-A dim bar `│` sets the footer's parts off: before the model, between 🗜️ and the narrator, between the microphone and 🖋️, between ☰ and 🔄, and between ✕ and the folder; each goes with the control after it. The footer keeps the tools (📸 📋 📥 🖼️ 🖋️ ⏎ 🗑️), the model, the voice and ✕; short of room, the model
+A dim bar `│` sets the footer's parts off: before the model, between the permission mode and the narrator, between the microphone and 🖋️, between + and 🔄, and between ✕ and the folder; each goes with the control after it. The footer keeps the tools (📸 📋 📥 🖼️ 🖋️ ⏎ 🗑️), the model, the voice and ✕; short of room, the model
 goes short (`Opus ▾`) and then the voice (`🗣 ES ▾`); narrower still, the voice, 📸 and 🗑️, 🖼️, 📋 and 🖋️
 give way, so ⋯ and ✕ are always on screen. What does not fit goes in this order: the
 networks first, then the narrator's controls, the microphone, 🔄 and ⚙️; a ⋯ appears. Click ⋯ for a
