@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Labels (⚙ → Ver labels) and the ⋯ panel: every word starts with a capital. Renamed: ⏵ **Repetir Audio**, 🗜️ **Compactar Chat**, 📋 **Copiar Selección**, 📥 **Pegar Del Portapapeles**, ▾ beside 📥 **Historial De Textos**, ▾ beside 🖼️ **Historial De Imágenes** (their menus' titles too).
 - Footer: after 🖋️ come ⏎, ☰, 🗜️ and +, in that order (🗜️ moved there from beside the mode). Renamed: ☰ **Historial de Chats**, + **Nuevo Chat**, ⏎ **Enviar prompt**, 🖋️ **Corregir Prompt**.
 - 📎 menu: a row that reads shows a yellow ⏸ from the press, while the text is read and its audio made, and so does its row in the history while its audio is made; ⏸ pressed then ends it and nothing more is made or played.
 - 📎 menu: three rows that read, **leer selección** (the selection, else the clipboard), **leer portapapeles** and **✦ resumir selección**. The two that read do it whole: no summary of a long text, a translation whole of one in another language, cut at 8000 characters. With Ver labels on, the pointer on a row says what it does.

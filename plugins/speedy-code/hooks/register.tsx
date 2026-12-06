@@ -398,6 +398,10 @@ const hasLabels = atom({ plugin: 'speedy-code', key: 'hasLabels' } as const, tru
 /** A control's name above it: dark on yellow, as the explorer marks the row under the pointer. */
 const LABEL_TEXT = '#1a1a1a'
 const LABEL_FILL = '#ffd43b'
+/** A label as they are all written: every word starting with a capital (`Enviar Prompt`). */
+export function labelCase (text: string) {
+  return text.replace(/(^|\s)(\p{Ll})/gu, (_match, before: string, letter: string) => before + letter.toUpperCase())
+}
 /** The icons the footer is drawn with, as set in ⚙ → Barra de estado. */
 const icons = atom({ plugin: 'speedy-code', key: 'icons' } as const, 'emoji' as IconSet)
 /** The size, in points, the terminal's font was last set to from ⚙ → Barra de estado; 0 while it never was. */
@@ -1517,7 +1521,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
         {isLabeled
           ? (
             <Box key={scope} flexShrink={0} marginLeft={2} display="none" hover={{ scope, display: 'flex' }}>
-              <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${tip} `}</Text>
+              <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${labelCase(tip)} `}</Text>
             </Box>
             )
           : null}
@@ -4640,7 +4644,7 @@ async function explorerPane ($: EngineInterface, e: Drawn, columns: number, body
       <Box key={`tipped:${key}`} flexShrink={0}>
         {client}
         <Box key={scope} position="absolute" top={tipTop} left={cells(label) - cells(` ${tip} `)} display="none" hover={{ scope, display: 'flex' }}>
-          <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${tip} `}</Text>
+          <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${labelCase(tip)} `}</Text>
         </Box>
       </Box>
     )
@@ -4988,7 +4992,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       <Box key={`tipped:${key}`} flexShrink={0}>
         {client}
         <Box key={scope} position="absolute" top={-1} left={left} display="none" hover={{ scope, display: 'flex' }}>
-          <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${tip} `}</Text>
+          <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${labelCase(tip)} `}</Text>
         </Box>
       </Box>
     )
@@ -5011,12 +5015,12 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   // it. With Nerd Fonts it is the thin chevron; without, the small triangle every font has.
   const dropArrow = isNerd ? '\ueab4 ' : '▾ '
   const named = [
-    { group: 'copy', key: 'speedy:copy', footer: ' 📋 ', panel: ' 📋 copiar ', color: '#adb5bd', tip: 'copiar' },
-    { group: 'paste', key: 'speedy:paste', footer: ' 📥', panel: ' 📥 pegar ', color: '#adb5bd', tip: 'pegar' },
+    { group: 'copy', key: 'speedy:copy', footer: ' 📋 ', panel: ' 📋 Copiar Selección ', color: '#adb5bd', tip: 'Copiar Selección' },
+    { group: 'paste', key: 'speedy:paste', footer: ' 📥', panel: ' 📥 Pegar Del Portapapeles ', color: '#adb5bd', tip: 'Pegar Del Portapapeles' },
     // Beside each paste, as beside the microphone: the last copies, to paste one of them.
-    { group: 'paste', key: 'speedy:texts', footer: dropArrow, panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
+    { group: 'paste', key: 'speedy:texts', footer: dropArrow, panel: ' ▾ Historial De Textos ', color: '#adb5bd', tip: 'Historial De Textos' },
     { group: 'image', key: 'speedy:image', footer: ' 🖼️', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
-    { group: 'image', key: 'speedy:copied', footer: dropArrow, panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
+    { group: 'image', key: 'speedy:copied', footer: dropArrow, panel: ' ▾ Historial De Imágenes ', color: '#adb5bd', tip: 'Historial De Imágenes' },
     // An emoji takes no color: the glyph tells it is at work.
     { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ Corregir Prompt ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'Corregir Prompt' },
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ Enviar prompt ', color: '#51cf66', tip: 'Enviar prompt' },
@@ -5027,12 +5031,12 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'shot', key: 'speedy:shot', footer: shooting ? ' ⏳ ' : ' 📸 ', panel: shooting ? ' ⏳ capturando ' : ' 📸 captura ', color: '#adb5bd', tip: shooting ? '' : 'captura de pantalla' },
     { group: 'clear', key: 'speedy:clear', footer: ' 🗑️ ', panel: ' 🗑️ borrar ', color: '#adb5bd', tip: 'borrar el prompt' },
     { group: 'narrator', key: 'speedy:switch', footer: ` ${enabled ? '🔊' : '🔇'} `, panel: enabled ? ' 🔊 narrador ' : ' 🔇 narrador apagado ', color: enabled ? '#51cf66' : '#868e96', tip: enabled ? 'apagar el narrador' : 'encender el narrador' },
-    { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} leer de nuevo `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'leer de nuevo' },
+    { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} Repetir Audio `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'Repetir Audio' },
     { group: 'narrator', key: 'speedy:clip', footer: ' 📎 ', panel: ' 📎 audios y selección ', color: '#ffd43b', tip: 'audios y selección' },
     { group: 'mic', key: 'speedy:mic', footer: ` ${MIC_GLYPHS[listen]}`, panel: listen === 'off' ? ` ${MIC_GLYPHS.off} dictar ` : ` ${MIC_GLYPHS[listen]} dictando `, color: MIC_COLORS[listen], tip: listen === 'off' ? 'dictar' : 'dejar de dictar' },
     { group: 'mic', key: 'speedy:mics', footer: dropArrow, panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
     { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 recargar ', color: '#adb5bd', tip: 'recargar' },
-    { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ compactar ', color: '#ff6b6b', tip: 'compactar' },
+    { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ Compactar Chat ', color: '#ff6b6b', tip: 'Compactar Chat' },
     { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }
   ]
   // A dim bar sets these groups off from the one before, as the one before the model: it goes with its group.
@@ -5045,7 +5049,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       width: members.reduce((sum, one) => sum + wide(one.footer), hasBar ? 1 : 0),
       node: <Box key={`group:${name}`} flexDirection="row" flexShrink={0}>{hasBar ? bar : null}{members.map(one => control(one.key, one.footer, one.color, false, one.tip))}</Box>,
       labels: members.map(one => cells(one.panel)),
-      panel: members.map(one => control(one.key, one.panel, one.color))
+      panel: members.map(one => control(one.key, labelCase(one.panel), one.color))
     }
   }
   return [
@@ -5093,7 +5097,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       name: 'mode',
       width: cells(modeText),
       node: <Box key="group:mode" flexShrink={0}>{control('speedy:mode', modeText, modeColor, true, 'modo de permisos')}</Box>,
-      panel: [control('speedy:mode', ` modo: ${modeName} `, modeColor, true)],
+      panel: [control('speedy:mode', ` Modo: ${modeName} `, modeColor, true)],
       labels: [cells(` modo: ${modeName} `)]
     },
     namedGroup('narrator'),
@@ -5108,7 +5112,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     namedGroup('reload'),
     namedGroup('settings'),
     // 🧹 beside ×; short of room it waits in the ⋯ panel, ranked with the mode and ⚙️.
-    { name: 'closeall', width: wide(' 🧹 '), node: <Box key="group:closeall" flexShrink={0}>{control('speedy:closeall', ' 🧹 ', CLOSE_ALL_COLOR, false, 'cerrar ventanas')}</Box>, panel: [control('speedy:closeall', ' 🧹 cerrar ventanas ', CLOSE_ALL_COLOR)], labels: [cells(' 🧹 cerrar ventanas ')] },
+    { name: 'closeall', width: wide(' 🧹 '), node: <Box key="group:closeall" flexShrink={0}>{control('speedy:closeall', ' 🧹 ', CLOSE_ALL_COLOR, false, 'cerrar ventanas')}</Box>, panel: [control('speedy:closeall', ' 🧹 Cerrar Ventanas ', CLOSE_ALL_COLOR)], labels: [cells(' 🧹 Cerrar Ventanas ')] },
     { name: 'exit', width: wide(' × '), node: <Box key="group:exit" flexShrink={0}>{control('speedy:exit', ' × ', '#ff6b6b', true, 'salir')}</Box>, panel: [], labels: [] }
   ]
 }
@@ -6505,7 +6509,7 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Textos copiados' : shown === 'copied' ? '🖼️ Imágenes copiadas' : 'Configuración'} `
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Historial De Textos' : shown === 'copied' ? '🖼️ Historial De Imágenes' : 'Configuración'} `
       const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the

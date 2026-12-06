@@ -1039,7 +1039,7 @@ test('the 📎 menu reads from three rows: leer selección, leer portapapeles, r
   expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
   expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
   expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
-  for (const tip of [' lee todo lo marcado ', ' lee todo lo último copiado ', ' lo resume en pocas oraciones ']) {
+  for (const tip of [' Lee Todo Lo Marcado ', ' Lee Todo Lo Último Copiado ', ' Lo Resume En Pocas Oraciones ']) {
     expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(true)
   }
   await band.unmount()
@@ -1056,7 +1056,7 @@ test('the 📎 menu reads from three rows: leer selección, leer portapapeles, r
   expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
   expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
   expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
-  for (const tip of [' lee todo lo marcado ', ' lee todo lo último copiado ', ' lo resume en pocas oraciones ']) {
+  for (const tip of [' Lee Todo Lo Marcado ', ' Lee Todo Lo Último Copiado ', ' Lo Resume En Pocas Oraciones ']) {
     expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(false)
   }
   await band.unmount()
@@ -1351,7 +1351,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe('▾ ')
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeDefined()
     // In a grid: the numbers in two digits, when and how many lines before the text, every text as wide (padded).
     expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: '02' })).toBeDefined()
@@ -1366,7 +1366,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     expect(filled).toEqual([{ text: 'git status\ngit log', mode: 'insert' }])
     await band.unmount()
     const after = await $.ui.mount(BAND)
-    expect(await after.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeUndefined()
+    expect(await after.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeUndefined()
     await after.unmount()
     await ui.unmount()
   } finally {
@@ -1426,7 +1426,7 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
     expect(w.pressed).toEqual(['image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'])
     // The popup takes the menu's place: none opens above the prompt.
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 🖼️ Imágenes copiadas / })).toBeUndefined()
+    expect(await band.find({ type: 'Text', text: / 🖼️ Historial De Imágenes / })).toBeUndefined()
     await band.unmount()
     await ui.unmount()
   } finally {
@@ -1487,7 +1487,7 @@ test('where the popup does not come up (a Mac with no pywebview) ▾ beside 🖼
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 🖼️ Imágenes copiadas / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 🖼️ Historial De Imágenes / })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 10:20' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 08:00' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
@@ -2575,7 +2575,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   // /compact beside the context.
   expect((await band.find({ type: 'Text', in: 'speedy:compact' }))?.text).toBe(' 🗜️ ')
   // The hidden controls carry their names in the panel, in columns by what they are for.
-  expect((await band.find({ type: 'Text', in: 'speedy:reload' }))?.text).toBe(' 🔄 recargar ')
+  expect((await band.find({ type: 'Text', in: 'speedy:reload' }))?.text).toBe(' 🔄 Recargar ')
   for (const heading of ['VOZ', 'DICTADO', 'SESIÓN']) expect((await band.find({ type: 'Text', text: new RegExp(`^${heading}$`) }))?.text).toBe(heading)
   await band.unmount()
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })
@@ -2587,11 +2587,11 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   for (const key of ['speedy:voice', 'speedy:shot', 'speedy:clear']) expect(await has(tiny, key)).toBe(false)
   await tiny.post({ isClicked: true }, { in: 'speedy:more' })
   const panel = await $.ui.mount(BAND)
-  expect((await panel.find({ type: 'Text', in: 'speedy:clear' }))?.text).toBe(' 🗑️ borrar ')
+  expect((await panel.find({ type: 'Text', in: 'speedy:clear' }))?.text).toBe(' 🗑️ Borrar ')
   expect(await has(panel, 'speedy:voice')).toBe(true)
   // 🧹 gives way as the mode does, and waits in the panel with its name.
   expect(await has(tiny, 'speedy:closeall')).toBe(false)
-  expect((await panel.find({ type: 'Text', in: 'speedy:closeall' }))?.text).toBe(' 🧹 cerrar ventanas ')
+  expect((await panel.find({ type: 'Text', in: 'speedy:closeall' }))?.text).toBe(' 🧹 Cerrar Ventanas ')
   await panel.unmount()
   await tiny.post({ isClicked: true }, { in: 'speedy:more' })
   await tiny.unmount()
@@ -2973,15 +2973,15 @@ test('⚙ → Barra de estado → Ver labels: each control’s name shows above 
   }
   expect(await tip(ui, 'speedy:copy')).toEqual({
     // The kit leaves a Box's `hover` out of what it reports: the Client's own carries the group.
-    // Centered over the control: ` copiar ` is 8 cells, ` 📋 ` 4, so it starts 2 to the left.
-    card: expect.objectContaining({ position: 'absolute', top: -1, left: -2, display: 'none' }),
+    // Centered over the control: ` Copiar Selección ` is 18 cells, ` 📋 ` 4, so it starts 7 to the left.
+    card: expect.objectContaining({ position: 'absolute', top: -1, left: -7, display: 'none' }),
     scope: 'tip:speedy:copy',
-    text: ' copiar '
+    text: ' Copiar Selección '
   })
-  expect((await tip(ui, 'speedy:paste'))?.text).toBe(' pegar ')
-  expect((await tip(ui, 'speedy:image'))?.text).toBe(' pegar imagen ')
-  expect((await tip(ui, 'speedy:settings'))?.text).toBe(' configuración ')
-  expect((await tip(ui, 'speedy:exit'))?.text).toBe(' salir ')
+  expect((await tip(ui, 'speedy:paste'))?.text).toBe(' Pegar Del Portapapeles ')
+  expect((await tip(ui, 'speedy:image'))?.text).toBe(' Pegar Imagen ')
+  expect((await tip(ui, 'speedy:settings'))?.text).toBe(' Configuración ')
+  expect((await tip(ui, 'speedy:exit'))?.text).toBe(' Salir ')
   await ui.post({ isClicked: true }, { in: 'speedy:settings' })
   await w.clock.advance(200)
   const band = await $.ui.mount(BAND)
@@ -3004,7 +3004,7 @@ test('⚙ → Barra de estado → Ver labels: each control’s name shows above 
   await again.press({ key: 'bar:labels' })
   await again.unmount()
   const back = await $.ui.mount(FOOTER)
-  expect((await tip(back, 'speedy:copy'))?.text).toBe(' copiar ')
+  expect((await tip(back, 'speedy:copy'))?.text).toBe(' Copiar Selección ')
   await back.unmount()
   expect(w.kept.labels).toBe(true)
 })
@@ -3342,14 +3342,14 @@ test('🧹, left of ×, closes every popup and panel the mod has open but the ex
     expect(SHOT.open).toBe(before + 1)
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeDefined()
     await band.unmount()
     await ui.post({ isClicked: true }, { in: 'speedy:closeall' })
     await w.clock.advance(300)
     expect(SHOT.open).toBe(before)
     expect(panes).toEqual(['speedy-code-explorer'])
     const after = await $.ui.mount(BAND)
-    expect(await after.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeUndefined()
+    expect(await after.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeUndefined()
     await after.unmount()
     await ui.unmount()
   } finally {
@@ -3614,7 +3614,7 @@ async function typeField (ui: { find: (query: { type?: string }) => Promise<{ ke
 }
 
 /** The name of a header control, hidden until the pointer is on it (⚙ → Ver labels). */
-const HEADER_TIP = /^ (colapsar|Abrir con Explorer|Abrir con Finder|buscar|pausar|seguir|limpiar filtro) $/
+const HEADER_TIP = /^ (Colapsar|Abrir Con Explorer|Abrir Con Finder|Buscar|Pausar|Seguir|Limpiar Filtro) $/
 
 /** What the tree's Client is given to draw: its rows, its menus. */
 async function treeProps (ui: Finds) {
@@ -4396,7 +4396,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // alone, its name hidden until the pointer is on it.
   expect((await tree.find({ key: 'speedy:explorer-unfilter:' }))?.props?.props).toMatchObject({ label: ' × ', color: '#ff6b6b' })
   expect((await tree.find({ key: 'speedy:explorer-pause:' }))?.props?.props).toMatchObject({ label: ' ‖ ', color: '#868e96' })
-  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' colapsar ', ' Abrir con Explorer ', ' pausar ', ' limpiar filtro ', ' buscar '])
+  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' Colapsar ', ' Abrir Con Explorer ', ' Pausar ', ' Limpiar Filtro ', ' Buscar '])
   // A folder of a filter's tree closes with a press, and opens with another.
   await toggle(tree, 'C:/Users/test')
   expect(await filtered()).toContain('    ▸ test')
@@ -4446,7 +4446,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await tree.post({ isClicked: true }, { in: 'speedy:explorer-pause:' })
   expect(WRITTEN.at(-1)).toEqual([held.split('\\').join('/'), '1'])
   expect(await pause()).toMatchObject({ label: ' ▸ ', color: '#51cf66' })
-  expect(await tree.find({ type: 'Text', text: ' seguir ' })).toBeDefined()
+  expect(await tree.find({ type: 'Text', text: ' Seguir ' })).toBeDefined()
   expect((await filtered())[0]).toContain('en pausa')
   await w.clock.advance(300)
   expect((await filtered())[0]).toContain('en pausa')
