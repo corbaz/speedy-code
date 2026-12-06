@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: a dim bar `│` between 🗜️ and the narrator, between the microphone and 🖋️, between ☰ and 🔄, and between ✕ and the folder, as the one before the model; each goes with the control after it.
 - Voice menu: ▶ left of each voice says a sample with it ("Hola, soy la voz de Jorge y seré tu narrador.", in the voice's language, as a narrator or a narradora): no popup, nothing kept in the history, the voice picked unchanged; green while it sounds.
 - Footer: 📸 is the first of the tools, at the left of 📋, instead of beside 🗑️.
 - Footer: the ▾ beside 📥, 🖼️ and 🎙️ sits right after its icon, as Windows Terminal draws + ▾, instead of a ▼ a cell apart; with Nerd Fonts it is the thin chevron (U+EAB4).

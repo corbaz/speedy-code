@@ -778,6 +778,18 @@ test('the 📎 menu with no narration kept says so, and clear is always there', 
   await ui.unmount()
 })
 
+test('a dim bar sets the footer’s parts off: before the model, the narrator, the pen, reload and the folder', { timeoutMs: 30000 }, async ($, on) => {
+  const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  // The drawing in order, each Client by its key and each bar as │.
+  const drawn = (await ui.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : element.type === 'Text' && element.text === '│' ? ['│'] : [])
+  const before = (key: string) => drawn[drawn.indexOf(key) - 1]
+  expect(before('speedy:model')).toBe('│')
+  expect(drawn.slice(drawn.indexOf('speedy:compact'), drawn.indexOf('speedy:compact') + 3)).toEqual(['speedy:compact', '│', 'speedy:switch'])
+  expect(drawn.slice(drawn.indexOf('speedy:mics'), drawn.indexOf('speedy:mics') + 3)).toEqual(['speedy:mics', '│', 'speedy:polish'])
+  expect(drawn.slice(drawn.indexOf('speedy:sessions'), drawn.indexOf('speedy:sessions') + 3)).toEqual(['speedy:sessions', '│', 'speedy:reload'])
+  await ui.unmount()
+})
+
 test('the footer has no 👁️: the images copied are seen from ▾ beside 🖼️', { timeoutMs: 30000 }, async ($, on) => {
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   const missing = await ui.find({ type: 'Text', in: 'speedy:images' }).then(() => '', (error: unknown) => String(error))
@@ -2645,6 +2657,9 @@ test('the footer ends with the folder, home as ~, and the git branch after ✕; 
     const wide = await $.ui.mount({ ...FOOTER, viewport: { columns: 200, rows: 30 } })
     expect((await wide.find({ type: 'Text', in: 'speedy:place' }))?.text).toBe(' ~\\proyectos\\facturas')
     expect((await wide.find({ type: 'Text', text: /⎇ main/ }))?.text).toBe(' ⎇ main ')
+    // A dim bar between ✕ and the folder, as between the footer's other parts.
+    const order = (await wide.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : element.type === 'Text' && element.text === '│' ? ['│'] : [])
+    expect(order.slice(order.indexOf('speedy:exit'), order.indexOf('speedy:exit') + 3)).toEqual(['speedy:exit', '│', 'speedy:place'])
     expect(await wide.find({ type: 'Text', text: /v:/ }).then(found => found !== undefined, () => false)).toBe(false)
     const blank = (await wide.findAll({ type: 'Box' })).find(box => String(box.key ?? '') === 'speedy:blank')
     expect(blank === undefined).toBe(false)

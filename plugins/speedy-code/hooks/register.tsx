@@ -4949,12 +4949,15 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ compactar ', color: '#ff6b6b', tip: 'compactar' },
     { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }
   ]
+  // A dim bar sets these groups off from the one before, as the one before the model: it goes with its group.
+  const barred = new Set(['narrator', 'polish', 'reload'])
   const namedGroup = (name: string) => {
     const members = named.filter(one => one.group === name)
+    const hasBar = barred.has(name)
     return {
       name,
-      width: members.reduce((sum, one) => sum + wide(one.footer), 0),
-      node: <Box key={`group:${name}`} flexDirection="row" flexShrink={0}>{members.map(one => control(one.key, one.footer, one.color, false, one.tip))}</Box>,
+      width: members.reduce((sum, one) => sum + wide(one.footer), hasBar ? 1 : 0),
+      node: <Box key={`group:${name}`} flexDirection="row" flexShrink={0}>{hasBar ? bar : null}{members.map(one => control(one.key, one.footer, one.color, false, one.tip))}</Box>,
       labels: members.map(one => cells(one.panel)),
       panel: members.map(one => control(one.key, one.panel, one.color))
     }
@@ -6125,7 +6128,8 @@ export const register: Register = on => {
     const branchSign = isGlyphs ? `\uf126${glyphGap}` : '⎇ '
     const folderText = place.folder ? ` ${place.folder}${place.branch ? '' : ' '}` : ''
     const branchText = place.folder && place.branch ? ` ${branchSign}${place.branch} ` : ''
-    const placeWidth = cells(folderText) + cells(branchText)
+    // A dim bar between × and the folder, as between the footer's other parts.
+    const placeWidth = folderText ? 1 + cells(folderText) + cells(branchText) : 0
     const kept = placeWidth ? footerFit(groups, room - placeWidth) : undefined
     const keepsAll = kept !== undefined && groups.every(group => (FOOTER_RANKS[group.name] ?? 9) !== 0 || kept.shown.has(group.name))
     const { shown, compact } = keepsAll && kept ? kept : footerFit(groups, room)
@@ -6149,6 +6153,7 @@ export const register: Register = on => {
         {isPlaced
           ? (
             <Box key="speedy:placed" flexShrink={0}>
+              <Text dimColor>│</Text>
               {/* A click opens the folder in the system's file manager. */}
               <Client key="speedy:place" module="./control.tsx" width={cells(folderText)} props={{ label: folderText, color: FOLDER_COLOR, bold: true }} />
               {branchText ? <Text color={BRANCH_COLOR}>{branchText}</Text> : null}

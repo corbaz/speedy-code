@@ -88,7 +88,7 @@ The popups (the viewer, the player and its Resumen, the image, the dialogs of �
 
 ## A narrow terminal
 
-The footer keeps the tools (📸 📋 📥 🖼️ 🖋️ ⏎ 🗑️), the model, the voice and ✕; short of room, the model
+A dim bar `│` sets the footer's parts off: before the model, between 🗜️ and the narrator, between the microphone and 🖋️, between ☰ and 🔄, and between ✕ and the folder; each goes with the control after it. The footer keeps the tools (📸 📋 📥 🖼️ 🖋️ ⏎ 🗑️), the model, the voice and ✕; short of room, the model
 goes short (`Opus ▾`) and then the voice (`🗣 ES ▾`); narrower still, the voice, 📸 and 🗑️, 🖼️, 📋 and 🖋️
 give way, so ⋯ and ✕ are always on screen. What does not fit goes in this order: the
 networks first, then the narrator's controls, the microphone, 🔄 and ⚙️; a ⋯ appears. Click ⋯ for a
