@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Voice menu: ▶ is green, and a yellow ⏸ from the press until the sample ends, which ends it. A sample once made is kept in `speedy-code/voices` under the app data (`NARRATOR_KEEP_IN` in speak.ps1 and speak.py), shared by both mods: the next ▶ of that voice says it at once.
 - Footer: a dim bar `│` between 🗜️ and the narrator, between the microphone and 🖋️, between ☰ and 🔄, and between ✕ and the folder, as the one before the model; each goes with the control after it.
 - Voice menu: ▶ left of each voice says a sample with it ("Hola, soy la voz de Jorge y seré tu narrador.", in the voice's language, as a narrator or a narradora): no popup, nothing kept in the history, the voice picked unchanged; green while it sounds.
 - Footer: 📸 is the first of the tools, at the left of 📋, instead of beside 🗑️.

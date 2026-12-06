@@ -1714,30 +1714,51 @@ test('voiceSample: each voice says who it is, in its language, as the narrator i
   expect(voiceSample({ lang: 'xx', name: 'Ana', gender: 'Female' })).toBe('Hola, soy la voz de Ana y seré tu narradora.')
 })
 
-test('▶ beside a voice says its sample with that voice: no popup, nothing kept, nothing picked, the menu stays', { timeoutMs: 30000 }, async ($, on) => {
-  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
-  await w.clock.advance(200)
-  await ui.post({ isClicked: true }, { in: 'speedy:voice' })
-  const band = await $.ui.mount(BAND)
-  // Every voice has its ▶, the one chosen too, left of its mark.
-  expect((await band.find({ type: 'Text', in: 'speedy:sample:es-AR-ElenaNeural' }))?.text).toBe(' ▶')
-  const before = w.spoken.length
-  const ran = w.ran.length
-  await band.post({ isClicked: true }, { in: 'speedy:sample:es-AR-ElenaNeural' })
-  await w.clock.advance(200)
-  expect(w.spoken.length).toBe(before + 1)
-  const said = w.spoken.at(-1) ?? {}
-  expect(said.NARRATOR_TEXT).toBe('Hola, soy la voz de Elena y seré tu narradora.')
-  expect(said.NARRATOR_VOICE).toBe('es-AR-ElenaNeural')
-  expect(said.NARRATOR_SAVE_AS ?? '').toBe('')
-  expect(said.NARRATOR_ONLY_MAKE).toBeUndefined()
-  expect(w.ran.slice(ran).some(argv => argv.join(' ').includes('view_file'))).toBe(false)
-  await band.unmount()
-  // The menu is still up, and the voice narrating is still Elena.
-  const still = await $.ui.mount(BAND)
-  expect((await still.find({ type: 'Text', text: /Voz:/ }))?.text).toContain('Elena')
-  await still.unmount()
-  await ui.unmount()
+test('▶ beside a voice says its sample with that voice: no popup, nothing kept in the history, nothing picked, the menu stays; ⏸ ends it', { timeoutMs: 30000 }, async ($, on) => {
+  const talks = { on: true }
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', { on: false }, { reply: '', sent: [] }, 'windows', talks)
+  try {
+    await w.clock.advance(200)
+    await ui.post({ isClicked: true }, { in: 'speedy:voice' })
+    const sign = async () => {
+      const band = await $.ui.mount(BAND)
+      const found = await band.find({ type: 'Text', in: 'speedy:sample:es-AR-ElenaNeural' })
+      await band.unmount()
+      return [found?.text, found?.props.color]
+    }
+    // Every voice has its green ▶, the one chosen too, left of its mark.
+    expect(await sign()).toEqual([' ▶', '#51cf66'])
+    const before = w.spoken.length
+    const ran = w.ran.length
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:sample:es-AR-ElenaNeural' })
+    await band.unmount()
+    await w.clock.advance(200)
+    expect(w.spoken.length).toBe(before + 1)
+    const said = w.spoken.at(-1) ?? {}
+    expect(said.NARRATOR_TEXT).toBe('Hola, soy la voz de Elena y seré tu narradora.')
+    expect(said.NARRATOR_VOICE).toBe('es-AR-ElenaNeural')
+    expect(said.NARRATOR_SAVE_AS ?? '').toBe('')
+    expect(said.NARRATOR_ONLY_MAKE).toBeUndefined()
+    // Kept for good once made, in a folder of its own that OpenCode's mod shares: the next ▶ says it at once.
+    expect(said.NARRATOR_KEEP_IN).toMatch(/speedy-code\\voices$/)
+    expect(w.ran.slice(ran).some(argv => argv.join(' ').includes('view_file'))).toBe(false)
+    // While it is made and while it sounds, a yellow ⏸; pressed, it ends the sample, and ▶ is back.
+    expect(await sign()).toEqual([' ⏸︎', '#ffd43b'])
+    const again = await $.ui.mount(BAND)
+    await again.post({ isClicked: true }, { in: 'speedy:sample:es-AR-ElenaNeural' })
+    await again.unmount()
+    await w.clock.advance(300)
+    expect(await sign()).toEqual([' ▶', '#51cf66'])
+    expect(w.spoken.length).toBe(before + 1)
+    // The menu is still up, and the voice narrating is still Elena.
+    const still = await $.ui.mount(BAND)
+    expect((await still.find({ type: 'Text', text: /Voz:/ }))?.text).toContain('Elena')
+    await still.unmount()
+    await ui.unmount()
+  } finally {
+    talks.on = false
+  }
 })
 
 test('the reload button runs /reload-plugins', { timeoutMs: 30000 }, async ($, on) => {

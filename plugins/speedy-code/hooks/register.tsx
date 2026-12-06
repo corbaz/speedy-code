@@ -32,6 +32,8 @@ const IMAGES_LENGTH = 15
 const IMAGES_DIR = 'speedy-code/images'
 /** Where clipboard.py keeps the texts and images copied: one folder for every session, Claude Code's and OpenCode's. */
 const CLIPBOARD_DIR = 'speedy-code/clipboard'
+/** Where each voice's sample (▶ in the voice menu) is kept once made: one folder for Claude Code's and OpenCode's. */
+const VOICES_DIR = 'speedy-code/voices'
 /** The color of an `[Image #N]`: painted in the prompt, and on the chips above it. */
 const IMAGE_COLOR = '#74c0fc'
 /**
@@ -1131,7 +1133,8 @@ async function sampleVoice ($: EngineInterface, voice: Voice) {
       argv: (await osNow($)) === 'windows'
         ? ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/speak.ps1`]
         : [pythonFile, `${$.plugin.root}/hooks/speak.py`],
-      env: { NARRATOR_TEXT: voiceSample(voice), NARRATOR_VOICE: voice.value, NARRATOR_SPEED: String(SPEED), NARRATOR_CONTROL: control, NARRATOR_PYTHON: pythonFile }
+      // Kept for good once made: the next ▶ of this voice says it at once, with nothing to make.
+      env: { NARRATOR_TEXT: voiceSample(voice), NARRATOR_VOICE: voice.value, NARRATOR_SPEED: String(SPEED), NARRATOR_CONTROL: control, NARRATOR_PYTHON: pythonFile, NARRATOR_KEEP_IN: await nativePath($, await appDataDir($, VOICES_DIR)) }
     })
     for await (const { text: said } of speaker) {
       // Leaving the loop ends the process, and its sound with it.
@@ -1151,6 +1154,12 @@ async function sampleVoice ($: EngineInterface, voice: Voice) {
       await update($, sampling, () => '')
     }
   }
+}
+
+/** A voice's ▶ pressed says its sample; its ⏸, pressed while the sample is made or sounds, ends it. */
+async function pressSample ($: EngineInterface, voice: Voice) {
+  if ((await read($, sampling)) === voice.value) await stop($)
+  else await sampleVoice($, voice)
 }
 
 /** The narrations started and listed before their file is written: a selection read shows in the history at once. */
@@ -5867,14 +5876,19 @@ async function voiceMenu ($: EngineInterface, e: Drawn, width = 90, rows = 40) {
   )
 
   const sounding = await read($, sampling)
-  // Left of each voice its ▶: a press says the voice's sample, and it is green while it sounds.
-  // Two cells either way: ▶ after a blank, or its glyph, which brings the blank it spills over.
-  const sampleLabel = (await read($, icons)) === 'nerd' ? '▶' : ' ▶'
+  // Left of each voice its ▶ in green: a press says the voice's sample. From the press until it ends, while it
+  // is made and while it sounds, a yellow ⏸ that ends it, as the footer's play and pause are.
+  // Two cells either way: the sign after a blank, or its glyph, which brings the blank it spills over.
+  const isNerd = (await read($, icons)) === 'nerd'
+  const sampleSign = (v: Voice) => {
+    const sign = sounding === v.value ? '⏸︎' : '▶'
+    return { label: isNerd ? sign : ` ${sign}`, color: sounding === v.value ? '#ffd43b' : '#51cf66' }
+  }
   const sampleButton = (v: Voice) => 'Client' in elements
-    ? <elements.Client key={`speedy:sample:${v.value}`} module="./control.tsx" width={SAMPLE_WIDTH} props={{ label: sampleLabel, color: sounding === v.value ? '#51cf66' : color, bold: true }} />
+    ? <elements.Client key={`speedy:sample:${v.value}`} module="./control.tsx" width={SAMPLE_WIDTH} props={{ ...sampleSign(v), bold: true }} />
     : (
-      <Button key={`sample:${v.value}`} plain onPress={() => { void sampleVoice($, v) }}>
-        <Text bold color={sounding === v.value ? '#51cf66' : color}>{' ▶'}</Text>
+      <Button key={`sample:${v.value}`} plain onPress={() => { void pressSample($, v) }}>
+        <Text bold color={sampleSign(v).color}>{` ${sounding === v.value ? '⏸︎' : '▶'}`}</Text>
       </Button>
       )
   // The voice itself: a press picks it; the one chosen keeps its fill under the pointer.
@@ -6298,7 +6312,7 @@ export const register: Register = on => {
       // ▶ beside a voice in the voice menu: its sample, with the menu left open.
       const value = e.element.slice('speedy:sample:'.length)
       const sampled = (await read($, voices)).find(v => v.value === value)
-      if (sampled) void sampleVoice($, sampled)
+      if (sampled) void pressSample($, sampled)
     } else if (e.element.startsWith('speedy:gender:')) {
       const chosenGender = e.element.slice('speedy:gender:'.length) === 'Male' ? 'Male' : 'Female'
       await update($, gender, () => chosenGender)

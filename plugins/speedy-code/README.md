@@ -77,7 +77,10 @@ closes it, as its ✕ does.
 Árabe, Hindi, Bengalí, Urdu), a switch between women's and men's voices, the voices in as many
 columns as the width holds and paged so the menu always fits. Left of each voice, ▶ says a sample with it
 ("Hola, soy la voz de Jorge y seré tu narrador.", in the voice's language): no popup opens, nothing is kept in the
-📎 history and the voice picked stays; the ▶ is green while it sounds, and ⏸ in the footer pauses it.
+📎 history and the voice picked stays. ▶ is green; from the press until the sample ends, while it is made and
+while it sounds, it is a yellow ⏸ that ends it. Once made, a sample is kept in `%LOCALAPPDATA%\speedy-codeoices`
+(`~/Library/Application Support/speedy-code/voices` on macOS), shared with OpenCode's mod: the next ▶ of that
+voice says it at once.
 
 The clipboard's history (the two ▾ menus) is kept in `%LOCALAPPDATA%\speedy-code\clipboard` (`~/Library/Application Support/speedy-code/clipboard` on macOS), shared by every session of Claude Code and OpenCode with speedy-code, the last 15 texts and the last 12 images. A copy equal to one kept goes back to the top. A copy with text and an image (spreadsheet cells) is kept as text; files copied are not kept (an image copied with the file it was saved to, as the snipping tool copies it, is), nor what a password manager marks as not for the history (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`; `org.nspasteboard.ConcealedType` on macOS).
 
