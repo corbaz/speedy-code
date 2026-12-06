@@ -782,7 +782,26 @@ test('the footer has no 👁️: the images copied are seen from ▾ beside 🖼
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   const missing = await ui.find({ type: 'Text', in: 'speedy:images' }).then(() => '', (error: unknown) => String(error))
   expect(missing).toMatch(/no Client keyed "speedy:images"/)
-  expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe(' ▼ ')
+  expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
+  await ui.unmount()
+})
+
+test('a ▾ of its own sits right after its icon, as Windows Terminal draws + ▾; with Nerd Fonts it is a thin chevron', { timeoutMs: 30000 }, async ($, on) => {
+  const labels = async (ui: { find: (query: { type: string, in: string }) => Promise<{ text?: string } | undefined> }) => {
+    const said: string[] = []
+    for (const key of ['speedy:paste', 'speedy:texts', 'speedy:image', 'speedy:copied', 'speedy:mic', 'speedy:mics']) said.push((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+    return said
+  }
+  const emoji = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, icons: 'emoji' })
+  expect(await labels(emoji.ui)).toEqual([' 📥', '▾ ', ' 🖼️', '▾ ', ' 🎙️', '▾ '])
+  await emoji.ui.unmount()
+})
+
+test('with Nerd Fonts a ▾ of its own is the thin chevron right after its icon’s glyph', { timeoutMs: 30000 }, async ($, on) => {
+  const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, icons: 'nerd' })
+  const said: string[] = []
+  for (const key of ['speedy:paste', 'speedy:texts', 'speedy:copied', 'speedy:mics']) said.push((await ui.find({ type: 'Text', in: key }))?.text ?? '')
+  expect(said).toEqual([nerdText(' 📥'), '\ueab4 ', '\ueab4 ', '\ueab4 '])
   await ui.unmount()
 })
 
@@ -961,13 +980,13 @@ test('clicked again, the microphone is asked to stop, and it goes back to gray',
   await w.clock.advance(200)
   expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
   // An emoji takes no color: the glyph itself is red while it records.
-  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.text).toBe(' 🔴 ')
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.text).toBe(' 🔴')
   await ui.post({ isClicked: true }, { in: 'speedy:mic' })
   const file = w.listened[0]?.at(-2)?.split('\\').join('/') ?? ''
   expect(w.written.filter(one => one.path === file).map(one => one.text)).toEqual(['listen', 'stop'])
   // Blue while the last phrases are written.
   expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#748ffc')
-  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.text).toBe(' 🔵 ')
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.text).toBe(' 🔵')
   mic.on = false
   await w.clock.advance(200)
   expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#adb5bd')
@@ -1163,7 +1182,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     on('prompt.fill', (_, e) => { filled.push({ text: e.text, mode: e.mode }); return { isFilled: true } })
     const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     // The arrow is beside 📥, in its group, as the microphone has its own.
-    expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe(' ▼ ')
+    expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe('▾ ')
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / 📥 Textos copiados / })).toBeDefined()
@@ -1234,7 +1253,7 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
   COPIES.popupSays = 'pick 5\r\n'
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
-    expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe(' ▼ ')
+    expect((await ui.find({ type: 'Text', in: 'speedy:copied' }))?.text).toBe('▾ ')
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     await w.clock.settle()
     expect(COPIES.popups).toEqual(['copies.ps1 C:\\Users\\test\\speedy-code\\clipboard'])

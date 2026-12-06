@@ -4851,14 +4851,16 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const voiceShort = ` 🗣  ${active.toUpperCase()} ▾`
   // The bar between the tools and the model, as the networks have theirs.
   const bar = <Text dimColor>│</Text>
+  // A ▾ of its own sits right after its icon, as Windows Terminal draws + ▾: the icon gives up the cell after
+  // it. With Nerd Fonts it is the thin chevron; without, the small triangle every font has.
+  const dropArrow = isNerd ? '\ueab4 ' : '▾ '
   const named = [
     { group: 'copy', key: 'speedy:copy', footer: ' 📋 ', panel: ' 📋 copiar ', color: '#adb5bd', tip: 'copiar' },
-    { group: 'paste', key: 'speedy:paste', footer: ' 📥 ', panel: ' 📥 pegar ', color: '#adb5bd', tip: 'pegar' },
+    { group: 'paste', key: 'speedy:paste', footer: ' 📥', panel: ' 📥 pegar ', color: '#adb5bd', tip: 'pegar' },
     // Beside each paste, as beside the microphone: the last copies, to paste one of them.
-    // A ▾ of its own is a glyph a cell wide: ▼, larger, with a cell each side, is a target the pointer finds.
-    { group: 'paste', key: 'speedy:texts', footer: ' ▼ ', panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
-    { group: 'image', key: 'speedy:image', footer: ' 🖼️ ', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
-    { group: 'image', key: 'speedy:copied', footer: ' ▼ ', panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
+    { group: 'paste', key: 'speedy:texts', footer: dropArrow, panel: ' ▾ textos copiados ', color: '#adb5bd', tip: 'textos copiados' },
+    { group: 'image', key: 'speedy:image', footer: ' 🖼️', panel: ' 🖼️ imagen ', color: '#adb5bd', tip: 'pegar imagen' },
+    { group: 'image', key: 'speedy:copied', footer: dropArrow, panel: ' ▾ imágenes copiadas ', color: '#adb5bd', tip: 'imágenes copiadas' },
     // An emoji takes no color: the glyph tells it is at work.
     { group: 'polish', key: 'speedy:polish', footer: polishing ? ' ⏳ ' : ' 🖋️ ', panel: polishing ? ' ⏳ corrigiendo ' : ' 🖋️ corregir ', color: '#da77f2', tip: polishing ? 'corrigiendo…' : 'corregir el texto' },
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
@@ -4871,8 +4873,8 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'narrator', key: 'speedy:switch', footer: ` ${enabled ? '🔊' : '🔇'} `, panel: enabled ? ' 🔊 narrador ' : ' 🔇 narrador apagado ', color: enabled ? '#51cf66' : '#868e96', tip: enabled ? 'apagar el narrador' : 'encender el narrador' },
     { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} leer de nuevo `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'leer de nuevo' },
     { group: 'narrator', key: 'speedy:clip', footer: ' 📎 ', panel: ' 📎 audios y selección ', color: '#ffd43b', tip: 'audios y selección' },
-    { group: 'mic', key: 'speedy:mic', footer: ` ${MIC_GLYPHS[listen]} `, panel: listen === 'off' ? ` ${MIC_GLYPHS.off} dictar ` : ` ${MIC_GLYPHS[listen]} dictando `, color: MIC_COLORS[listen], tip: listen === 'off' ? 'dictar' : 'dejar de dictar' },
-    { group: 'mic', key: 'speedy:mics', footer: ' ▼ ', panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
+    { group: 'mic', key: 'speedy:mic', footer: ` ${MIC_GLYPHS[listen]}`, panel: listen === 'off' ? ` ${MIC_GLYPHS.off} dictar ` : ` ${MIC_GLYPHS[listen]} dictando `, color: MIC_COLORS[listen], tip: listen === 'off' ? 'dictar' : 'dejar de dictar' },
+    { group: 'mic', key: 'speedy:mics', footer: dropArrow, panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
     { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 recargar ', color: '#adb5bd', tip: 'recargar' },
     { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ compactar ', color: '#ff6b6b', tip: 'compactar' },
     { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }

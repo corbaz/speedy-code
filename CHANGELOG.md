@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Footer: the ▾ beside 📥, 🖼️ and 🎙️ sits right after its icon, as Windows Terminal draws + ▾, instead of a ▼ a cell apart; with Nerd Fonts it is the thin chevron (U+EAB4).
 - Footer: while 📸 waits for the capture, no name (`capturando…`) is drawn over its ⏳: on macOS the pointer stays on the button while the area is marked, and the name was taken in the capture.
 - Popups: their signature on the bottom line is drawn in colors, the program in orange, the folder and the branch as the footer has them (cyan, purple), the terminal and the time in grey; on Windows and in the macOS pages. Explorer: a file's menu starts with 📂 Abrir archivo, which opens it in the viewer as a double click does.
 - Footer: the popup of images copied opens at once (about 0.2 s instead of 2): one is started ahead, unseen, and ▾ wakes it through a wake file (`SPEEDY_STANDBY`) that says the boxes to check and its signature; a second ▾ while it comes up does nothing. 🧹, left of ×, closes every popup and panel but the explorer (in the ⋯ panel as 🧹 cerrar ventanas). The mode menu says just YOLO. The Audios menu says 🗑️ borrar historial, as the others do.
