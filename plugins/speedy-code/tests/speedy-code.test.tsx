@@ -772,8 +772,8 @@ test('the 📎 menu with no narration kept says so, and clear is always there', 
   await ui.post({ isClicked: true }, { in: 'speedy:clip' })
   const band = await $.ui.mount(BAND)
   expect(await band.find({ type: 'Text', text: /Todavía no hay audios/ })).toBeDefined()
-  // Borrar historial, as the menus of copies and the popup of images call it.
-  expect((await band.find({ type: 'Text', in: 'speedy:clip-clear' }))?.text).toBe(' 🗑️ borrar historial ')
+  // Borrar Historial, as the menus of copies and the popup of images call it.
+  expect((await band.find({ type: 'Text', in: 'speedy:clip-clear' }))?.text).toBe(' 🗑️ Borrar Historial ')
   // The selection's row plays with ▶, as the narrations kept do; 📎 is in the title.
   expect((await band.find({ type: 'Text', in: 'speedy:clip-read' }))?.text).toBe(' ▶ ')
   expect((await band.find({ type: 'Text', in: 'speedy:clip-name:read' }))?.text).toBe(' leer selección')
@@ -1566,10 +1566,10 @@ test('🗑️ under each ▾ menu of copies forgets them all: clipboard.py clear
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const texts = await $.ui.mount(BAND)
-    expect((await texts.find({ type: 'Text', in: 'speedy:copied-clear:texts' }))?.text).toBe(' 🗑️ borrar historial ')
+    expect((await texts.find({ type: 'Text', in: 'speedy:copied-clear:texts' }))?.text).toBe(' 🗑️ Borrar Historial ')
     await texts.post({ isClicked: true }, { in: 'speedy:copied-clear:texts' })
     await texts.unmount()
-    // The images' popup says `clear` for its "Borrar historial".
+    // The images' popup says `clear` for its "Borrar Historial".
     COPIES.popupSays = 'clear\r\n'
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     await w.clock.settle()
@@ -1599,7 +1599,7 @@ test('on a Mac nothing watches the clipboard: 📥 keeps the text it pastes, by 
   await ui.unmount()
 })
 
-test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py at once (the popup keeps what the clipboard holds itself), and its Borrar historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
+test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py at once (the popup keeps what the clipboard holds itself), and its Borrar Historial clears by clipboard.js', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
   try {
     const folder = '/Users/test/Library/Application Support/speedy-code/clipboard'

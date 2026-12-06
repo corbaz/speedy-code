@@ -1561,7 +1561,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
           </Box>
           )
         })}
-      <Box marginTop={1} flexDirection="row">{action('speedy:clip-clear', ' 🗑️ borrar historial ', '#ff6b6b')}</Box>
+      <Box marginTop={1} flexDirection="row">{action('speedy:clip-clear', ' 🗑️ Borrar Historial ', '#ff6b6b')}</Box>
     </Box>
   )
 }
@@ -1851,7 +1851,7 @@ export function wakeText (checked: readonly number[], folder: string, branch: st
 /**
  * Starts the popup of the images copied (copies.ps1 on Windows, copies.py on macOS), standing by on `wake`.
  * A card pressed says `pick <id>` once the popup is gone, and that image is pasted as 🖼️ pastes; a box
- * checked says `paste <id>`, unchecked `unpaste <id>`; a card's 🗑 says `delete <id>`, "Borrar historial"
+ * checked says `paste <id>`, unchecked `unpaste <id>`; a card's 🗑 says `delete <id>`, "Borrar Historial"
  * says `clear`.
  */
 function startCopies ($: EngineInterface, wake: string): CopiesRun {
@@ -2303,7 +2303,7 @@ async function textsMenu ($: EngineInterface, e: Drawn, width: number) {
 }
 
 /** 🗑️ under a ▾ menu of copies: a press forgets them all (speedy:copied-clear:texts or :images). */
-const COPIES_TRASH = ' 🗑️ borrar historial '
+const COPIES_TRASH = ' 🗑️ Borrar Historial '
 
 
 /** A copy's number in its menu, two digits so they stand in one column: 01 to 15. */
