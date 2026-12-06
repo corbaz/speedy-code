@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -1690,6 +1690,41 @@ test('the switch lists one gender at a time: women first, men once picked', { ti
   expect(await men.find({ type: 'Text', text: /^Gonzalo +$/ })).toBeDefined()
   expect(await men.find({ key: 'speedy:chosen:voice:es-AR-ElenaNeural' })).toBeUndefined()
   await men.unmount()
+  await ui.unmount()
+})
+
+test('voiceSample: each voice says who it is, in its language, as the narrator it will be', () => {
+  expect(voiceSample({ lang: 'es', name: 'Jorge', gender: 'Male' })).toBe('Hola, soy la voz de Jorge y seré tu narrador.')
+  expect(voiceSample({ lang: 'es', name: 'Elena', gender: 'Female' })).toBe('Hola, soy la voz de Elena y seré tu narradora.')
+  expect(voiceSample({ lang: 'en', name: 'Guy', gender: 'Male' })).toBe("Hello, I'm the voice of Guy, and I'll be your narrator.")
+  expect(voiceSample({ lang: 'it', name: 'Elsa', gender: 'Female' })).toBe('Ciao, sono la voce di Elsa e sarò la tua narratrice.')
+  // A language it has no sentence for says the Spanish one.
+  expect(voiceSample({ lang: 'xx', name: 'Ana', gender: 'Female' })).toBe('Hola, soy la voz de Ana y seré tu narradora.')
+})
+
+test('▶ beside a voice says its sample with that voice: no popup, nothing kept, nothing picked, the menu stays', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await w.clock.advance(200)
+  await ui.post({ isClicked: true }, { in: 'speedy:voice' })
+  const band = await $.ui.mount(BAND)
+  // Every voice has its ▶, the one chosen too, left of its mark.
+  expect((await band.find({ type: 'Text', in: 'speedy:sample:es-AR-ElenaNeural' }))?.text).toBe(' ▶')
+  const before = w.spoken.length
+  const ran = w.ran.length
+  await band.post({ isClicked: true }, { in: 'speedy:sample:es-AR-ElenaNeural' })
+  await w.clock.advance(200)
+  expect(w.spoken.length).toBe(before + 1)
+  const said = w.spoken.at(-1) ?? {}
+  expect(said.NARRATOR_TEXT).toBe('Hola, soy la voz de Elena y seré tu narradora.')
+  expect(said.NARRATOR_VOICE).toBe('es-AR-ElenaNeural')
+  expect(said.NARRATOR_SAVE_AS ?? '').toBe('')
+  expect(said.NARRATOR_ONLY_MAKE).toBeUndefined()
+  expect(w.ran.slice(ran).some(argv => argv.join(' ').includes('view_file'))).toBe(false)
+  await band.unmount()
+  // The menu is still up, and the voice narrating is still Elena.
+  const still = await $.ui.mount(BAND)
+  expect((await still.find({ type: 'Text', text: /Voz:/ }))?.text).toContain('Elena')
+  await still.unmount()
   await ui.unmount()
 })
 

@@ -302,11 +302,33 @@ const STOPWORDS: Record<string, readonly string[]> = {
   it: ['il', 'gli', 'che', 'di', 'non', 'per', 'sono', 'della', 'questo', 'anche', 'come', 'più']
 }
 
-// A voice cell: mark (3), name, a space, country, the multilingual star (2). Narrow enough for three
-// or four columns in a wide terminal.
+// A voice cell: its ▶ (2), mark (3), name, a space, country, the multilingual star (2). Narrow enough for
+// three or four columns in a wide terminal.
 const NAME_WIDTH = 10
 const COUNTRY_WIDTH = 12
-const VOICE_WIDTH = 3 + NAME_WIDTH + 1 + COUNTRY_WIDTH + 2
+const SAMPLE_WIDTH = 2
+const VOICE_WIDTH = SAMPLE_WIDTH + 3 + NAME_WIDTH + 1 + COUNTRY_WIDTH + 2
+
+/** What a voice says when its ▶ in the voice menu is pressed, by language: as a woman, as a man. */
+const VOICE_SAMPLES: Record<string, readonly [female: (name: string) => string, male: (name: string) => string]> = {
+  es: [name => `Hola, soy la voz de ${name} y seré tu narradora.`, name => `Hola, soy la voz de ${name} y seré tu narrador.`],
+  en: [name => `Hello, I'm the voice of ${name}, and I'll be your narrator.`, name => `Hello, I'm the voice of ${name}, and I'll be your narrator.`],
+  fr: [name => `Bonjour, je suis la voix de ${name} et je serai ta narratrice.`, name => `Bonjour, je suis la voix de ${name} et je serai ton narrateur.`],
+  it: [name => `Ciao, sono la voce di ${name} e sarò la tua narratrice.`, name => `Ciao, sono la voce di ${name} e sarò il tuo narratore.`],
+  pt: [name => `Olá, eu sou a voz de ${name} e serei a sua narradora.`, name => `Olá, eu sou a voz de ${name} e serei o seu narrador.`],
+  ru: [name => `Привет, я голос ${name}, и я буду твоей рассказчицей.`, name => `Привет, я голос ${name}, и я буду твоим рассказчиком.`],
+  zh: [name => `你好，我是${name}的声音，我将是你的旁白。`, name => `你好，我是${name}的声音，我将是你的旁白。`],
+  ar: [name => `مرحبا، أنا صوت ${name} وسأكون راويتك.`, name => `مرحبا، أنا صوت ${name} وسأكون راويك.`],
+  hi: [name => `नमस्ते, मैं ${name} की आवाज़ हूँ और मैं आपकी कथावाचिका बनूँगी।`, name => `नमस्ते, मैं ${name} की आवाज़ हूँ और मैं आपका कथावाचक बनूँगा।`],
+  bn: [name => `নমস্কার, আমি ${name}-এর কণ্ঠ, আর আমি হব তোমার কথক।`, name => `নমস্কার, আমি ${name}-এর কণ্ঠ, আর আমি হব তোমার কথক।`],
+  ur: [name => `ہیلو، میں ${name} کی آواز ہوں اور میں آپ کی راویہ بنوں گی۔`, name => `ہیلو، میں ${name} کی آواز ہوں اور میں آپ کا راوی بنوں گا۔`]
+}
+
+/** The sentence a voice says from its ▶: who it is, in its language, as the narrator it will be. */
+export function voiceSample (voice: Pick<Voice, 'lang' | 'name' | 'gender'>) {
+  const [female, male] = VOICE_SAMPLES[voice.lang] ?? VOICE_SAMPLES.es!
+  return (voice.gender === 'Male' ? male : female)(voice.name)
+}
 const COLUMN_GAP = 2
 
 const isEnabled = atom({ plugin: 'speedy-code', key: 'isEnabled' } as const, false)
@@ -315,6 +337,8 @@ const voices = atom({ plugin: 'speedy-code', key: 'voices' } as const, [] as Voi
 const tab = atom({ plugin: 'speedy-code', key: 'tab' } as const, DEFAULT_LANG)
 const gender = atom({ plugin: 'speedy-code', key: 'gender' } as const, 'Female' as Voice['gender'])
 const page = atom({ plugin: 'speedy-code', key: 'page' } as const, 0)
+/** The voice whose ▶ sounds its sample now, in the voice menu; '' while none does. */
+const sampling = atom({ plugin: 'speedy-code', key: 'sampling' } as const, '')
 const socialPage = atom({ plugin: 'speedy-code', key: 'socialPage' } as const, 0)
 const speech = atom({ plugin: 'speedy-code', key: 'speech' } as const, 'idle' as Speech)
 const listening = atom({ plugin: 'speedy-code', key: 'listening' } as const, 'off' as Listening)
@@ -1079,6 +1103,52 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
       if (source) await update($, clipNow, () => '')
       await update($, speech, () => 'idle')
       void refreshClipsLater($)
+    }
+  }
+}
+
+/** The sample sounding now, from a ▶ of the voice menu: another ▶, or any narration, ends it. */
+let sampleRun: AbortController | undefined
+
+/**
+ * A voice's ▶ in the voice menu: it says its sample (voiceSample) with that voice, as a narration sounds,
+ * so ⏸ in the footer pauses it and another narration ends it; no popup opens, nothing is kept in the
+ * history, and the voice narrating stays the one picked.
+ */
+async function sampleVoice ($: EngineInterface, voice: Voice) {
+  await stop($)
+  const controller = new AbortController()
+  current = controller
+  sampleRun = controller
+  await update($, sampling, () => voice.value)
+  try {
+    const control = await homeFile($, `${CONTROL_DIR}/control-${crypto.randomUUID()}.txt`)
+    controlFile = control
+    await $.fs.write(control, 'play')
+    await update($, speech, () => 'thinking')
+    const pythonFile = await python($)
+    const speaker = $.process.spawn({
+      argv: (await osNow($)) === 'windows'
+        ? ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/speak.ps1`]
+        : [pythonFile, `${$.plugin.root}/hooks/speak.py`],
+      env: { NARRATOR_TEXT: voiceSample(voice), NARRATOR_VOICE: voice.value, NARRATOR_SPEED: String(SPEED), NARRATOR_CONTROL: control, NARRATOR_PYTHON: pythonFile }
+    })
+    for await (const { text: said } of speaker) {
+      // Leaving the loop ends the process, and its sound with it.
+      if (controller.signal.aborted) break
+      if (/^voice /m.test(said) && (await read($, speech)) === 'thinking') await update($, speech, () => 'playing')
+      if (/^error /m.test(said)) $.ui.log(`speedy: ${said.trim()}`, { to: 'debug' })
+    }
+  } catch (error) {
+    $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+  } finally {
+    if (current === controller) {
+      current = undefined
+      await update($, speech, () => 'idle')
+    }
+    if (sampleRun === controller) {
+      sampleRun = undefined
+      await update($, sampling, () => '')
     }
   }
 }
@@ -5793,28 +5863,44 @@ async function voiceMenu ($: EngineInterface, e: Drawn, width = 90, rows = 40) {
     </Box>
   )
 
-  const column = (part: Voice[], side: string) => {
+  const sounding = await read($, sampling)
+  // Left of each voice its ▶: a press says the voice's sample, and it is green while it sounds.
+  // Two cells either way: ▶ after a blank, or its glyph, which brings the blank it spills over.
+  const sampleLabel = (await read($, icons)) === 'nerd' ? '▶' : ' ▶'
+  const sampleButton = (v: Voice) => 'Client' in elements
+    ? <elements.Client key={`speedy:sample:${v.value}`} module="./control.tsx" width={SAMPLE_WIDTH} props={{ label: sampleLabel, color: sounding === v.value ? '#51cf66' : color, bold: true }} />
+    : (
+      <Button key={`sample:${v.value}`} plain onPress={() => { void sampleVoice($, v) }}>
+        <Text bold color={sounding === v.value ? '#51cf66' : color}>{' ▶'}</Text>
+      </Button>
+      )
+  // The voice itself: a press picks it; the one chosen keeps its fill under the pointer.
+  const voiceCell = (v: Voice) => {
+    const isCurrent = v.value === current
+    if (isCurrent && 'Client' in elements) {
+      const label = ` ● ${fit(v.name, NAME_WIDTH)} ${fit(v.country, COUNTRY_WIDTH)}`
+      return <elements.Client key={`speedy:chosen:voice:${v.value}`} module="./control.tsx" width={cells(label)} props={{ label, color: 'white', bold: true, backgroundColor: '#2b8a3e' }} />
+    }
     return (
-      <Box key={`column:${side}`} flexDirection="column" width={VOICE_WIDTH}>
-        {part.map(v => {
-          const isCurrent = v.value === current
-          if (isCurrent && 'Client' in elements) {
-            const label = ` ● ${fit(v.name, NAME_WIDTH)} ${fit(v.country, COUNTRY_WIDTH)}`
-            return <elements.Client key={`speedy:chosen:voice:${v.value}`} module="./control.tsx" width={cells(label)} props={{ label, color: 'white', bold: true, backgroundColor: '#2b8a3e' }} />
-          }
-          return (
-            <Button key={v.value} plain onPress={() => { void pick(v) }}>
-              <Text backgroundColor={isCurrent ? '#2b8a3e' : undefined}>
-                <Text color={isCurrent ? 'white' : color}>{isCurrent ? ' ● ' : ' ♪ '}</Text>
-                <Text bold color={isCurrent ? 'white' : undefined}>{fit(v.name, NAME_WIDTH)}</Text>{' '}
-                <Text color={isCurrent ? 'white' : accent}>{fit(v.country, COUNTRY_WIDTH)}</Text>
-              </Text>
-            </Button>
-          )
-        })}
-      </Box>
+      <Button key={v.value} plain onPress={() => { void pick(v) }}>
+        <Text backgroundColor={isCurrent ? '#2b8a3e' : undefined}>
+          <Text color={isCurrent ? 'white' : color}>{isCurrent ? ' ● ' : ' ♪ '}</Text>
+          <Text bold color={isCurrent ? 'white' : undefined}>{fit(v.name, NAME_WIDTH)}</Text>{' '}
+          <Text color={isCurrent ? 'white' : accent}>{fit(v.country, COUNTRY_WIDTH)}</Text>
+        </Text>
+      </Button>
     )
   }
+  const column = (part: Voice[], side: string) => (
+    <Box key={`column:${side}`} flexDirection="column" width={VOICE_WIDTH}>
+      {part.map(v => (
+        <Box key={`voice-row:${v.value}`} flexDirection="row" flexShrink={0}>
+          {sampleButton(v)}
+          {voiceCell(v)}
+        </Box>
+      ))}
+    </Box>
+  )
 
   return (
     <Box flexDirection="column">
@@ -6203,6 +6289,11 @@ export const register: Register = on => {
           await closeMenu($, 'voices')
         }
       }
+    } else if (e.element.startsWith('speedy:sample:')) {
+      // ▶ beside a voice in the voice menu: its sample, with the menu left open.
+      const value = e.element.slice('speedy:sample:'.length)
+      const sampled = (await read($, voices)).find(v => v.value === value)
+      if (sampled) void sampleVoice($, sampled)
     } else if (e.element.startsWith('speedy:gender:')) {
       const chosenGender = e.element.slice('speedy:gender:'.length) === 'Male' ? 'Male' : 'Female'
       await update($, gender, () => chosenGender)
