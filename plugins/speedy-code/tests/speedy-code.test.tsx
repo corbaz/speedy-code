@@ -2992,7 +2992,7 @@ test('a session starts with Nerd Fonts glyphs whenever a Nerd Font is installed,
   expect(JSON.parse(w.files.at(-1) ?? '{}').icons).toBe('nerd')
 })
 
-test('📸 stands at the left of 🗑️: the capture goes to the clipboard and the prompt, and shows in a popup that saves it when asked', { timeoutMs: 30000 }, async ($, on) => {
+test('📸 stands first, at the left of 📋: the capture goes to the clipboard and the prompt, and shows in a popup that saves it when asked', { timeoutMs: 30000 }, async ($, on) => {
   SHOT.taken.length = 0
   SHOT.previews.length = 0
   SHOT.says = 'shot 800x600 attached'
@@ -3002,7 +3002,7 @@ test('📸 stands at the left of 🗑️: the capture goes to the clipboard and 
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
     expect(controls.indexOf('speedy:shot')).toBeGreaterThan(-1)
-    expect(controls.indexOf('speedy:clear')).toBe(controls.indexOf('speedy:shot') + 1)
+    expect(controls.indexOf('speedy:copy')).toBe(controls.indexOf('speedy:shot') + 1)
     expect((await ui.find({ type: 'Text', in: 'speedy:shot' }))?.text).toBe(' 📸 ')
     await ui.post({ isClicked: true }, { in: 'speedy:shot' })
     await w.clock.advance(200)

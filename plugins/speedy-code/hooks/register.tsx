@@ -2769,14 +2769,14 @@ async function followModel ($: EngineInterface) {
  * The tools, the model, the voice and ✕ always stay; the networks go first.
  */
 const FOOTER_RANKS: Record<string, number> = {
-  copy: 0, paste: 0, image: 0, polish: 0, send: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
+  shot: 0, copy: 0, paste: 0, image: 0, polish: 0, send: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
   closeall: 1, mode: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
 }
 /**
  * The groups always drawn that give way, in this order, when even their short forms do not fit: they
  * go to the ⋯ panel, so ⋯ and ✕ are always on screen. Paste, send and the model never go.
  */
-const FOOTER_SHED = ['voice', 'compact', 'clear', 'image', 'copy', 'polish']
+const FOOTER_SHED = ['voice', 'compact', 'shot', 'clear', 'image', 'copy', 'polish']
 /** The ⋯ button's width, drawn when something does not fit. */
 const MORE_WIDTH = 4
 /** The groups the footer last left out for want of room: the ⋯ panel draws them. */
@@ -4866,9 +4866,9 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'send', key: 'speedy:send', footer: ' ⏎ ', panel: ' ⏎ enviar ', color: '#51cf66', tip: 'enviar' },
     { group: 'send', key: 'speedy:new', footer: ' + ', panel: ' + conversación nueva ', color: '#51cf66', tip: 'conversación nueva' },
     { group: 'send', key: 'speedy:sessions', footer: ' ☰ ', panel: ' ☰ conversaciones ', color: SESSIONS_COLOR, tip: 'conversaciones' },
-    // At the left of 🗑️, in its group: the hourglass while a capture is waited for, and no name over it then:
-    // the pointer stays on it, and the name would be taken in the capture.
-    { group: 'clear', key: 'speedy:shot', footer: shooting ? ' ⏳ ' : ' 📸 ', panel: shooting ? ' ⏳ capturando ' : ' 📸 captura ', color: '#adb5bd', tip: shooting ? '' : 'captura de pantalla' },
+    // First of the tools, at the left of 📋: the hourglass while a capture is waited for, and no name over it
+    // then: the pointer stays on it, and the name would be taken in the capture.
+    { group: 'shot', key: 'speedy:shot', footer: shooting ? ' ⏳ ' : ' 📸 ', panel: shooting ? ' ⏳ capturando ' : ' 📸 captura ', color: '#adb5bd', tip: shooting ? '' : 'captura de pantalla' },
     { group: 'clear', key: 'speedy:clear', footer: ' 🗑️ ', panel: ' 🗑️ borrar ', color: '#adb5bd', tip: 'borrar el prompt' },
     { group: 'narrator', key: 'speedy:switch', footer: ` ${enabled ? '🔊' : '🔇'} `, panel: enabled ? ' 🔊 narrador ' : ' 🔇 narrador apagado ', color: enabled ? '#51cf66' : '#868e96', tip: enabled ? 'apagar el narrador' : 'encender el narrador' },
     { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} leer de nuevo `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'leer de nuevo' },
@@ -4904,7 +4904,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       panel: linked.length > 0 ? [control('speedy:socials', SOCIALS_LABEL, SOCIALS_COLOR, true)] : [],
       labels: linked.length > 0 ? [cells(SOCIALS_LABEL)] : []
     },
-    ...['copy', 'paste', 'image', 'clear'].map(namedGroup),
+    ...['shot', 'copy', 'paste', 'image', 'clear'].map(namedGroup),
     {
       name: 'model',
       width: 1 + cells(modelText) + (level ? cells(effortText) : 0),
@@ -5079,7 +5079,7 @@ async function moreMenu ($: EngineInterface, e: Drawn, width = 90) {
 const MORE_COLUMNS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['VOZ', ['voice', 'narrator']],
   ['DICTADO', ['mic', 'polish']],
-  ['PROMPT', ['copy', 'paste', 'image', 'clear', 'send']],
+  ['PROMPT', ['shot', 'copy', 'paste', 'image', 'clear', 'send']],
   ['SESIÓN', ['model', 'mode', 'reload', 'settings', 'closeall']]
 ]
 
