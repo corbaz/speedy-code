@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File popup: a picture, a sound or a video of this machine opened from the explorer has ‹ and › at each side of its title (and the keys ← and →) to the one before or after it of its kind in its folder, by name, round past the ends, in the same popup; the explorer marks the one shown (`viewing` and its path, from view_file.ps1 and view_file.py with `SPEEDY_SIBLINGS=1`).
+- Popups: the title and the frame alone are in the popup's color; the other marks, labels and buttons (✥, Copiar, Guardar, the view switch, the player's controls, Resumen, ⟳ Recargar Imágenes, the dialogs' actions) are light grey. Borrar's **Sí, borrar** and ✕ stay red.
 - Popup of the images copied: ⟳ reads **⟳ Recargar Imágenes**, named as **🗑️ Borrar Historial** beside it; the menus' 🗑️ say **Borrar Historial** too.
 - Explorer filter: one name with `/` or `\` before or after it (`\videos`, `videos\`, `/videos`, `videos/`) filters folders, not files, on Windows and on a Mac (`/videos` is no longer a path to go to); the rule counts carpetas, and a folder found, pressed, is gone to in the whole tree. On another machine's disk too.
 - Labels and titles: the small words after the first stay in small letters (de, del, el, la, las, los, lo, y, o, en, con, a, al, por, para): **Pegar del Portapapeles**, **Historial de Textos**. 📎 is **Historial de Audios**, 🔄 **Recargar Plugins**. Every menu's title reads as its control's label (**Micrófono**, **Redes Sociales**, **Modo de Permisos**), and the popup of the images copied is titled **Historial de Imágenes**.

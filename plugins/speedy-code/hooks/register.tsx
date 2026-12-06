@@ -2171,9 +2171,10 @@ const capturePopups = new Set<AbortController>()
  * macOS. With `control`, it is a narration sounding there: the popup obeys that file's `pause` and `play`, and
  * the speech state follows what the popup says of its sound. One popup of each kind at a time (popupKind).
  * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where, and
- * lets go of the capture's own file as it closes.
+ * lets go of the capture's own file as it closes. With `onViewing`, a file of the explorer: a picture, a sound or a
+ * video has arrows to the others of its kind in its folder (SPEEDY_SIBLINGS), and each one shown is told there.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '') {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string) => void) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2200,7 +2201,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -2235,6 +2236,12 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         }
         if (line.trim() === 'save-failed') {
           $.ui.toast('speedy-code: no pude guardar la captura.')
+          continue
+        }
+        // `viewing <base64 path>`: an arrow showed another of the folder's in the popup.
+        if (line.startsWith('viewing ')) {
+          const file = fromBase64Utf8(line.slice('viewing '.length).trim())
+          if (file) onViewing?.(file)
           continue
         }
         // `attach <base64 path>`: a picture Copiar took (an SVG drawn, an image), attached to the prompt.
@@ -4122,7 +4129,8 @@ const OPENING_MOST_MS = 20000
 /**
  * A file of the tree pressed: the viewer shows it, a file of another machine once its copy is here. Its name
  * is green from the press until the popup is up, however long that takes; then the file stays marked yellow,
- * as the one being looked at, until another press.
+ * as the one being looked at, until another press, or until the popup's arrows show another of its folder's:
+ * then that one is.
  */
 async function viewTreeFile ($: EngineInterface, path: string) {
   const key = `speedy:explorer-view:${path}`
@@ -4135,7 +4143,11 @@ async function viewTreeFile ($: EngineInterface, path: string) {
   void $.clock.sleep(OPENING_MOST_MS).then(() => isOver(false), () => undefined)
   try {
     const file = await localFile($, path)
-    if (file) await runViewer($, 'view_file.ps1', file, '', () => { void isOver(true) })
+    // A file of another machine is a copy here, among none of its folder's: no arrows.
+    const onViewing = remoteOf(path) ? undefined : (other: string) => {
+      void update($, explorer, now => ({ ...now, viewed: pathKey(other.replace(/\\/g, '/'), now.caseless) }))
+    }
+    if (file) await runViewer($, 'view_file.ps1', file, '', () => { void isOver(true) }, '', onViewing)
   } finally {
     await isOver(false).catch(() => undefined)
   }

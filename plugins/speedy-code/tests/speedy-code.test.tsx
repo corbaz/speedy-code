@@ -34,7 +34,7 @@ const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[],
 const SPEAKER = { makes: false, isSlow: false }
 /** Each setup script run: its name, and `lean` when it was asked without the dictation. */
 const SETUP = { ran: [] as string[] }
-const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false }
+const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '' }
 /** What find_files.py says, a line each, and what each search was asked. */
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
 /** The files written by the mod: each its path and its text. */
@@ -459,6 +459,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       // A popup that is slow to come up says nothing until the test lets it.
       while (VIEWER.isLate) await clock.sleep(100)
       yield { stream: 'stdout' as const, text: `shown\r\n${VIEWER.says}` }
+      // What the popup says a moment after it is up: an arrow pressed there.
+      if (VIEWER.later) {
+        await clock.sleep(300)
+        yield { stream: 'stdout' as const, text: VIEWER.later }
+      }
       // A popup left open says what a test hands it, a line at a time, until the test closes it.
       while (VIEWER.stays) {
         await clock.sleep(100)
@@ -3912,6 +3917,17 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // Windows PowerShell by its path: `powershell` on the PATH may be a shim to PowerShell 7.
   expect(viewer[0]?.[0]?.endsWith('\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')).toBe(true)
   expect(w.spoken.at(-1)?.SPEEDY_FILE).toBe('C:\\Users\\test\\proyectos\\notas.txt')
+  // A file of this machine has the popup's arrows to the others of its kind in its folder (SPEEDY_SIBLINGS):
+  // the one an arrow shows, said as `viewing` and its path, is then the one marked yellow.
+  expect(w.spoken.at(-1)?.SPEEDY_SIBLINGS).toBe('1')
+  VIEWER.later = `viewing ${btoa('C:\\setup.exe')}\r\n`
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  await w.clock.advance(100)
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
+  await w.clock.advance(400)
+  expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBe('#ffd43b')
+  expect((await viewLook())?.backgroundColor).toBeUndefined()
+  VIEWER.later = ''
   // Every file is a row that opens in the viewer, the ones it does not draw too: it describes them.
   expect(await rowLook(pane, 'C:/setup.exe')).toMatchObject({ kind: 'file', menu: 'file', color: '#ffd43b', fill: '#ffd43b' })
   expect(await rowLook(pane, 'C:/Windows')).toMatchObject({ kind: 'dir', menu: 'dir', color: '#74c0fc', fill: '#74c0fc', at: 2 })
