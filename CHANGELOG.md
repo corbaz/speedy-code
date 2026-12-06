@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- File popup on Windows: a converted sound or video left in the temporary folder by a popup that was ended (another one opened in its place) is removed at the next conversion.
+- File popup: a video of the explorer's that had to be converted to play takes its old file's place once converted: the .mp4 made goes into its folder under the same name, the old one to the Recycle Bin or the Trash (`replaced` and both paths, read by the mod to re-read the folder and mark the new one). Not where an .mp4 of that name is another file; not for a copy of another machine's file.
 - File popup: a picture, a sound or a video of this machine opened from the explorer has ‹ and › at each side of its title (and the keys ← and →) to the one before or after it of its kind in its folder, by name, round past the ends, in the same popup; the explorer marks the one shown (`viewing` and its path, from view_file.ps1 and view_file.py with `SPEEDY_SIBLINGS=1`).
 - Popups: the title and the frame alone are in the popup's color; the other marks, labels and buttons (✥, Copiar, Guardar, the view switch, the player's controls, Resumen, ⟳ Recargar Imágenes, the dialogs' actions) are light grey. Borrar's **Sí, borrar** and ✕ stay red.
 - Popup of the images copied: ⟳ reads **⟳ Recargar Imágenes**, named as **🗑️ Borrar Historial** beside it; the menus' 🗑️ say **Borrar Historial** too.

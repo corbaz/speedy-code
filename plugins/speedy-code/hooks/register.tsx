@@ -2172,9 +2172,10 @@ const capturePopups = new Set<AbortController>()
  * the speech state follows what the popup says of its sound. One popup of each kind at a time (popupKind).
  * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where, and
  * lets go of the capture's own file as it closes. With `onViewing`, a file of the explorer: a picture, a sound or a
- * video has arrows to the others of its kind in its folder (SPEEDY_SIBLINGS), and each one shown is told there.
+ * video has arrows to the others of its kind in its folder (SPEEDY_SIBLINGS), and each one shown is told there;
+ * a video it made again in place of one that did not play is told with the file it replaced, `was`.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string) => void) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2242,6 +2243,12 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         if (line.startsWith('viewing ')) {
           const file = fromBase64Utf8(line.slice('viewing '.length).trim())
           if (file) onViewing?.(file)
+          continue
+        }
+        // `replaced <base64 old> <base64 new>`: a video made again took the old one's place in its folder.
+        if (line.startsWith('replaced ')) {
+          const [was, file] = line.slice('replaced '.length).trim().split(' ').map(part => fromBase64Utf8(part))
+          if (was && file) onViewing?.(file, was)
           continue
         }
         // `attach <base64 path>`: a picture Copiar took (an SVG drawn, an image), attached to the prompt.
@@ -4144,8 +4151,19 @@ async function viewTreeFile ($: EngineInterface, path: string) {
   try {
     const file = await localFile($, path)
     // A file of another machine is a copy here, among none of its folder's: no arrows.
-    const onViewing = remoteOf(path) ? undefined : (other: string) => {
-      void update($, explorer, now => ({ ...now, viewed: pathKey(other.replace(/\\/g, '/'), now.caseless) }))
+    // A video made again in place of one that did not play: its folder is read again, and the selection, a
+    // filter's tree and the mark follow it to its new name.
+    const onViewing = remoteOf(path) ? undefined : (other: string, was?: string) => {
+      const file = other.replace(/\\/g, '/')
+      if (!was) {
+        void update($, explorer, now => ({ ...now, viewed: pathKey(file, now.caseless) }))
+        return
+      }
+      const old = was.replace(/\\/g, '/')
+      void readFolder($, folderOf(file)).then(listed => update($, explorer, now => {
+        const moved = pickAfter(filterMoved(now, old, file), old, file)
+        return { ...moved, listed: { ...moved.listed, [pathKey(folderOf(file), now.caseless)]: listed }, viewed: pathKey(file, now.caseless) }
+      }), () => undefined)
     }
     if (file) await runViewer($, 'view_file.ps1', file, '', () => { void isOver(true) }, '', onViewing)
   } finally {

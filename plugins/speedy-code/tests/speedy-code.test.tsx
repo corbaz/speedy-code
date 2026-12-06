@@ -3927,6 +3927,21 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await w.clock.advance(400)
   expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBe('#ffd43b')
   expect((await viewLook())?.backgroundColor).toBeUndefined()
+  // A video made again took the place of the one that could not play, in its folder (`replaced`, the old path
+  // and the new one): the folder is read again, and the new one is the one marked.
+  const folderBefore = [...(TREE['C:/Users/test/proyectos'] ?? [])]
+  VIEWER.later = `replaced ${btoa('C:\\Users\\test\\proyectos\\notas.txt')} ${btoa('C:\\Users\\test\\proyectos\\notas.mp4')}\r\n`
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  TREE['C:/Users/test/proyectos'] = folderBefore.map(entry => entry.name === 'notas.txt' ? { ...entry, name: 'notas.mp4' } : entry)
+  await w.clock.advance(600)
+  expect((await rowLook(pane, 'C:/Users/test/proyectos/notas.mp4'))?.backgroundColor).toBe('#ffd43b')
+  expect(await rowLook(pane, 'C:/Users/test/proyectos/notas.txt')).toBeUndefined()
+  // And back, for what follows.
+  VIEWER.later = `replaced ${btoa('C:\\Users\\test\\proyectos\\notas.mp4')} ${btoa('C:\\Users\\test\\proyectos\\notas.txt')}\r\n`
+  await openRow(pane, 'C:/Users/test/proyectos/notas.mp4')
+  TREE['C:/Users/test/proyectos'] = folderBefore
+  await w.clock.advance(600)
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
   VIEWER.later = ''
   // Every file is a row that opens in the viewer, the ones it does not draw too: it describes them.
   expect(await rowLook(pane, 'C:/setup.exe')).toMatchObject({ kind: 'file', menu: 'file', color: '#ffd43b', fill: '#ffd43b' })
