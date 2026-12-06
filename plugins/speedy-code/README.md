@@ -78,7 +78,7 @@ closes it, as its ✕ does.
 columns as the width holds and paged so the menu always fits. Left of each voice, ▶ says a sample with it
 ("Hola, soy la voz de Jorge y seré tu narrador.", in the voice's language): no popup opens, nothing is kept in the
 📎 history and the voice picked stays. ▶ is green; from the press until the sample ends, while it is made and
-while it sounds, it is a yellow ⏸ that ends it. Once made, a sample is kept in `%LOCALAPPDATA%\speedy-codeoices`
+while it sounds, it is a yellow ⏸ that ends it. Once made, a sample is kept in `%LOCALAPPDATA%\speedy-code\voices`
 (`~/Library/Application Support/speedy-code/voices` on macOS), shared with OpenCode's mod: the next ▶ of that
 voice says it at once.
 
