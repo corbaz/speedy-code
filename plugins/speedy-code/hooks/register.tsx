@@ -982,15 +982,12 @@ let isInteractive = true
 /** The narration under way: ending it stops Haiku and the voice. */
 let current: AbortController | undefined
 let lastAnswer = ''
-/** The last narration written, so saying it again calls no model: the answer, its language, the text. */
-let lastNarration = { answer: '', lang: '', text: '', file: '' }
+/** The last narration written, so saying it again calls no model: the answer, its language, how it was told, the text. */
+let lastNarration = { answer: '', lang: '', mode: 'answer' as NarrationMode, text: '', file: '' }
 /** Whether switching the narrator off paused the voice: switching it on goes on. */
 let isPausedByOff = false
 /** The pause file of the narration under way. */
 let controlFile = ''
-/** The text selected when 📎 was pressed, read by the menu's first row. Taken then: the menu's own click
- * could clear the selection on screen. */
-let pendingSelection = ''
 /** The kept narration playing from the history menu, if any. */
 let historyPlay: AbortController | undefined
 
@@ -1007,37 +1004,74 @@ async function stop ($: EngineInterface) {
   await update($, speech, () => 'idle')
 }
 
-/** Writes the narration of `answer` in the language narrated in: as it is, or by Haiku. */
-async function narrationOf ($: EngineInterface, answer: string, lang: string, signal: AbortSignal) {
-  const text = plain(answer)
-  if (!text) return ''
-  // A short text is read as it is in the language narrated in, and when its language cannot be told (a
-  // phrase of few words): asked to translate that, a model answers about it instead of reading it.
+/**
+ * How a text is narrated: an answer as it always was (read as it is when short, told in a few sentences when
+ * long); a text a 📎 row reads, whole (`whole`); or told in a few sentences, whatever its length (`summary`).
+ */
+type NarrationMode = 'answer' | 'whole' | 'summary'
+
+/**
+ * The most a 📎 row reads whole, in characters: the voice engine is handed the text in one environment
+ * variable, and Haiku translates it in one answer. Past it the text is cut at the sentence end before.
+ */
+export const WHOLE_READ = 8000
+
+/** `text` cut to `limit` at the last sentence end before it, or at the limit when it has none in its second half. */
+export function cutWhole (text: string, limit = WHOLE_READ) {
+  if (text.length <= limit) return text
+  const head = text.slice(0, limit)
+  const end = Math.max(...['. ', '.\n', '? ', '?\n', '! ', '!\n'].map(mark => head.lastIndexOf(mark)))
+  return (end > limit / 2 ? head.slice(0, end + 1) : head).trim()
+}
+
+/**
+ * What Haiku is asked so `text` can be narrated in `lang` (`target` its name), or nothing when it is read as
+ * it is: an answer short and in that language, or whose language cannot be told (a phrase of few words: asked
+ * to translate that, a model answers about it instead of reading it); a whole text in that language, whatever
+ * its length. A whole text in another is translated whole; a summary is always asked for.
+ */
+export function narrationAsk (text: string, lang: string, target: string, mode: NarrationMode = 'answer') {
   const guessed = guessLanguage(text)
-  if (text.length <= SHORT_ANSWER && (guessed === lang || guessed === '')) return text
-  const target = language(lang)?.[2] ?? 'Spanish'
-  const prompt = text.length <= SHORT_ANSWER
-    ? `Translate this reply into ${target}, faithfully and completely. If it is already in ${target}, answer with it unchanged:\n\n${text}`
-    : `Say what this reply tells, in ${target}, in two to four short sentences, in first person, speaking to the reader:\n\n${text}`
+  const isOwn = guessed === lang || guessed === ''
+  const isShort = text.length <= SHORT_ANSWER
+  if (mode === 'whole' && isOwn) return undefined
+  if (mode === 'answer' && isShort && isOwn) return undefined
+  return mode === 'summary' || (mode === 'answer' && !isShort)
+    ? `Say what this reply tells, in ${target}, in two to four short sentences, in first person, speaking to the reader:\n\n${text}`
+    : `Translate this reply into ${target}, faithfully and completely. If it is already in ${target}, answer with it unchanged:\n\n${text}`
+}
+
+/** Writes the narration of `answer` in the language narrated in, as `mode` tells: as it is, or by Haiku. */
+async function narrationOf ($: EngineInterface, answer: string, lang: string, signal: AbortSignal, mode: NarrationMode = 'answer') {
+  const text = mode === 'whole' ? cutWhole(plain(answer)) : plain(answer)
+  if (!text) return ''
+  const prompt = narrationAsk(text, lang, language(lang)?.[2] ?? 'Spanish', mode)
+  if (!prompt) return text
   const reply = await $.model.complete({
     model: 'haiku',
     effort: 'low',
-    maxTokens: 2000,
+    // A whole text translated is as long as it is: up to WHOLE_READ characters, some 2500 words.
+    maxTokens: mode === 'whole' ? 4000 : 2000,
     system: 'You turn an assistant reply into text a speech synthesizer reads aloud. Plain sentences only: no markdown, lists, emojis or code; no URLs, file paths or hashes spelled out. Answer with the text alone.',
     prompt
   }, { signal })
   return reply.isAnswered ? reply.text.trim() : ''
 }
 
-/** What `clipNow` holds while the 📎 menu's selection is being read: its row shows ⏸ and ⏵ as a kept one does. */
-const SELECTION_CLIP = 'selection'
+/**
+ * The rows of the 📎 menu that read a text, and what `clipNow` holds while each is being made: its row shows
+ * ⧗ and ⏸ as a kept one does. `selection` reads whole what was selected (else the clipboard), `clipboard`
+ * reads whole what was last copied, `summary` tells what was selected (else the clipboard) in a few sentences.
+ */
+type ReadRow = 'selection' | 'clipboard' | 'summary'
+const READ_ROWS: readonly string[] = ['selection', 'clipboard', 'summary']
 
 /**
  * Reads `answer` aloud: ends any narration under way first. `source` marks the 📎 row it plays from, if any.
  * `inPopup`, for an answer: where there is the viewer's popup the narration is made first, whole, and then
  * played in the popup, with its bar to seek and its speeds; elsewhere it is spoken as it is made.
  */
-async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false) {
+async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer') {
   await stop($)
   const controller = new AbortController()
   current = controller
@@ -1047,15 +1081,15 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
   const lang = chosen.active ?? DEFAULT_LANG
   const voice = chosen[lang] ?? DEFAULT_PICKS[DEFAULT_LANG] ?? ''
   try {
-    const isSame = lastNarration.answer === answer && lastNarration.lang === lang
+    const isSame = lastNarration.answer === answer && lastNarration.lang === lang && lastNarration.mode === mode
     // Said again where there is the popup: the file it was kept in plays there. A selection's row in the
     // history is the one marked playing, as it is while it sounds anywhere else.
-    const shownFrom = (file: string) => (source === SELECTION_CLIP ? file : source)
+    const shownFrom = (file: string) => (READ_ROWS.includes(source) ? file : source)
     if (isSame && hasPopup && await playInViewer($, lastNarration.file, shownFrom(lastNarration.file))) return
     // Said again, nothing is written nor made: it shows as playing at once.
     await update($, speech, () => (isSame ? 'playing' : 'thinking'))
-    const text = isSame ? lastNarration.text : await narrationOf($, answer, lang, controller.signal)
-    if (text) lastNarration = { answer, lang, text, file: isSame ? lastNarration.file : '' }
+    const text = isSame ? lastNarration.text : await narrationOf($, answer, lang, controller.signal, mode)
+    if (text) lastNarration = { answer, lang, mode, text, file: isSame ? lastNarration.file : '' }
     if (!text || controller.signal.aborted) return
     const control = await homeFile($, `${CONTROL_DIR}/control-${crypto.randomUUID()}.txt`)
     controlFile = control
@@ -1066,7 +1100,7 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
     if (saveAs) lastNarration.file = saveAs
     // A selection read is in the history as it starts: its row there is the one playing, with ⏸ and ⏵, and
     // the selection's own row is free for the next text.
-    if (source === SELECTION_CLIP && lastNarration.file) {
+    if (READ_ROWS.includes(source) && lastNarration.file) {
       const kept = lastNarration.file
       await update($, clipNow, () => kept)
       if (saveAs) {
@@ -1199,32 +1233,8 @@ async function setEnabled ($: EngineInterface, value: boolean) {
   return value
 }
 
-/** The clipboard's text while it is still being read for the 📎 menu: its first row waits for it. */
-let pendingRead: Promise<void> | undefined
-/** The selection as 📎 took it, and what was last looked at and read: the newer of the two texts is read. */
+/** The selection as 📎 took it, read by the menu's rows. Taken then: the menu's own click could clear it on screen. */
 let takenSelection = ''
-let lastRead: { selection: string, clipboard: string, source: '' | 'selection' | 'clipboard' } = { selection: '', clipboard: '', source: '' }
-
-/**
- * Which of the two 📎 reads: the selection or the clipboard's text, the one that changed since they were last
- * looked at; a new selection first. A text sent to the clipboard by any means is so read even while an
- * older selection is still there. With nothing changed, what was read last.
- */
-export function readSource (selection: string, clipboard: string, last: { selection: string, clipboard: string, source: '' | 'selection' | 'clipboard' }) {
-  if (selection && selection !== last.selection) return 'selection'
-  if (clipboard && clipboard !== last.clipboard) return 'clipboard'
-  if (last.source === 'selection' && selection) return 'selection'
-  if (last.source === 'clipboard' && clipboard) return 'clipboard'
-  return selection ? 'selection' : 'clipboard'
-}
-
-/** Sets what 📎 reads from the selection taken and the clipboard as it is now. */
-async function choosePending ($: EngineInterface) {
-  const clipboard = freshClipboard(await clipboardText($))
-  const source = readSource(takenSelection, clipboard, lastRead)
-  lastRead = { selection: takenSelection, clipboard, source }
-  pendingSelection = source === 'selection' ? takenSelection : clipboard
-}
 
 /**
  * What 📎 reads: the text selected with the mouse, taken at once, before the menu opens and the
@@ -1236,8 +1246,6 @@ async function takeSelection ($: EngineInterface) {
   // The selection the history was cleared with is passed over, as the clipboard's text is, until another is made.
   if (clearedSelection !== undefined && selected !== clearedSelection) clearedSelection = undefined
   takenSelection = clearedSelection === undefined ? selected : ''
-  pendingSelection = takenSelection
-  pendingRead = choosePending($)
 }
 
 /** The clipboard's text as it was when the history was cleared: passed over until the clipboard holds another. */
@@ -1318,9 +1326,6 @@ async function clearClips ($: EngineInterface) {
   await update($, clips, () => [])
   // The selection's row is blanked with them: its text goes, and its narration ends if it is the one sounding.
   // The answer kept for the play button has no file any more.
-  await pendingRead?.catch(() => {})
-  pendingSelection = ''
-  pendingRead = undefined
   startedClips.clear()
   clearedSelection = takenSelection || undefined
   takenSelection = ''
@@ -1395,18 +1400,31 @@ async function playInViewer ($: EngineInterface, path: string, source = '') {
   return true
 }
 
-/** The first row of the 📎 menu: reads the selection taken when 📎 was pressed, else says there is none. */
-async function readPending ($: EngineInterface) {
-  await pendingRead?.catch(() => {})
-  // The clipboard as it is now, not as it was when the menu opened: a text copied since is the one read.
-  await choosePending($)
-  if (!pendingSelection) {
-    $.ui.toast('speedy-code: seleccioná o copiá un texto primero.')
+/**
+ * A row of the 📎 menu that reads: what was selected when 📎 was pressed (else the clipboard), or the clipboard,
+ * whole or told short; with nothing to read, it says so. The clipboard as it is now, not as it was when the menu
+ * opened: a text copied since is the one read.
+ */
+async function readPending ($: EngineInterface, row: ReadRow) {
+  const fromClipboard = row === 'clipboard' || !takenSelection
+  const text = fromClipboard ? freshClipboard(await clipboardText($)) : takenSelection
+  if (!text) {
+    $.ui.toast(row === 'clipboard' ? 'speedy-code: copiá un texto primero.' : 'speedy-code: seleccioná o copiá un texto primero.')
     return
   }
-  lastAnswer = pendingSelection
+  lastAnswer = text
   // Made first, whole, then played in the viewer's popup with its bar and speeds, as an answer is.
-  void narrate($, pendingSelection, SELECTION_CLIP, true)
+  void narrate($, text, row, true, row === 'summary' ? 'summary' : 'whole')
+}
+
+/** The 📎 menu's keys that read, each a row's sign or its name, and the row they read from. */
+const READ_KEYS: Readonly<Record<string, ReadRow>> = {
+  'speedy:clip-read': 'selection',
+  'speedy:clip-name:read': 'selection',
+  'speedy:clip-read-clipboard': 'clipboard',
+  'speedy:clip-name:read-clipboard': 'clipboard',
+  'speedy:clip-read-summary': 'summary',
+  'speedy:clip-name:read-summary': 'summary'
 }
 
 /**
@@ -1446,15 +1464,37 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   const named = (key: string, label: string, color?: string) => (
     <Client key={key} module="./control.tsx" width={cells(label)} props={{ label, ...(color ? { color, bold: true } : {}) }} />
   )
+  // A row that reads: ▶ (✦ to tell it short), ⧗ while Haiku writes, then ⏸ and ⏵. With ⚙ → Ver labels on, the
+  // pointer on it shows what it does after its name: the sign and the name share a hover group.
+  const isLabeled = await read($, hasLabels)
+  const readRow = (row: ReadRow, idle: string, name: string, tip: string) => {
+    const keys = row === 'selection' ? ['speedy:clip-read', 'speedy:clip-name:read'] : [`speedy:clip-read-${row}`, `speedy:clip-name:read-${row}`]
+    const isHere = playing === row
+    const glyph = isHere ? ({ idle, thinking: '⧗', playing: '⏸︎', paused: '⏵' } as const)[now] : idle
+    const scope = `tip:read:${row}`
+    const hover = isLabeled ? { hover: { scope } } : {}
+    const sign = ` ${glyph} `
+    const label = ` ${name}`
+    return (
+      <Box key={`read:${row}`} flexDirection="row">
+        <Client key={keys[0]} module="./control.tsx" width={cells(sign)} props={{ label: sign, color: isHere && now === 'playing' ? '#ffd43b' : '#63e6be', bold: true, ...hover }} />
+        <Client key={keys[1]} module="./control.tsx" width={cells(label)} props={{ label, color: '#ffd43b', bold: true, ...hover }} />
+        {isLabeled
+          ? (
+            <Box key={scope} flexShrink={0} marginLeft={2} display="none" hover={{ scope, display: 'flex' }}>
+              <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${tip} `}</Text>
+            </Box>
+            )
+          : null}
+      </Box>
+    )
+  }
   return (
     <Box flexDirection="column">
-      {/* The selection plays as the narrations below do: its ▶ in the same column, ⧗ while Haiku writes it, then ⏸ and ⏵. */}
-      <Box flexDirection="row">
-        {playing === SELECTION_CLIP
-          ? action('speedy:clip-read', ` ${({ idle: '▶', thinking: '⧗', playing: '⏸︎', paused: '⏵' } as const)[now]} `, now === 'playing' ? '#ffd43b' : '#63e6be')
-          : action('speedy:clip-read', ' ▶ ', '#63e6be')}
-        {named('speedy:clip-name:read', ' leer selección', '#ffd43b')}
-      </Box>
+      {/* The rows that read play as the narrations below do: their sign in the same column, ⧗ while Haiku writes. */}
+      {readRow('selection', '▶', 'leer selección', 'lee todo lo marcado')}
+      {readRow('clipboard', '▶', 'leer portapapeles', 'lee todo lo último copiado')}
+      {readRow('summary', '✦', 'resumir selección', 'lo resume en pocas oraciones')}
       {list.length === 0
         ? <Text dimColor>{'  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o una selección.'}</Text>
         : list.map((clip, index) => {
@@ -5959,7 +5999,6 @@ export const register: Register = on => {
   current = undefined
   lastAnswer = ''
   takenSelection = ''
-  lastRead = { selection: '', clipboard: '', source: '' }
   clearedClipboard = undefined
   clearedSelection = undefined
 
@@ -6322,8 +6361,8 @@ export const register: Register = on => {
       const image = await draftImage($, Number(e.element.slice('speedy:draft-image:'.length)))
       if (image) void openView($, image)
       else $.ui.toast('speedy-code: esa imagen ya no está guardada.')
-    } else if (e.element === 'speedy:clip-read' || e.element === 'speedy:clip-name:read') {
-      await readPending($)
+    } else if (Object.hasOwn(READ_KEYS, e.element)) {
+      await readPending($, READ_KEYS[e.element] ?? 'selection')
     } else if (e.element === 'speedy:clip-clear') {
       await clearClips($)
     } else if (e.element.startsWith('speedy:clip-play:') || e.element.startsWith('speedy:clip-name:')) {

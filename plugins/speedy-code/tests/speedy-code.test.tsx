@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, readSource, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -873,38 +873,111 @@ test('a text copied while the menu is open is read at once: the first row reads 
   await ui.unmount()
 })
 
-test('readSource: of the selection and the clipboard, the one that changed last is read; a new selection first', () => {
-  const none = { selection: '', clipboard: '', source: '' as const }
-  expect(readSource('sel', 'clip', none)).toBe('selection')
-  expect(readSource('', 'clip', none)).toBe('clipboard')
-  // The selection still there from before, and a text copied since: the clipboard's.
-  expect(readSource('sel', 'nuevo', { selection: 'sel', clipboard: 'clip', source: 'selection' })).toBe('clipboard')
-  // Another text selected since: the selection's, whatever the clipboard.
-  expect(readSource('otra', 'nuevo', { selection: 'sel', clipboard: 'clip', source: 'clipboard' })).toBe('selection')
-  // Nothing changed: what was read last is read again.
-  expect(readSource('sel', 'clip', { selection: 'sel', clipboard: 'clip', source: 'clipboard' })).toBe('clipboard')
-  expect(readSource('sel', 'clip', { selection: 'sel', clipboard: 'clip', source: 'selection' })).toBe('selection')
-  expect(readSource('', '', none)).toBe('clipboard')
+test('cutWhole: a text longer than a 📎 row reads is cut at the sentence end before the limit', () => {
+  expect(cutWhole('Corto.')).toBe('Corto.')
+  expect(WHOLE_READ).toBe(8000)
+  const sentence = 'Esta es una oración del texto largo. '
+  const long = sentence.repeat(300)
+  const cut = cutWhole(long)
+  expect(cut.length).toBeLessThanOrEqual(WHOLE_READ)
+  expect(cut.endsWith('largo.')).toBe(true)
+  // With no sentence end in its second half, at the limit.
+  expect(cutWhole('a'.repeat(9000)).length).toBe(WHOLE_READ)
 })
 
-test('a text sent to the clipboard by any means is read, even with an older selection still there', { timeoutMs: 30000 }, async ($, on) => {
+test('narrationAsk: an answer is told short when long; a whole text is read as it is, or translated whole; a summary is always asked', () => {
+  const spanish = 'Este es el texto que quiero escuchar, con las palabras de siempre para que se sepa que es español. '
+  const english = 'This is the text that I want to hear, with the words of the language so that it is known it is English. '
+  expect(narrationAsk(spanish, 'es', 'Spanish')).toBeUndefined()
+  expect(narrationAsk(spanish.repeat(40), 'es', 'Spanish')).toContain('two to four short sentences')
+  expect(narrationAsk(spanish.repeat(40), 'es', 'Spanish', 'whole')).toBeUndefined()
+  expect(narrationAsk(english.repeat(40), 'es', 'Spanish', 'whole')).toContain('Translate this reply into Spanish, faithfully and completely')
+  expect(narrationAsk(spanish, 'es', 'Spanish', 'summary')).toContain('two to four short sentences')
+})
+
+test('leer selección reads the selection even after a text is copied; leer portapapeles reads the clipboard even with a selection there', { timeoutMs: 30000 }, async ($, on) => {
   on('ui.selection', () => ({ value: { text: 'Hola, este es el texto que seleccioné en la terminal.' } }))
   CLIPBOARD.now = ''
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   await ui.post({ isClicked: true }, { in: 'speedy:clip' })
   await w.clock.advance(200)
   const band = await $.ui.mount(BAND)
-  await band.post({ isClicked: true }, { in: 'speedy:clip-read' })
+  await band.post({ isClicked: true }, { in: 'speedy:clip-read-clipboard' })
   await w.clock.settle()
-  // Copied since, from anywhere: the selection is the same one, so the clipboard's is the newer text.
+  expect(TOASTS.at(-1)).toBe('speedy-code: copiá un texto primero.')
   CLIPBOARD.now = 'Texto que copié de otro lado, en el portapapeles.'
   await band.post({ isClicked: true }, { in: 'speedy:clip-read' })
+  await w.clock.settle()
+  await band.post({ isClicked: true }, { in: 'speedy:clip-name:read-clipboard' })
   await w.clock.settle()
   expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual([
     'Hola, este es el texto que seleccioné en la terminal.',
     'Texto que copié de otro lado, en el portapapeles.',
   ])
   CLIPBOARD.now = undefined
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('leer selección reads a long text whole, never told short; resumir selección tells even a short one in a few sentences', { timeoutMs: 30000 }, async ($, on) => {
+  const long = 'Este es el texto que quiero escuchar entero, con las palabras de siempre para que se sepa que es español. '.repeat(40).trim()
+  let selected = long
+  on('ui.selection', () => ({ value: { text: selected } }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  const band = await $.ui.mount(BAND)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-read' })
+  await w.clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual([long])
+  // The same text told short is a narration of its own: Haiku is asked, even for a short one.
+  selected = 'Un texto corto que quiero que me resuma en pocas palabras para que sea más fácil.'
+  await band.unmount()
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  const menu = await $.ui.mount(BAND)
+  await menu.post({ isClicked: true }, { in: 'speedy:clip-read-summary' })
+  await w.clock.settle()
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]).toContain('in two to four short sentences')
+  expect(w.prompts[0]).toContain(selected)
+  await menu.unmount()
+  await ui.unmount()
+})
+
+test('the 📎 menu reads from three rows: leer selección, leer portapapeles, resumir selección; with labels on, the pointer on each shows what it does', { timeoutMs: 30000 }, async ($, on) => {
+  on('ui.selection', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, {})
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  const band = await $.ui.mount(BAND)
+  const text = async (key: string) => (await band.find({ type: 'Text', in: key }))?.text
+  expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
+  expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
+  expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
+  for (const tip of [' lee todo lo marcado ', ' lee todo lo último copiado ', ' lo resume en pocas oraciones ']) {
+    expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(true)
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('the 📎 menu reads from three rows: leer selección, leer portapapeles, resumir selección; with labels off, none says it', { timeoutMs: 30000 }, async ($, on) => {
+  on('ui.selection', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, { labels: false })
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  const band = await $.ui.mount(BAND)
+  const text = async (key: string) => (await band.find({ type: 'Text', in: key }))?.text
+  expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
+  expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
+  expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
+  for (const tip of [' lee todo lo marcado ', ' lee todo lo último copiado ', ' lo resume en pocas oraciones ']) {
+    expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(false)
+  }
   await band.unmount()
   await ui.unmount()
 })
