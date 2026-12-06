@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -34,7 +34,7 @@ const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[],
 const SPEAKER = { makes: false, isSlow: false }
 /** Each setup script run: its name, and `lean` when it was asked without the dictation. */
 const SETUP = { ran: [] as string[] }
-const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '' }
+const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '', open: 0 }
 /** What find_files.py says, a line each, and what each search was asked. */
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
 /** The files written by the mod: each its path and its text. */
@@ -456,19 +456,26 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     }
     if (e.argv.some(arg => arg.endsWith('view_file.ps1'))) {
       spoken.push(e.env ?? {})
-      // A popup that is slow to come up says nothing until the test lets it.
-      while (VIEWER.isLate) await clock.sleep(100)
-      yield { stream: 'stdout' as const, text: `shown\r\n${VIEWER.says}` }
-      // What the popup says a moment after it is up: an arrow pressed there.
-      if (VIEWER.later) {
-        await clock.sleep(300)
-        yield { stream: 'stdout' as const, text: VIEWER.later }
-      }
-      // A popup left open says what a test hands it, a line at a time, until the test closes it.
-      while (VIEWER.stays) {
-        await clock.sleep(100)
-        // What a test hands is for the popup that sounds a narration: one that shows a file says its dots alone.
-        yield { stream: 'stdout' as const, text: `${(e.env?.SPEEDY_CONTROL ? VIEWER.next.shift() : undefined) ?? '.'}\r\n` }
+      // The popups up, until each ends or the mod ends it.
+      VIEWER.open += 1
+      try {
+        // A popup that is slow to come up says nothing until the test lets it.
+        while (VIEWER.isLate) await clock.sleep(100)
+        // What the popup says a moment after it is up: an arrow pressed there. What the test set as it opened.
+        const later = VIEWER.later
+        yield { stream: 'stdout' as const, text: `shown\r\n${VIEWER.says}` }
+        if (later) {
+          await clock.sleep(300)
+          yield { stream: 'stdout' as const, text: later }
+        }
+        // A popup left open says what a test hands it, a line at a time, until the test closes it.
+        while (VIEWER.stays) {
+          await clock.sleep(100)
+          // What a test hands is for the popup that sounds a narration: one that shows a file says its dots alone.
+          yield { stream: 'stdout' as const, text: `${(e.env?.SPEEDY_CONTROL ? VIEWER.next.shift() : undefined) ?? '.'}\r\n` }
+        }
+      } finally {
+        VIEWER.open -= 1
       }
       return { value: { code: 0, signal: null } }
     }
@@ -3952,6 +3959,28 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   TREE['C:/Users/test/proyectos'] = folderBefore
   await w.clock.advance(600)
   expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
+  // An arrow to a file of another kind (`next` and its path): a popup of that kind shows it, with the arrows of
+  // its folder too, and the one before closes once that one is up. That file is the one marked.
+  VIEWER.later = `next ${btoa('C:\\setup.exe')}\r\n`
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  await w.clock.advance(200)
+  VIEWER.later = ''
+  // Up: notas.txt's, and the video's pressed before, which a popup of another kind leaves.
+  expect(VIEWER.open).toBe(2)
+  await w.clock.advance(500)
+  expect(w.spoken.at(-1)).toMatchObject({ SPEEDY_FILE: 'C:\\setup.exe', SPEEDY_SIBLINGS: '1' })
+  expect(VIEWER.open).toBe(2)
+  expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBe('#51cf66')
+  expect((await viewLook())?.backgroundColor).toBeUndefined()
+  // That one closed: the press is over, and the folder of the file it showed is the row selected.
+  VIEWER.stays = false
+  await w.clock.advance(300)
+  expect(VIEWER.open).toBe(0)
+  expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBeUndefined()
+  expect((await treeProps(pane))?.pick?.path).toBe('C:/')
+  VIEWER.stays = true
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  await w.clock.advance(600)
   VIEWER.later = ''
   VIEWER.stays = false
   await w.clock.advance(300)
@@ -4794,6 +4823,24 @@ test('a pattern with / or \\ before or after it, \\videos, videos\\, /videos or 
   expect(filterAdded({ ...state, filter }, '/tmp/videos.mp4').filter?.paths).toEqual(filter.paths)
   // A filter of files finds the folders by their names too.
   expect(filterAdded({ ...state, filter: { ...filter, pattern: '*.mp4' } }, '/tmp/clips.mp4', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/clips.mp4/'])
+})
+
+test('*.imagenes, *.videos and *.audios filter every picture, video or sound by its extension, and no folder', () => {
+  expect([kindTypes('*.imagenes')?.has('heic'), kindTypes(' *.Imágenes ')?.has('png'), kindTypes('*.VIDEOS')?.has('mkv'), kindTypes('*.audio')?.has('tta'), kindTypes('*.fotos')?.has('jpg'), kindTypes('*.musica')?.has('mp3')]).toEqual([true, true, true, true, true, true])
+  expect([kindTypes('*.pdf'), kindTypes('videos'), kindTypes('videos/'), kindTypes('*videos')]).toEqual([undefined, undefined, undefined, undefined])
+  // A video is not a sound, nor a sound a video.
+  expect([kindTypes('*.audios')?.has('mp4'), kindTypes('*.videos')?.has('mp3')]).toEqual([false, false])
+  expect(['gol.MP4', 'clip.mkv', 'tema.mp3', 'foto.jpg', 'videos', 'mp4'].map(name => filterMatches('*.videos', name))).toEqual([true, true, false, false, false, false])
+  // A TypeScript declaration is no video, though `.mts` is one's.
+  expect([filterMatches('*.videos', 'index.d.mts'), filterMatches('*.videos', 'boda.MTS')]).toEqual([false, true])
+  // What is marked is the extension.
+  expect(matchSpans('*.videos', 'gol de boca.mp4')).toEqual([[11, 15]])
+  expect(matchSpans('*.videos', 'tema.mp3')).toEqual([])
+  const state = { drives: ['/'], drive: '/', open: [], listed: {}, here: '/Users/ana', caseless: false, top: 0 }
+  const filter = { pattern: '*.videos', paths: ['/Users/ana/gol.mp4'], seen: 40, isBusy: false, isCut: false, closed: [] as string[] }
+  expect(filterAdded({ ...state, filter }, '/tmp/clip.webm').filter?.paths).toEqual(['/Users/ana/gol.mp4', '/tmp/clip.webm'])
+  expect(filterAdded({ ...state, filter }, '/tmp/videos.mp4', 'dir').filter?.paths).toEqual(['/Users/ana/gol.mp4'])
+  expect(filterAdded({ ...state, filter }, '/tmp/tema.mp3').filter?.paths).toEqual(['/Users/ana/gol.mp4'])
 })
 
 test('a filter of files finds the folders by their names too; a folder that holds nothing found opens with all it holds, the filter staying on', () => {

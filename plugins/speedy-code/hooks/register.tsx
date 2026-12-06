@@ -2172,10 +2172,13 @@ const capturePopups = new Set<AbortController>()
  * the speech state follows what the popup says of its sound. One popup of each kind at a time (popupKind).
  * With `saveAs`, a capture: the image popup has Guardar, which saves it under that name and says where, and
  * lets go of the capture's own file as it closes. With `onViewing`, a file of the explorer: a picture, a sound or a
- * video has arrows to the others of its kind in its folder (SPEEDY_SIBLINGS), and each one shown is told there;
- * a video it made again in place of one that did not play is told with the file it replaced, `was`.
+ * video has arrows to the pictures, sounds and videos of its folder (SPEEDY_SIBLINGS), and each one it shows
+ * is told there; a file it made again in place of one it could not show is told with the file it replaced,
+ * `was`. One of another kind it does not show: it is told to `onNext`, with this popup, for a popup of that
+ * kind to show it. With `replacing`, this popup is that one shown by another: the one before stays up until
+ * this one is (and is closed then, or when this one ends without ever being up), so nothing blinks between.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2185,7 +2188,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   const shift = capturePopups.size
   if (saveAs) capturePopups.add(controller)
   else {
-    viewing[kind]?.abort()
+    if (viewing[kind] !== replacing) viewing[kind]?.abort()
     viewing[kind] = controller
   }
   if (control) popupPlay = controller
@@ -2214,8 +2217,11 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
       const lines = pending.split(/\r?\n/)
       pending = lines.pop() ?? ''
       for (const line of lines) {
-        // `shown`: the popup is up.
-        if (line.trim() === 'shown') onShown?.()
+        // `shown`: the popup is up, and the one it shows a file for in place of closes.
+        if (line.trim() === 'shown') {
+          replacing?.abort()
+          onShown?.()
+        }
         // `media playing`, `media paused`, `media ended`: the popup's own button, or its sound's end. The
         // control file is set to match, so the next pause or play asked from here is a change the popup sees.
         if (control && popupPlay === controller && line.startsWith('media ')) {
@@ -2245,7 +2251,13 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           if (file) onViewing?.(file)
           continue
         }
-        // `replaced <base64 old> <base64 new>`: a video made again took the old one's place in its folder.
+        // `next <base64 path>`: an arrow came to a file of another kind, for a popup of its own to show.
+        if (line.startsWith('next ')) {
+          const file = fromBase64Utf8(line.slice('next '.length).trim())
+          if (file) onNext?.(file, controller)
+          continue
+        }
+        // `replaced <base64 old> <base64 new>`: a file made again took the old one's place in its folder.
         if (line.startsWith('replaced ')) {
           const [was, file] = line.slice('replaced '.length).trim().split(' ').map(part => fromBase64Utf8(part))
           if (was && file) onViewing?.(file, was)
@@ -2266,6 +2278,8 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
+    // Never up: the one it was to take the place of goes too, as it would have.
+    replacing?.abort()
     if (viewing[kind] === controller) viewing[kind] = undefined
     capturePopups.delete(controller)
     // The popup closed: its narration is over.
@@ -3586,6 +3600,33 @@ export function folderPattern (text: string) {
   return name
 }
 
+/** The pictures' extensions, as find_files.py has them for `*.imagenes`; the sounds' and the videos' are PLAYED_EXTENSIONS'. */
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'jfif', 'gif', 'bmp', 'ico', 'tif', 'tiff', 'webp', 'avif', 'heic', 'heif', 'svg'])
+const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'mov', 'avi', 'wmv', 'mkv', 'webm', 'mpg', 'mpeg', '3gp',
+  'flv', 'f4v', 'ogv', 'ogm', 'm2ts', 'mts', 'm2v', 'mpe', 'vob', 'divx', 'xvid', 'asf', 'rm', 'rmvb', '3g2', 'mxf', 'dv', 'wtv'])
+const AUDIO_EXTENSIONS = new Set([...PLAYED_EXTENSIONS].filter(type => !VIDEO_EXTENSIONS.has(type)))
+const KIND_WORDS: Record<string, Set<string>> = {
+  imagenes: IMAGE_EXTENSIONS, imagen: IMAGE_EXTENSIONS, fotos: IMAGE_EXTENSIONS, foto: IMAGE_EXTENSIONS,
+  videos: VIDEO_EXTENSIONS, video: VIDEO_EXTENSIONS, audios: AUDIO_EXTENSIONS, audio: AUDIO_EXTENSIONS, musica: AUDIO_EXTENSIONS
+}
+
+/**
+ * The extensions a pattern of a kind finds, as find_files.py's kind_types: `*.imagenes`, `*.videos`, `*.audios`
+ * (`*.imagen`, `*.fotos`, `*.video`, `*.audio`, `*.musica` too), whatever the case or the accents, every
+ * picture, video or sound and no folder. Undefined for any other pattern.
+ */
+export function kindTypes (pattern: string): Set<string> | undefined {
+  const text = filterPattern(pattern).toLowerCase()
+  if (!text.startsWith('*.')) return undefined
+  return KIND_WORDS[text.slice(2).normalize('NFD').replace(/[\u0300-\u036f]/g, '')]
+}
+
+/** The extension of a name, `.pdf`, as `[start, end]` in it: what a pattern of a kind marks. */
+const extensionSpan = (name: string): [number, number] | undefined => {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? [dot, name.length] : undefined
+}
+
 /**
  * What of a file's name a filter's pattern matched, for the tree to mark: each run of the pattern's own letters,
  * as `[start, end]` in the name, not what `*` and `?` stood for. A pattern with neither is a part of the name:
@@ -3594,6 +3635,13 @@ export function folderPattern (text: string) {
 export function matchSpans (pattern: string, name: string): Array<[number, number]> {
   const text = pattern.trim()
   if (!text) return []
+  // A pattern of a kind: the extension, where it is one of the kind's.
+  const types = kindTypes(text)
+  if (types) {
+    // A TypeScript declaration, `.d.mts`, is no video though its extension is a video's.
+    const span = name.toLowerCase().endsWith('.d.mts') ? undefined : extensionSpan(name)
+    return span && types.has(name.slice(span[0] + 1).toLowerCase()) ? [span] : []
+  }
   if (!text.includes('*') && !text.includes('?')) {
     const at = name.toLowerCase().indexOf(text.toLowerCase())
     return at < 0 ? [] : [[at, at + text.length]]
@@ -3620,6 +3668,7 @@ export function matchSpans (pattern: string, name: string): Array<[number, numbe
  */
 export function filterMatches (pattern: string, name: string) {
   const text = pattern.trim()
+  if (kindTypes(text)) return matchSpans(text, name).length > 0
   const glob = (text.includes('*') || text.includes('?') ? text : `*${text}*`).toLowerCase()
   const word = name.toLowerCase()
   let at = 0
@@ -3652,7 +3701,8 @@ export function filterMatches (pattern: string, name: string) {
 export function filterAdded (state: Explorer, path: string, kind: 'file' | 'dir' = 'file'): Explorer {
   if (!state.filter) return state
   const looked = folderPattern(state.filter.pattern)
-  if ((kind === 'file' && looked !== undefined) || !filterMatches(looked ?? state.filter.pattern, path.split('/').pop() ?? path)) return state
+  // A pattern of a kind (`*.videos`) finds files alone.
+  if ((kind === 'file' && looked !== undefined) || (kind === 'dir' && kindTypes(state.filter.pattern)) || !filterMatches(looked ?? state.filter.pattern, path.split('/').pop() ?? path)) return state
   const found = kind === 'dir' ? `${path}/` : path
   const key = pathKey(found, state.caseless)
   if (state.filter.paths.some(one => pathKey(one, state.caseless) === key)) return state
@@ -4170,9 +4220,8 @@ let viewTurn = 0
 
 /**
  * A file of the tree pressed: the viewer shows it, a file of another machine once its copy is here. Its name
- * is green from the press until the popup is up, however long that takes; then the file stays marked yellow,
- * as the one being looked at, until another press, or until the popup's arrows show another of its folder's:
- * then that one is.
+ * is green from the press, and stays green while its popup is up, as the one being looked at, until another
+ * press, or until the popup's arrows show another of its folder's: then that one is.
  */
 async function viewTreeFile ($: EngineInterface, path: string) {
   const turn = ++viewTurn
@@ -4205,7 +4254,17 @@ async function viewTreeFile ($: EngineInterface, path: string) {
         return { ...moved, listed: { ...moved.listed, [pathKey(folderOf(file), now.caseless)]: listed }, viewed: pathKey(file, now.caseless) }
       }), () => undefined)
     }
-    if (file) await runViewer($, 'view_file.ps1', file, '', () => { void isOver(true) }, '', onViewing)
+    // An arrow to a file of another kind: a popup of that kind shows it, in place of the one before, which
+    // closes once it is up. The tree's mark goes to it at once. The press is over when the last popup is.
+    const popups: Array<Promise<void>> = []
+    const show = (shown: string, onShown: () => void, replacing?: AbortController) => {
+      popups.push(runViewer($, 'view_file.ps1', shown, '', onShown, '', onViewing, onViewing && ((next, popup) => {
+        onViewing(next)
+        show(next, () => undefined, popup)
+      }), replacing))
+    }
+    if (file) show(file, () => { void isOver(true) })
+    for (let at = 0; at < popups.length; at++) await popups[at]
   } finally {
     await isOver(false).catch(() => undefined)
     // The popup closed: its file is no more the one looked at, and the folder it is in is the row selected; a
