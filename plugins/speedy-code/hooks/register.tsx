@@ -1406,6 +1406,12 @@ async function playInViewer ($: EngineInterface, path: string, source = '') {
  * opened: a text copied since is the one read.
  */
 async function readPending ($: EngineInterface, row: ReadRow) {
+  // A text selected while the menu is open counts too, and it is the newer.
+  const selected = (await $.ui.selection().catch(() => undefined))?.text.trim() ?? ''
+  if (selected) {
+    if (clearedSelection !== undefined && selected !== clearedSelection) clearedSelection = undefined
+    if (clearedSelection === undefined) takenSelection = selected
+  }
   const fromClipboard = row === 'clipboard' || !takenSelection
   const text = fromClipboard ? freshClipboard(await clipboardText($)) : takenSelection
   if (!text) {

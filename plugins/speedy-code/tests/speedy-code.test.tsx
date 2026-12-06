@@ -919,6 +919,24 @@ test('leer selección reads the selection even after a text is copied; leer port
   await ui.unmount()
 })
 
+test('a text selected while the 📎 menu is open is the one leer selección reads', { timeoutMs: 30000 }, async ($, on) => {
+  let selected: string | undefined
+  on('ui.selection', () => ({ value: selected === undefined ? undefined : { text: selected } }))
+  CLIPBOARD.now = 'Texto que copié de otro lado, en el portapapeles.'
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  // Nothing selected as the menu opened; then a text is selected, and its row pressed.
+  selected = 'Hola, este es el texto que seleccioné con el menú abierto.'
+  const band = await $.ui.mount(BAND)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-name:read' })
+  await w.clock.settle()
+  expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual(['Hola, este es el texto que seleccioné con el menú abierto.'])
+  CLIPBOARD.now = undefined
+  await band.unmount()
+  await ui.unmount()
+})
+
 test('leer selección reads a long text whole, never told short; resumir selección tells even a short one in a few sentences', { timeoutMs: 30000 }, async ($, on) => {
   const long = 'Este es el texto que quiero escuchar entero, con las palabras de siempre para que se sepa que es español. '.repeat(40).trim()
   let selected = long
