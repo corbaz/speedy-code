@@ -3514,6 +3514,8 @@ test('on Windows a narration kept plays in the viewer’s popup, where it can be
   // video sound; anything else shows.
   expect([popupKind('C:/a/tema.MP3'), popupKind('C:/a/clip.mkv'), popupKind('C:/a/notas.json'), popupKind('C:/a/foto.png'), popupKind('C:/a/sin_extension')]).toEqual(['sound', 'sound', 'page', 'page', 'page'])
   expect(popupKind('C:/a/resumen.txt', 'C:/control.txt')).toBe('sound')
+  // A TypeScript declaration is code, though `.mts` is a video's.
+  expect([popupKind('C:/a/index.d.mts'), popupKind('C:/a/boda.MTS')]).toEqual(['page', 'sound'])
   VIEWER.next.push('media paused')
   await w.clock.advance(200)
   expect(await mark()).toBe(' ⏵ ')
