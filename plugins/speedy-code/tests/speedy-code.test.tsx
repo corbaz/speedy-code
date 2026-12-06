@@ -3891,12 +3891,13 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // A text file pressed opens in the viewer, in the middle of the screen; a file it does not show is not a button.
   // Its Copiar says what it took: the text goes into the prompt too, on a line of its own.
   VIEWER.says = 'copied aG9sYSDDsQ==\r\n'
+  VIEWER.stays = true
   await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
-  // The name pressed is green until the popup is up, however long it takes; then the file stays marked
-  // yellow, as the one being looked at, until another press.
+  // The name pressed is green until the popup is up, however long it takes, and stays green while the popup
+  // shows it, as the file being looked at, until another press.
   const viewLook = async () => rowLook(pane, 'C:/Users/test/proyectos/notas.txt')
   await w.clock.advance(100)
-  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
   VIEWER.isLate = true
   await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
   expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
@@ -3904,7 +3905,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
   VIEWER.isLate = false
   await w.clock.advance(200)
-  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
   await toggle(pane, 'C:/Windows')
   expect((await viewLook())?.backgroundColor).toBeUndefined()
   await toggle(pane, 'C:/Windows')
@@ -3914,6 +3915,15 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await w.clock.advance(100)
   const viewer = w.ran.filter(argv => argv.some(arg => arg.endsWith('view_file.ps1')))
   expect(viewer.length).toBe(2)
+  // The popup closed, the file is no more marked, and the folder it is in is the row selected.
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  await w.clock.advance(200)
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
+  VIEWER.stays = false
+  await w.clock.advance(300)
+  expect((await viewLook())?.backgroundColor).toBeUndefined()
+  expect((await treeProps(pane))?.pick?.path).toBe('C:/Users/test/proyectos')
+  VIEWER.stays = true
   // Windows PowerShell by its path: `powershell` on the PATH may be a shim to PowerShell 7.
   expect(viewer[0]?.[0]?.endsWith('\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')).toBe(true)
   expect(w.spoken.at(-1)?.SPEEDY_FILE).toBe('C:\\Users\\test\\proyectos\\notas.txt')
@@ -3923,9 +3933,9 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   VIEWER.later = `viewing ${btoa('C:\\setup.exe')}\r\n`
   await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
   await w.clock.advance(100)
-  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
   await w.clock.advance(400)
-  expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBe('#ffd43b')
+  expect((await rowLook(pane, 'C:/setup.exe'))?.backgroundColor).toBe('#51cf66')
   expect((await viewLook())?.backgroundColor).toBeUndefined()
   // A video made again took the place of the one that could not play, in its folder (`replaced`, the old path
   // and the new one): the folder is read again, and the new one is the one marked.
@@ -3934,15 +3944,17 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
   TREE['C:/Users/test/proyectos'] = folderBefore.map(entry => entry.name === 'notas.txt' ? { ...entry, name: 'notas.mp4' } : entry)
   await w.clock.advance(600)
-  expect((await rowLook(pane, 'C:/Users/test/proyectos/notas.mp4'))?.backgroundColor).toBe('#ffd43b')
+  expect((await rowLook(pane, 'C:/Users/test/proyectos/notas.mp4'))?.backgroundColor).toBe('#51cf66')
   expect(await rowLook(pane, 'C:/Users/test/proyectos/notas.txt')).toBeUndefined()
   // And back, for what follows.
   VIEWER.later = `replaced ${btoa('C:\\Users\\test\\proyectos\\notas.mp4')} ${btoa('C:\\Users\\test\\proyectos\\notas.txt')}\r\n`
   await openRow(pane, 'C:/Users/test/proyectos/notas.mp4')
   TREE['C:/Users/test/proyectos'] = folderBefore
   await w.clock.advance(600)
-  expect(await viewLook()).toMatchObject({ backgroundColor: '#ffd43b' })
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
   VIEWER.later = ''
+  VIEWER.stays = false
+  await w.clock.advance(300)
   // Every file is a row that opens in the viewer, the ones it does not draw too: it describes them.
   expect(await rowLook(pane, 'C:/setup.exe')).toMatchObject({ kind: 'file', menu: 'file', color: '#ffd43b', fill: '#ffd43b' })
   expect(await rowLook(pane, 'C:/Windows')).toMatchObject({ kind: 'dir', menu: 'dir', color: '#74c0fc', fill: '#74c0fc', at: 2 })
@@ -4046,6 +4058,9 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(w.spoken.at(-1)?.SPEEDY_FILE).toBe('C:\\setup.exe')
   expect(await menu()).toBeUndefined()
   await w.clock.advance(1000)
+  // Its popup closed, the folder it is in is the row selected: setup.exe is selected again by a click.
+  expect((await treeProps(pane))?.pick?.path).toBe('C:/')
+  await press('C:/setup.exe', 6)
   await press('C:/setup.exe', width - 1)
   expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
   // The frame takes no press; a grey tool says why it does nothing, and asks nothing.
@@ -4434,12 +4449,28 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(await filtered()).not.toContain('          informe.pdf')
   await toggle(tree, 'C:/Users/test')
   expect(await filtered()).toContain('          informe.pdf')
+  // A filter of files finds the folders by their names too: one found shows closed, and a press opens it
+  // there, with all it holds; the filter stays on.
+  const pdfs = FINDER.lines
+  FINDER.lines = [JSON.stringify({ paths: ['C:/Users/test/proyectos/'], seen: 30, done: true, cut: false })]
+  await typeField(tree, 'proyectos')
+  await w.clock.advance(100)
+  expect(await filtered()).toEqual(['─ proyectos: 1 carpeta ─────────────────────────', '▾ C:\\', '  ▾ Users', '    ▾ test', '      ▸ proyectos ●'])
+  expect((await rowLook(tree, 'C:/Users/test/proyectos'))?.marks).toEqual([[8, 17]])
+  await toggle(tree, 'C:/Users/test/proyectos')
+  expect(await filtered()).toEqual(['─ proyectos: 1 carpeta ─────────────────────────', '▾ C:\\', '  ▾ Users', '    ▾ test', '      ▾ proyectos ●', '        ▸ facturas'])
+  expect((await fieldOf(tree))?.props).toMatchObject({ value: 'proyectos' })
+  await toggle(tree, 'C:/Users/test/proyectos')
+  expect(await filtered()).toContain('      ▸ proyectos ●')
+  FINDER.lines = pdfs
+  await typeField(tree, ' *.pdf ')
+  await w.clock.advance(100)
   // Another disk is searched with the same filter; one with no file that matches says so.
   FINDER.lines = [JSON.stringify({ paths: [], seen: 7, done: true, cut: false })]
   await tree.press({ key: 'explorer-drive:D:/' })
   await w.clock.advance(100)
   expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_ROOT: 'D:\\', SPEEDY_PATTERN: '*.pdf' })
-  expect(await filtered()).toEqual(['─ *.pdf: 0 archivos ────────────────────────────', '▾ D:\\', '  (ningún archivo coincide)'])
+  expect(await filtered()).toEqual(['─ *.pdf: 0 archivos ────────────────────────────', '▾ D:\\', '  (nada coincide)'])
   // ⏎ searches for what was typed in the field, as Enter does, and is green for a second. It stands right
   // after the field's text, a cell left for the cursor, over the engine's own ⏎, which is drawn with no word.
   const search = async () => (await tree.find({ key: 'speedy:explorer-search:' }))?.props?.props
@@ -4709,7 +4740,7 @@ test('filterRows, filterNote, filterLine, filterPattern and filterMoved: a filte
   expect(texts(filterRows(state, filter))).toEqual(['▾ /', '  ▾ Users', '    ▾ ana ●', '      ▾ b', '        acta 2.docx', '        acta 10.docx', '      Acta.docx'])
   expect(texts(treeRows({ ...state, filter: { ...filter, closed: ['/Users/ana/b'] } }))).toEqual(['▾ /', '  ▾ Users', '    ▾ ana ●', '      ▸ b', '      Acta.docx'])
   expect(texts(filterRows(state, { ...filter, paths: [] }))).toEqual(['▾ /', '  buscando…'])
-  expect(texts(filterRows(state, { ...filter, paths: [], isBusy: false }))).toEqual(['▾ /', '  (ningún archivo coincide)'])
+  expect(texts(filterRows(state, { ...filter, paths: [], isBusy: false }))).toEqual(['▾ /', '  (nada coincide)'])
   expect(texts(filterRows(state, { ...filter, paths: ['/a.docx'], isCut: true }))).toEqual(['▾ /', '  a.docx', '  … hay más: son los primeros 1'])
   expect(filterNote(filter)).toBe(' a*.docx: 3 archivos, buscando… (1.200 vistos) ')
   expect(filterNote({ ...filter, paths: ['/a.docx'], isBusy: false })).toBe(' a*.docx: 1 archivo ')
@@ -4758,9 +4789,28 @@ test('a pattern with / or \\ before or after it, \\videos, videos\\, /videos or 
   expect(filterNote(filter)).toBe(' videos/: 3 carpetas ')
   expect(filterNote({ ...filter, paths: ['/srv/videos'] })).toBe(' videos/: 1 carpeta ')
   // A folder pasted shows when its name matches; a file never does, nor a folder in a filter of files.
-  expect(filterAdded({ ...state, filter }, '/tmp/mis videos', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/mis videos'])
+  // A folder pasted shows when its name matches, said with `/` at its end; a file never does in a filter of folders.
+  expect(filterAdded({ ...state, filter }, '/tmp/mis videos', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/mis videos/'])
   expect(filterAdded({ ...state, filter }, '/tmp/videos.mp4').filter?.paths).toEqual(filter.paths)
-  expect(filterAdded({ ...state, filter: { ...filter, pattern: '*.mp4' } }, '/tmp/clips.mp4', 'dir').filter?.paths).toEqual(filter.paths)
+  // A filter of files finds the folders by their names too.
+  expect(filterAdded({ ...state, filter: { ...filter, pattern: '*.mp4' } }, '/tmp/clips.mp4', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/clips.mp4/'])
+})
+
+test('a filter of files finds the folders by their names too; a folder that holds nothing found opens with all it holds, the filter staying on', () => {
+  const state = { drives: ['/'], drive: '/', open: [], here: '/Users/ana', caseless: false, top: 0,
+    listed: { '/srv/boca': { entries: [{ name: 'fotos', kind: 'dir' as const }, { name: 'gol.mp4', kind: 'file' as const }], left: 0 } } }
+  const filter = { pattern: 'boca', paths: ['/srv/boca/', '/Users/ana/la boca.mp4'], seen: 40, isBusy: false, isCut: false, closed: [] as string[] }
+  const texts = (rows: ReturnType<typeof filterRows>) => rows.map(row => `${'  '.repeat(row.depth)}${row.kind === 'dir' ? (row.isOpen ? '▾ ' : '▸ ') : ''}${row.name}${row.isMatch ? ' *' : ''}`)
+  // A folder found shows closed; what was found is marked (*).
+  expect(texts(filterRows(state, filter))).toEqual(['▾ /', '  ▾ srv', '    ▸ boca *', '  ▾ Users', '    ▾ ana', '      la boca.mp4 *'])
+  expect(filterNote(filter)).toBe(' boca: 1 archivo y 1 carpeta ')
+  expect(filterNote({ ...filter, paths: ['/Users/ana/la boca.mp4'] })).toBe(' boca: 1 archivo ')
+  expect(filterNote({ ...filter, paths: ['/srv/boca/'] })).toBe(' boca: 1 carpeta ')
+  expect(texts(filterRows(state, { ...filter, paths: [], isBusy: false }))).toEqual(['▾ /', '  (nada coincide)'])
+  // Opened by a press: all it holds, as the disk lists it, under it.
+  expect(texts(filterRows(state, { ...filter, opened: ['/srv/boca'] }))).toEqual(['▾ /', '  ▾ srv', '    ▾ boca *', '      ▸ fotos', '      gol.mp4', '  ▾ Users', '    ▾ ana', '      la boca.mp4 *'])
+  // Renamed, a folder found follows, still a folder.
+  expect(filterMoved({ ...state, filter }, '/srv/boca', '/srv/BOCA JRS').filter?.paths).toEqual(['/srv/BOCA JRS/', '/Users/ana/la boca.mp4'])
 })
 
 test('isPathText and crumbsOf: the explorer’s one field tells a path from a pattern; the path’s row fits its folders to its width', () => {
