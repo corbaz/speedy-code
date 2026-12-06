@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explorer filter: one name with `/` or `\` before or after it (`\videos`, `videos\`, `/videos`, `videos/`) filters folders, not files, on Windows and on a Mac (`/videos` is no longer a path to go to); the rule counts carpetas, and a folder found, pressed, is gone to in the whole tree. On another machine's disk too.
+- Labels and titles: the small words after the first stay in small letters (de, del, el, la, las, los, lo, y, o, en, con, a, al, por, para): **Pegar del Portapapeles**, **Historial de Textos**. 📎 is **Historial de Audios**, 🔄 **Recargar Plugins**. Every menu's title reads as its control's label (**Micrófono**, **Redes Sociales**, **Modo de Permisos**), and the popup of the images copied is titled **Historial de Imágenes**.
 - Labels (⚙ → Ver labels) and the ⋯ panel: every word starts with a capital. Renamed: ⏵ **Repetir Audio**, 🗜️ **Compactar Chat**, 📋 **Copiar Selección**, 📥 **Pegar Del Portapapeles**, ▾ beside 📥 **Historial De Textos**, ▾ beside 🖼️ **Historial De Imágenes** (their menus' titles too).
 - Footer: after 🖋️ come ⏎, ☰, 🗜️ and +, in that order (🗜️ moved there from beside the mode). Renamed: ☰ **Historial de Chats**, + **Nuevo Chat**, ⏎ **Enviar prompt**, 🖋️ **Corregir Prompt**.
 - 📎 menu: a row that reads shows a yellow ⏸ from the press, while the text is read and its audio made, and so does its row in the history while its audio is made; ⏸ pressed then ends it and nothing more is made or played.

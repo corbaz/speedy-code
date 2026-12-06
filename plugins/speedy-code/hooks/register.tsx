@@ -207,7 +207,7 @@ const MIN_LINK_WIDTH = 26
 /** The settings tabs; more will come. */
 /** The settings tabs, each in a color of its own: the one open is filled with it. */
 const SETTINGS_TABS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ['setup', 'Instalación', '#51cf66', 'Instalar'], ['bar', 'Barra de estado', '#4dabf7', 'Barra'], ['socials', 'Redes sociales', '#f783ac', 'Redes'], ['claude', 'Claude Code', '#ffa94d', 'Claude']
+  ['setup', 'Instalación', '#51cf66', 'Instalar'], ['bar', 'Barra de Estado', '#4dabf7', 'Barra'], ['socials', 'Redes Sociales', '#f783ac', 'Redes'], ['claude', 'Claude Code', '#ffa94d', 'Claude']
 ]
 
 /** The setup steps, by the name install.ps1 prints, and what each is for. */
@@ -264,7 +264,7 @@ const MODEL_COLOR = '#ffa94d'
 /**
  * The status line's levels, in percent used, as they start out: the context turns yellow at 60% and red
  * at 80%, where Claude Code compacts (the sources put it between 80% and 95%); a limit turns yellow at 75%
- * and red at 90%, where the warning appears (anecdotal, 80% to 90%). They are edited in ⚙️ → Barra de estado.
+ * and red at 90%, where the warning appears (anecdotal, 80% to 90%). They are edited in ⚙️ → Barra de Estado.
  */
 const DEFAULT_LEVELS: BarLevels = { contextYellow: 60, contextRed: 80, limitYellow: 75, limitRed: 90 }
 const PRIORITY_COLOR = '#74c0fc'
@@ -364,7 +364,7 @@ const copiedImages = atom({ plugin: 'speedy-code', key: 'copiedImages' } as cons
 const draftIds = atom({ plugin: 'speedy-code', key: 'draftIds' } as const, [] as number[])
 /** The kept narration playing from the 📎 menu: its path; empty when none. Its row shows ⏸ or ⏵. */
 const clipNow = atom({ plugin: 'speedy-code', key: 'clipNow' } as const, '')
-/** The author's own profiles, filled in on a fresh install; anyone else writes theirs over them in ⚙️ → Redes sociales. */
+/** The author's own profiles, filled in on a fresh install; anyone else writes theirs over them in ⚙️ → Redes Sociales. */
 export const DEFAULT_SOCIALS: Socials = {
   github: 'corbaz',
   linkedin: 'julio-corbaz',
@@ -393,18 +393,29 @@ const codeMode = atom({ plugin: 'speedy-code', key: 'codeMode' } as const, '' as
 const barLevels = atom({ plugin: 'speedy-code', key: 'barLevels' } as const, DEFAULT_LEVELS, { shape: 'bar-1' })
 const barOrder = atom({ plugin: 'speedy-code', key: 'barOrder' } as const, DEFAULT_ORDER, { shape: 'order-1' })
 const mic = atom({ plugin: 'speedy-code', key: 'mic' } as const, '')
-/** Whether a footer control's name shows above it while the pointer is on it, as set in ⚙ → Barra de estado. */
+/** Whether a footer control's name shows above it while the pointer is on it, as set in ⚙ → Barra de Estado. */
 const hasLabels = atom({ plugin: 'speedy-code', key: 'hasLabels' } as const, true)
 /** A control's name above it: dark on yellow, as the explorer marks the row under the pointer. */
 const LABEL_TEXT = '#1a1a1a'
 const LABEL_FILL = '#ffd43b'
-/** A label as they are all written: every word starting with a capital (`Enviar Prompt`). */
+/** The small words a label keeps in small letters, past its first word: articles, and what joins words. */
+const LABEL_SMALL = new Set(['de', 'del', 'el', 'la', 'las', 'los', 'lo', 'y', 'o', 'en', 'con', 'a', 'al', 'por', 'para'])
+
+/**
+ * A label as they are all written: every word starting with a capital, but for the small words after the first
+ * (`Historial de Textos`, `Borrar el Prompt`).
+ */
 export function labelCase (text: string) {
-  return text.replace(/(^|\s)(\p{Ll})/gu, (_match, before: string, letter: string) => before + letter.toUpperCase())
+  let isFirst = true
+  return text.replace(/\p{L}+/gu, word => {
+    const isSmall = !isFirst && LABEL_SMALL.has(word.toLowerCase())
+    isFirst = false
+    return isSmall ? word.toLowerCase() : word[0]!.toUpperCase() + word.slice(1)
+  })
 }
-/** The icons the footer is drawn with, as set in ⚙ → Barra de estado. */
+/** The icons the footer is drawn with, as set in ⚙ → Barra de Estado. */
 const icons = atom({ plugin: 'speedy-code', key: 'icons' } as const, 'emoji' as IconSet)
-/** The size, in points, the terminal's font was last set to from ⚙ → Barra de estado; 0 while it never was. */
+/** The size, in points, the terminal's font was last set to from ⚙ → Barra de Estado; 0 while it never was. */
 const fontSize = atom({ plugin: 'speedy-code', key: 'fontSize' } as const, 0)
 /** The sizes offered there. */
 const FONT_SIZES = [8, 9, 10, 11, 12, 13, 14, 16] as const
@@ -609,7 +620,7 @@ async function socialsMenu ($: EngineInterface, e: Drawn, width = 90) {
   const users = await read($, socials)
   const { Box, Button, Text } = glyphed($.ui.resolve(e))
   const accounts = linkedAccounts(users)
-  if (accounts.length === 0) return <Text dimColor>{'  Todavía no hay redes: cargalas en ⚙️ → Redes sociales.'}</Text>
+  if (accounts.length === 0) return <Text dimColor>{'  Todavía no hay redes: cargalas en ⚙️ → Redes Sociales.'}</Text>
   // As many columns as the width holds, three at most: badge, network and user name.
   const [BADGE, NAME, USER] = [5, 11, 28]
   const cell = BADGE + NAME + USER
@@ -3467,11 +3478,13 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
   type Folder = { path: string; folders: Map<string, Folder>; files: string[] }
   const root: Folder = { path: state.drive, folders: new Map(), files: [] }
   const disk = pathKey(state.drive, state.caseless)
+  // A filter of folders finds folders: a path's last name is one of them, not a file.
+  const looked = folderPattern(filter.pattern)
   for (const path of filter.paths) {
     if (!isUnder(pathKey(path, state.caseless), disk)) continue
     const names = path.slice(state.drive.length).split('/').filter(Boolean)
-    const file = names.pop()
-    if (!file) continue
+    const file = looked === undefined ? names.pop() : undefined
+    if (looked === undefined ? !file : names.length === 0) continue
     let folder = root
     for (const name of names) {
       const key = pathKey(name, state.caseless)
@@ -3479,7 +3492,7 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
       if (!next) folder.folders.set(key, next = { path: joinPath(folder.path, name), folders: new Map(), files: [] })
       folder = next
     }
-    folder.files.push(file)
+    if (file) folder.files.push(file)
   }
   const here = pathKey(state.here, state.caseless)
   const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
@@ -3487,7 +3500,8 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
   const rows: TreeRow[] = []
   const walk = (folder: Folder, name: string, depth: number) => {
     const key = pathKey(folder.path, state.caseless)
-    const isOpen = !filter.closed.includes(key)
+    // A folder found that holds no other shows closed: a press goes to it, in the whole tree.
+    const isOpen = (depth === 0 || folder.folders.size + folder.files.length > 0) && !filter.closed.includes(key)
     rows.push({ path: folder.path, name, depth, kind: 'dir', isOpen, isHere: key === here })
     if (!isOpen) return
     for (const next of [...folder.folders.values()].sort((a, b) => byName(nameOf(a.path), nameOf(b.path)))) walk(next, nameOf(next.path), depth + 1)
@@ -3496,7 +3510,7 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
   const label = /^[A-Za-z]:\/$/.test(state.drive) ? `${driveLabel(state.drive)}\\` : state.drive
   walk(root, label, 0)
   const note = (name: string) => rows.push({ path: `${state.drive}#${name}`, name, depth: 1, kind: 'note', isOpen: false, isHere: false })
-  if (rows.length === 1) note(filter.isBusy ? 'buscando…' : '(ningún archivo coincide)')
+  if (rows.length === 1) note(filter.isBusy ? 'buscando…' : looked === undefined ? '(ningún archivo coincide)' : '(ninguna carpeta coincide)')
   else if (filter.isCut) note(`… hay más: son los primeros ${filter.paths.length}`)
   return rows
 }
@@ -3504,7 +3518,8 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
 /** What the rule under the filter says of it: the pattern, the files found, and the entries seen while it searches. */
 export function filterNote (filter: ExplorerFilter) {
   const count = filter.paths.length
-  const found = `${count} ${count === 1 ? 'archivo' : 'archivos'}`
+  const [one, many] = folderPattern(filter.pattern) === undefined ? ['archivo', 'archivos'] : ['carpeta', 'carpetas']
+  const found = `${count} ${count === 1 ? one : many}`
   if (filter.isBusy) return ` ${filter.pattern}: ${found}, buscando… (${filter.seen.toLocaleString('es-AR')} vistos) `
   return filter.isPaused ? ` ${filter.pattern}: ${found}, en pausa ` : ` ${filter.pattern}: ${found} `
 }
@@ -3512,6 +3527,19 @@ export function filterNote (filter: ExplorerFilter) {
 /** A pattern as typed in the filter's field: its spaces and quotes off. Empty: no filter. */
 export function filterPattern (text: string) {
   return text.trim().replace(/^["']+|["']+$/g, '').trim()
+}
+
+/**
+ * What a pattern with `/` or `\` before or after it (`videos/`, `/videos`, `\videos`, `videos\`) looks for:
+ * the folders by that name, as find_files.py's folder_name. Undefined for one that looks for files; a disk
+ * (`C:\`, `mac:/`) or a path (`a/b`) is not one.
+ */
+export function folderPattern (text: string) {
+  const pattern = filterPattern(text)
+  if (!/^[\\/]|[\\/]$/.test(pattern)) return undefined
+  const name = pattern.replace(/^[\\/]+|[\\/]+$/g, '').trim()
+  if (!name || name === '.' || name === '..' || name === '~' || /[\\/:]/.test(name)) return undefined
+  return name
 }
 
 /**
@@ -3572,9 +3600,14 @@ export function filterMatches (pattern: string, name: string) {
   return at === glob.length
 }
 
-/** The explorer after a file was pasted to `path`: with a filter on, it shows in the filter's tree when its name matches. */
-export function filterAdded (state: Explorer, path: string): Explorer {
-  if (!state.filter || !filterMatches(state.filter.pattern, path.split('/').pop() ?? path)) return state
+/**
+ * The explorer after a file (or a folder, `kind`) was pasted to `path`: with a filter on, it shows in the
+ * filter's tree when its name matches; a folder only in a filter of folders, a file only in one of files.
+ */
+export function filterAdded (state: Explorer, path: string, kind: 'file' | 'dir' = 'file'): Explorer {
+  if (!state.filter) return state
+  const looked = folderPattern(state.filter.pattern)
+  if (kind !== (looked === undefined ? 'file' : 'dir') || !filterMatches(looked ?? state.filter.pattern, path.split('/').pop() ?? path)) return state
   const key = pathKey(path, state.caseless)
   if (state.filter.paths.some(one => pathKey(one, state.caseless) === key)) return state
   return { ...state, filter: { ...state.filter, paths: [...state.filter.paths, path] } }
@@ -3894,8 +3927,8 @@ async function pasteInto ($: EngineInterface, path: string) {
   await update($, explorer, now => {
     const next = { ...now, listed: { ...now.listed, ...Object.fromEntries(reread) }, open: now.open.includes(key(folder)) ? now.open : [...now.open, key(folder)] }
     const placed = isMoved ? filterMoved({ ...next, clip: undefined, clipKind: undefined }, clip, target) : next
-    // With a filter on, a file pasted shows in its tree when its name matches.
-    return kind === 'file' ? filterAdded(placed, target) : placed
+    // With a filter on, what was pasted shows in its tree when its name matches.
+    return filterAdded(placed, target, kind)
   })
 }
 
@@ -4240,7 +4273,8 @@ async function focusField ($: EngineInterface) {
  * separator, or it is a disk (`D:`, `mac:`). A pattern matches names, which hold neither.
  */
 export function isPathText (text: string) {
-  return pastedPath(text).includes('/')
+  // One name with `/` or `\` before or after it filters folders: `/videos` is not a path, on the Mac too.
+  return folderPattern(text) === undefined && pastedPath(text).includes('/')
 }
 
 /** The field's Enter: a path is gone to, anything else filters the disk shown. */
@@ -4428,7 +4462,12 @@ async function toggleTreeFolder ($: EngineInterface, path: string) {
   await forgetFound($)
   const state = await read($, explorer)
   const key = pathKey(path, state.caseless)
-  // In a filter's tree every folder is open: a press closes it, and another opens it again.
+  // In a filter's tree every folder is open: a press closes it, and another opens it again. A folder a filter of
+  // folders found is gone to instead, in the whole tree, where what it holds shows.
+  if (state.filter && folderPattern(state.filter.pattern) !== undefined && state.filter.paths.some(one => pathKey(one, state.caseless) === key)) {
+    await goToPath($, path)
+    return
+  }
   if (state.filter) {
     await update($, explorer, now => now.filter
       ? { ...now, filter: { ...now.filter, closed: now.filter.closed.includes(key) ? now.filter.closed.filter(one => one !== key) : [...now.filter.closed, key] } }
@@ -4585,12 +4624,14 @@ function treeLine (row: TreeRow, state: Explorer, flashed: string, width: number
   }
   const isFolder = row.kind === 'dir'
   const cut = cutCells(isFolder ? `${indent}${row.isOpen ? '▾' : '▸'} ${row.name}${row.isHere ? ' ●' : ''}` : `${indent}  ${row.name}`, width)
-  // What the filter's pattern matched of a file's name, from where the name starts in its row; none past where it is cut.
+  // What the filter's pattern matched of a file's name (a folder's, in a filter of folders), from where the name
+  // starts in its row; none past where it is cut.
   const nameAt = indent.length + 2
   const shown = cut.length < nameAt + row.name.length ? cut.length - 1 : cut.length
-  const marks = isFolder || !state.filter
+  const looked = state.filter ? folderPattern(state.filter.pattern) : undefined
+  const marks = !state.filter || isFolder !== (looked !== undefined)
     ? []
-    : matchSpans(state.filter.pattern, row.name).map(([start, end]): [number, number] => [start + nameAt, Math.min(end + nameAt, shown)]).filter(([start, end]) => start < end)
+    : matchSpans(looked ?? state.filter.pattern, row.name).map(([start, end]): [number, number] => [start + nameAt, Math.min(end + nameAt, shown)]).filter(([start, end]) => start < end)
   const mark = flashed === `speedy:explorer-view:${row.path}`
     ? FLASH_COLOR
     : row.isFound || (state.viewed !== undefined && state.viewed === pathKey(row.path, state.caseless)) ? EXPLORER_VIEWABLE_COLOR : undefined
@@ -5032,10 +5073,10 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'clear', key: 'speedy:clear', footer: ' 🗑️ ', panel: ' 🗑️ borrar ', color: '#adb5bd', tip: 'borrar el prompt' },
     { group: 'narrator', key: 'speedy:switch', footer: ` ${enabled ? '🔊' : '🔇'} `, panel: enabled ? ' 🔊 narrador ' : ' 🔇 narrador apagado ', color: enabled ? '#51cf66' : '#868e96', tip: enabled ? 'apagar el narrador' : 'encender el narrador' },
     { group: 'narrator', key: 'speedy:play', footer: ` ${play[0]} `, panel: ` ${play[0]} Repetir Audio `, color: canPlay ? play[1] : DISABLED, tip: now === 'playing' ? 'pausar' : 'Repetir Audio' },
-    { group: 'narrator', key: 'speedy:clip', footer: ' 📎 ', panel: ' 📎 audios y selección ', color: '#ffd43b', tip: 'audios y selección' },
+    { group: 'narrator', key: 'speedy:clip', footer: ' 📎 ', panel: ' 📎 Historial de Audios ', color: '#ffd43b', tip: 'Historial de Audios' },
     { group: 'mic', key: 'speedy:mic', footer: ` ${MIC_GLYPHS[listen]}`, panel: listen === 'off' ? ` ${MIC_GLYPHS.off} dictar ` : ` ${MIC_GLYPHS[listen]} dictando `, color: MIC_COLORS[listen], tip: listen === 'off' ? 'dictar' : 'dejar de dictar' },
     { group: 'mic', key: 'speedy:mics', footer: dropArrow, panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
-    { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 recargar ', color: '#adb5bd', tip: 'recargar' },
+    { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 Recargar Plugins ', color: '#adb5bd', tip: 'Recargar Plugins' },
     { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ Compactar Chat ', color: '#ff6b6b', tip: 'Compactar Chat' },
     { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }
   ]
@@ -6509,7 +6550,9 @@ export const register: Register = on => {
       const inUse = shown === 'models'
         ? [modelLabel((await read($, modelNow)) || (await $.session.model().catch(() => ''))), await read($, effort)].filter(Boolean).join(' · ')
         : ''
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'mic' ? 'Micrófono para dictar' : shown === 'models' ? `Modelo de Claude (${inUse})` : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Audios' : shown === 'socials' ? 'Redes sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de permisos' : shown === 'texts' ? '📥 Historial De Textos' : shown === 'copied' ? '🖼️ Historial De Imágenes' : 'Configuración'} `
+      // Each menu's title as its control's label reads.
+      // The voice's and the model's carry what is in use, written as it is.
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'models' ? `Modelo de Claude (${inUse})` : labelCase(shown === 'mic' ? 'Micrófono' : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Historial de Audios' : shown === 'socials' ? 'Redes Sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de Permisos' : shown === 'texts' ? '📥 Historial de Textos' : shown === 'copied' ? '🖼️ Historial de Imágenes' : 'Configuración')} `
       const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the

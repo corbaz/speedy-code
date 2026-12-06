@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -777,7 +777,7 @@ test('the 📎 menu with no narration kept says so, and clear is always there', 
   // The selection's row plays with ▶, as the narrations kept do; 📎 is in the title.
   expect((await band.find({ type: 'Text', in: 'speedy:clip-read' }))?.text).toBe(' ▶ ')
   expect((await band.find({ type: 'Text', in: 'speedy:clip-name:read' }))?.text).toBe(' leer selección')
-  expect(await band.find({ type: 'Text', text: / 📎 Audios / })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: / 📎 Historial de Audios / })).toBeDefined()
   await band.unmount()
   await ui.unmount()
 })
@@ -1039,7 +1039,7 @@ test('the 📎 menu reads from three rows: leer selección, leer portapapeles, r
   expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
   expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
   expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
-  for (const tip of [' Lee Todo Lo Marcado ', ' Lee Todo Lo Último Copiado ', ' Lo Resume En Pocas Oraciones ']) {
+  for (const tip of [' Lee Todo lo Marcado ', ' Lee Todo lo Último Copiado ', ' Lo Resume en Pocas Oraciones ']) {
     expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(true)
   }
   await band.unmount()
@@ -1056,7 +1056,7 @@ test('the 📎 menu reads from three rows: leer selección, leer portapapeles, r
   expect([await text('speedy:clip-read'), await text('speedy:clip-name:read')]).toEqual([' ▶ ', ' leer selección'])
   expect([await text('speedy:clip-read-clipboard'), await text('speedy:clip-name:read-clipboard')]).toEqual([' ▶ ', ' leer portapapeles'])
   expect([await text('speedy:clip-read-summary'), await text('speedy:clip-name:read-summary')]).toEqual([' ✦ ', ' resumir selección'])
-  for (const tip of [' Lee Todo Lo Marcado ', ' Lee Todo Lo Último Copiado ', ' Lo Resume En Pocas Oraciones ']) {
+  for (const tip of [' Lee Todo lo Marcado ', ' Lee Todo lo Último Copiado ', ' Lo Resume en Pocas Oraciones ']) {
     expect(Boolean(await band.find({ type: 'Text', text: tip }))).toBe(false)
   }
   await band.unmount()
@@ -1351,7 +1351,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     expect((await ui.find({ type: 'Text', in: 'speedy:texts' }))?.text).toBe('▾ ')
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 📥 Historial de Textos / })).toBeDefined()
     // In a grid: the numbers in two digits, when and how many lines before the text, every text as wide (padded).
     expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: '02' })).toBeDefined()
@@ -1366,7 +1366,7 @@ test('▾ beside 📥 lists the texts copied, newest first; a press pastes one a
     expect(filled).toEqual([{ text: 'git status\ngit log', mode: 'insert' }])
     await band.unmount()
     const after = await $.ui.mount(BAND)
-    expect(await after.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeUndefined()
+    expect(await after.find({ type: 'Text', text: / 📥 Historial de Textos / })).toBeUndefined()
     await after.unmount()
     await ui.unmount()
   } finally {
@@ -1426,7 +1426,7 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
     expect(w.pressed).toEqual(['image C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png'])
     // The popup takes the menu's place: none opens above the prompt.
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 🖼️ Historial De Imágenes / })).toBeUndefined()
+    expect(await band.find({ type: 'Text', text: / 🖼️ Historial de Imágenes / })).toBeUndefined()
     await band.unmount()
     await ui.unmount()
   } finally {
@@ -1487,7 +1487,7 @@ test('where the popup does not come up (a Mac with no pywebview) ▾ beside 🖼
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 🖼️ Historial De Imágenes / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 🖼️ Historial de Imágenes / })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 10:20' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: ' · 08:00' })).toBeDefined()
     expect(await band.find({ type: 'Text', text: '01' })).toBeDefined()
@@ -1834,7 +1834,7 @@ test('however wide the terminal, the menus show framed above the prompt, never i
   await band.unmount()
   await ui.post({ isClicked: true }, { in: 'speedy:mics' })
   const micBand = await $.ui.mount(BAND)
-  expect((await micBand.find({ type: 'Text', text: /Micrófono para dictar/ }))?.text).toBe(' Micrófono para dictar ')
+  expect((await micBand.find({ type: 'Text', text: /Micrófono / }))?.text).toBe(' Micrófono ')
   await micBand.unmount()
   // The explorer alone, open as the session starts.
   expect(opened.filter(id => id !== 'speedy-code-explorer')).toEqual([])
@@ -2185,7 +2185,7 @@ test('the networks get one footer control, whose menu lists the accounts with a 
   expect((await ui.find({ type: 'Text', in: 'speedy:socials' }))?.text).toBe(' Redes ▾ ')
   await ui.post({ isClicked: true }, { in: 'speedy:socials' })
   const band = await $.ui.mount(BAND)
-  expect((await band.find({ type: 'Text', text: /Redes sociales/ }))?.text).toBe(' Redes sociales ')
+  expect((await band.find({ type: 'Text', text: /Redes Sociales/ }))?.text).toBe(' Redes Sociales ')
   expect((await band.find({ type: 'Text', text: /octocat/ }))?.text).toBe(' GH  GitHub     octocat')
   expect(await band.find({ key: 'social-open:x' })).toBeUndefined()
   await band.press({ key: 'social-open:github' })
@@ -2205,7 +2205,7 @@ test('the gear opens the settings, where a user name typed is kept', { timeoutMs
   await ui.post({ isClicked: true }, { in: 'speedy:settings' })
   const band = await $.ui.mount(BAND)
   expect((await band.find({ type: 'Text', text: /Configuración/ }))?.text).toBe(' Configuración ')
-  expect((await band.find({ type: 'Text', in: 'speedy:chosen:settings:socials' }))?.text).toBe(' ▸ Redes sociales ')
+  expect((await band.find({ type: 'Text', in: 'speedy:chosen:settings:socials' }))?.text).toBe(' ▸ Redes Sociales ')
   // A click on the user name makes it a field, keyed by the opening: this is the first.
   await band.press({ key: 'edit:github' })
   await band.unmount()
@@ -2327,7 +2327,7 @@ test('the accounts go in pages when they do not fit the band, and the page with 
 test('the icon that opens a menu closes it when clicked again, for the voices, the microphones and the settings', { timeoutMs: 30000 }, async ($, on) => {
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
   await w.clock.advance(200)
-  for (const [icon, title] of [['speedy:voice', /Voz:/], ['speedy:mics', /Micrófono para dictar/], ['speedy:settings', /Configuración/]] as const) {
+  for (const [icon, title] of [['speedy:voice', /Voz:/], ['speedy:mics', /^ Micrófono $/], ['speedy:settings', /Configuración/]] as const) {
     await ui.post({ isClicked: true }, { in: icon })
     const open = await $.ui.mount(BAND)
     expect(await open.find({ type: 'Text', text: title })).toBeDefined()
@@ -2575,7 +2575,7 @@ test('a narrow footer keeps the tools, the model, the voice and ✕, and ⋯ ope
   // /compact beside the context.
   expect((await band.find({ type: 'Text', in: 'speedy:compact' }))?.text).toBe(' 🗜️ ')
   // The hidden controls carry their names in the panel, in columns by what they are for.
-  expect((await band.find({ type: 'Text', in: 'speedy:reload' }))?.text).toBe(' 🔄 Recargar ')
+  expect((await band.find({ type: 'Text', in: 'speedy:reload' }))?.text).toBe(' 🔄 Recargar Plugins ')
   for (const heading of ['VOZ', 'DICTADO', 'SESIÓN']) expect((await band.find({ type: 'Text', text: new RegExp(`^${heading}$`) }))?.text).toBe(heading)
   await band.unmount()
   await narrow.post({ isClicked: true }, { in: 'speedy:more' })
@@ -2905,7 +2905,7 @@ test('nerdText: an emoji gives way to its Nerd Fonts glyph and the label keeps i
   for (const label of [' ⏸︎ ', ' ✔ ', ' ⏳ ']) expect(cells(nerdText(label))).toBe(cells(label) + 1)
 })
 
-test('⚙ → Barra de estado → a size and a family set the font of the terminal by terminal_font.py, and the row says both', { timeoutMs: 30000 }, async ($, on) => {
+test('⚙ → Barra de Estado → a size and a family set the font of the terminal by terminal_font.py, and the row says both', { timeoutMs: 30000 }, async ($, on) => {
   const store: Record<string, unknown> = { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }
   const { w, ui } = await footerSession($, on, store)
   await ui.post({ isClicked: true }, { in: 'speedy:settings' })
@@ -2928,7 +2928,7 @@ test('⚙ → Barra de estado → a size and a family set the font of the termin
   await ui.unmount()
 })
 
-test('⚙ → Barra de estado → Usar Nerd Fonts draws the footer with glyphs, keeps the choice, and switches back', { timeoutMs: 30000 }, async ($, on) => {
+test('⚙ → Barra de Estado → Usar Nerd Fonts draws the footer with glyphs, keeps the choice, and switches back', { timeoutMs: 30000 }, async ($, on) => {
   const store: Record<string, unknown> = { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }
   const { w, ui } = await footerSession($, on, store)
   const label = async (view: { find: typeof ui.find }, key: string) => (await view.find({ type: 'Text', in: key }))?.text
@@ -2959,7 +2959,7 @@ test('⚙ → Barra de estado → Usar Nerd Fonts draws the footer with glyphs, 
   await back.unmount()
 })
 
-test('⚙ → Barra de estado → Ver labels: each control’s name shows above it while the pointer is on it; the switch hides them, and the choice is kept', { timeoutMs: 30000 }, async ($, on) => {
+test('⚙ → Barra de Estado → Ver labels: each control’s name shows above it while the pointer is on it; the switch hides them, and the choice is kept', { timeoutMs: 30000 }, async ($, on) => {
   const store: Record<string, unknown> = { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }
   const { w, ui } = await footerSession($, on, store)
   // The name waits hidden above the control, and the pointer on the control reveals it: one hover group.
@@ -2978,7 +2978,7 @@ test('⚙ → Barra de estado → Ver labels: each control’s name shows above 
     scope: 'tip:speedy:copy',
     text: ' Copiar Selección '
   })
-  expect((await tip(ui, 'speedy:paste'))?.text).toBe(' Pegar Del Portapapeles ')
+  expect((await tip(ui, 'speedy:paste'))?.text).toBe(' Pegar del Portapapeles ')
   expect((await tip(ui, 'speedy:image'))?.text).toBe(' Pegar Imagen ')
   expect((await tip(ui, 'speedy:settings'))?.text).toBe(' Configuración ')
   expect((await tip(ui, 'speedy:exit'))?.text).toBe(' Salir ')
@@ -3058,7 +3058,7 @@ test('the footer names the permission mode in force; its menu explains each one,
   expect((await ui.find({ type: 'Text', in: 'speedy:mode' }))?.text).toBe(' YOLO ▾ ')
   await ui.post({ isClicked: true }, { in: 'speedy:mode' })
   const band = await $.ui.mount(BAND)
-  expect((await band.find({ type: 'Text', text: /Modo de permisos/ }))?.text).toBe(' Modo de permisos ')
+  expect((await band.find({ type: 'Text', text: /Modo de Permisos/ }))?.text).toBe(' Modo de Permisos ')
   // The mode with no questions is named YOLO alone, in the menu and in its note.
   expect(await band.find({ type: 'Text', text: /Sin permisos/ })).toBeUndefined()
   expect(await band.find({ type: 'Text', text: /Auto y YOLO solo están/ })).toBeDefined()
@@ -3342,14 +3342,14 @@ test('🧹, left of ×, closes every popup and panel the mod has open but the ex
     expect(SHOT.open).toBe(before + 1)
     await ui.post({ isClicked: true }, { in: 'speedy:texts' })
     const band = await $.ui.mount(BAND)
-    expect(await band.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: / 📥 Historial de Textos / })).toBeDefined()
     await band.unmount()
     await ui.post({ isClicked: true }, { in: 'speedy:closeall' })
     await w.clock.advance(300)
     expect(SHOT.open).toBe(before)
     expect(panes).toEqual(['speedy-code-explorer'])
     const after = await $.ui.mount(BAND)
-    expect(await after.find({ type: 'Text', text: / 📥 Historial De Textos / })).toBeUndefined()
+    expect(await after.find({ type: 'Text', text: / 📥 Historial de Textos / })).toBeUndefined()
     await after.unmount()
     await ui.unmount()
   } finally {
@@ -3614,7 +3614,7 @@ async function typeField (ui: { find: (query: { type?: string }) => Promise<{ ke
 }
 
 /** The name of a header control, hidden until the pointer is on it (⚙ → Ver labels). */
-const HEADER_TIP = /^ (Colapsar|Abrir Con Explorer|Abrir Con Finder|Buscar|Pausar|Seguir|Limpiar Filtro) $/
+const HEADER_TIP = /^ (Colapsar|Abrir con Explorer|Abrir con Finder|Buscar|Pausar|Seguir|Limpiar Filtro) $/
 
 /** What the tree's Client is given to draw: its rows, its menus. */
 async function treeProps (ui: Finds) {
@@ -4396,7 +4396,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // alone, its name hidden until the pointer is on it.
   expect((await tree.find({ key: 'speedy:explorer-unfilter:' }))?.props?.props).toMatchObject({ label: ' × ', color: '#ff6b6b' })
   expect((await tree.find({ key: 'speedy:explorer-pause:' }))?.props?.props).toMatchObject({ label: ' ‖ ', color: '#868e96' })
-  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' Colapsar ', ' Abrir Con Explorer ', ' Pausar ', ' Limpiar Filtro ', ' Buscar '])
+  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' Colapsar ', ' Abrir con Explorer ', ' Pausar ', ' Limpiar Filtro ', ' Buscar '])
   // A folder of a filter's tree closes with a press, and opens with another.
   await toggle(tree, 'C:/Users/test')
   expect(await filtered()).toContain('    ▸ test')
@@ -4710,6 +4710,26 @@ test('matchSpans: what of a name a filter’s pattern matched, for the tree to m
   expect(matchSpans(' (v2).txt ', 'informe (v2).txt')).toEqual([[8, 16]])
   // A name the pattern does not match has nothing marked; nor has any name with an empty pattern, or with * alone.
   expect([matchSpans('*.pdf', 'informe.txt'), matchSpans('', 'informe.txt'), matchSpans('*', 'informe.txt')]).toEqual([[], [], []])
+})
+
+test('a pattern with / or \\ before or after it, \\videos, videos\\, /videos or videos/, filters the folders by that name: it is no path to go to', () => {
+  for (const text of ['\\videos', 'videos\\', '/videos', 'videos/', ' videos/ ', '"videos/"']) {
+    expect(folderPattern(text)).toBe('videos')
+    expect(isPathText(text)).toBe(false)
+  }
+  expect(['videos', '*.mp4', 'C:\\', '/', 'mac:/', 'a/b', '/Users/ana', '~/', '../'].map(folderPattern)).toEqual(Array(9).fill(undefined))
+  const state = { drives: ['/'], drive: '/', open: [], listed: {}, here: '/Users/ana', caseless: false, top: 0 }
+  const filter = { pattern: 'videos/', paths: ['/Users/ana/Videos', '/Users/ana/Videos/videos viejos', '/srv/videos'], seen: 40, isBusy: false, isCut: false, closed: [] as string[] }
+  const texts = (rows: ReturnType<typeof filterRows>) => rows.map(row => `${'  '.repeat(row.depth)}${row.kind === 'dir' ? (row.isOpen ? '▾ ' : '▸ ') : ''}${row.name}${row.isHere ? ' ●' : ''}`)
+  // The folders found, under the folders down to each; one that holds no other found shows closed.
+  expect(texts(filterRows(state, filter))).toEqual(['▾ /', '  ▾ srv', '    ▸ videos', '  ▾ Users', '    ▾ ana ●', '      ▾ Videos', '        ▸ videos viejos'])
+  expect(texts(filterRows(state, { ...filter, paths: [] }))).toEqual(['▾ /', '  (ninguna carpeta coincide)'])
+  expect(filterNote(filter)).toBe(' videos/: 3 carpetas ')
+  expect(filterNote({ ...filter, paths: ['/srv/videos'] })).toBe(' videos/: 1 carpeta ')
+  // A folder pasted shows when its name matches; a file never does, nor a folder in a filter of files.
+  expect(filterAdded({ ...state, filter }, '/tmp/mis videos', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/mis videos'])
+  expect(filterAdded({ ...state, filter }, '/tmp/videos.mp4').filter?.paths).toEqual(filter.paths)
+  expect(filterAdded({ ...state, filter: { ...filter, pattern: '*.mp4' } }, '/tmp/clips.mp4', 'dir').filter?.paths).toEqual(filter.paths)
 })
 
 test('isPathText and crumbsOf: the explorer’s one field tells a path from a pattern; the path’s row fits its folders to its width', () => {
