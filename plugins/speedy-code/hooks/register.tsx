@@ -2195,8 +2195,10 @@ const capturePopups = new Set<AbortController>()
  * `was`. One of another kind it does not show: it is told to `onNext`, with this popup, for a popup of that
  * kind to show it. With `replacing`, this popup is that one shown by another: the one before stays up until
  * this one is (and is closed then, or when this one ends without ever being up), so nothing blinks between.
+ * With `among`, the names in its folder the arrows go to (SPEEDY_AMONG): a filter's files found there, not
+ * all the folder holds.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[]) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2223,7 +2225,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}), ...(onViewing && among ? { SPEEDY_AMONG: toBase64Utf8(among.join('\n')) } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -3547,9 +3549,9 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
   const root = make(state.drive)
   const disk = pathKey(state.drive, state.caseless)
   // A filter of folders finds folders alone, whether or not their paths end in `/`.
-  const looked = folderPattern(filter.pattern)
+  const isFolders = findsFoldersOnly(filter.pattern)
   for (const found of filter.paths) {
-    const isDir = looked !== undefined || found.endsWith('/')
+    const isDir = isFolders || found.endsWith('/')
     const path = found.endsWith('/') ? found.slice(0, -1) : found
     if (!isUnder(pathKey(path, state.caseless), disk)) continue
     const names = path.slice(state.drive.length).split('/').filter(Boolean)
@@ -3588,7 +3590,7 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
   const label = /^[A-Za-z]:\/$/.test(state.drive) ? `${driveLabel(state.drive)}\\` : state.drive
   walk(root, label, 0)
   const note = (name: string) => rows.push({ path: `${state.drive}#${name}`, name, depth: 1, kind: 'note', isOpen: false, isHere: false })
-  if (rows.length === 1) note(filter.isBusy ? 'buscando…' : looked === undefined ? '(nada coincide)' : '(ninguna carpeta coincide)')
+  if (rows.length === 1) note(filter.isBusy ? 'buscando…' : !isFolders ? '(nada coincide)' : '(ninguna carpeta coincide)')
   else if (filter.isCut) note(`… hay más: son los primeros ${filter.paths.length}`)
   return rows
 }
@@ -3598,7 +3600,7 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
  * finds folders too, by their names), and the entries seen while it searches.
  */
 export function filterNote (filter: ExplorerFilter) {
-  const isFolders = folderPattern(filter.pattern) !== undefined
+  const isFolders = findsFoldersOnly(filter.pattern)
   const folders = filter.paths.filter(path => isFolders || path.endsWith('/')).length
   const files = filter.paths.length - folders
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -3721,15 +3723,64 @@ export function filterMatches (pattern: string, name: string) {
 }
 
 /**
+ * A filter's pattern as its parts, as find_files.py's terms: `||` parts the patterns either of which may match,
+ * `&&` those all of which must, `&&` first, as in a shell. `boca && *.videos || gol`: [[boca, *.videos], [gol]].
+ * A pattern with neither is one part; each part loses its spaces and quotes, and an empty one is none.
+ */
+export function filterTerms (pattern: string): string[][] {
+  return pattern.split('||').map(part => part.split('&&').map(filterPattern).filter(Boolean)).filter(group => group.length > 0)
+}
+
+/** Whether what was typed in the field joins patterns with `&&` or `||`. */
+export const isFilterExpression = (text: string) => /&&|\|\|/.test(text)
+
+/** Whether one part of a filter's pattern matches a name: a folder's (`videos/`) folders alone, a kind's (`*.videos`) files alone, any other both. */
+function termMatches (term: string, name: string, isDir: boolean) {
+  const folder = folderPattern(term)
+  if (folder !== undefined) return isDir && filterMatches(folder, name)
+  if (kindTypes(term)) return !isDir && filterMatches(term, name)
+  return filterMatches(term, name)
+}
+
+/** Whether a file's or a folder's name matches a filter's whole pattern: all the `&&` parts of one of its `||` parts. */
+export function patternMatches (pattern: string, name: string, isDir: boolean) {
+  return filterTerms(pattern).some(group => group.every(term => termMatches(term, name, isDir)))
+}
+
+/** Whether a filter's pattern finds folders alone: each of its `||` parts has a folder's (`videos/`). */
+export function findsFoldersOnly (pattern: string) {
+  const groups = filterTerms(pattern)
+  return groups.length > 0 && groups.every(group => group.some(term => folderPattern(term) !== undefined))
+}
+
+/**
+ * What of a name a filter's whole pattern matched, for the tree to mark: what each part of the `||` parts
+ * that match it matched, in order, those that touch made one.
+ */
+export function patternSpans (pattern: string, name: string, isDir: boolean): Array<[number, number]> {
+  const spans = filterTerms(pattern)
+    .filter(group => group.every(term => termMatches(term, name, isDir)))
+    .flat()
+    .flatMap(term => matchSpans(folderPattern(term) ?? term, name))
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const joined: Array<[number, number]> = []
+  for (const [start, end] of spans) {
+    const last = joined.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else joined.push([start, end])
+  }
+  return joined
+}
+
+/**
  * The explorer after a file (or a folder, `kind`) was pasted to `path`: with a filter on, it shows in the
  * filter's tree when its name matches; a folder (said with `/` at its end) in either filter, a file only in
  * one of files.
  */
 export function filterAdded (state: Explorer, path: string, kind: 'file' | 'dir' = 'file'): Explorer {
   if (!state.filter) return state
-  const looked = folderPattern(state.filter.pattern)
-  // A pattern of a kind (`*.videos`) finds files alone.
-  if ((kind === 'file' && looked !== undefined) || (kind === 'dir' && kindTypes(state.filter.pattern)) || !filterMatches(looked ?? state.filter.pattern, path.split('/').pop() ?? path)) return state
+  // A pattern of a kind (`*.videos`) finds files alone, one of folders (`videos/`) folders alone.
+  if (!patternMatches(state.filter.pattern, path.split('/').pop() ?? path, kind === 'dir')) return state
   const found = kind === 'dir' ? `${path}/` : path
   const key = pathKey(found, state.caseless)
   if (state.filter.paths.some(one => pathKey(one, state.caseless) === key)) return state
@@ -4334,16 +4385,27 @@ async function viewTreeFile ($: EngineInterface, path: string) {
         return { ...moved, listed: { ...moved.listed, [pathKey(folderOf(file), now.caseless)]: listed }, viewed: pathKey(file, now.caseless) }
       }), () => undefined)
     }
+    // A file a filter found has arrows to the others it found in its folder, not to all the folder holds: the
+    // filter's files there as they are when each popup opens. A file of a folder opened by hand has all of them.
+    const pressed = await read($, explorer)
+    const isFound = pressed.filter?.paths.some(one => pathKey(one, pressed.caseless) === pathKey(path, pressed.caseless)) === true
+    const amongOf = async (shown: string) => {
+      const now = await read($, explorer)
+      if (!isFound || !now.filter) return undefined
+      const folder = pathKey(folderOf(shown), now.caseless)
+      return now.filter.paths.filter(one => !one.endsWith('/') && pathKey(folderOf(one), now.caseless) === folder).map(one => one.slice(one.lastIndexOf('/') + 1))
+    }
     // An arrow to a file of another kind: a popup of that kind shows it, in place of the one before, which
     // closes once it is up. The tree's mark goes to it at once. The press is over when the last popup is.
     const popups: Array<Promise<void>> = []
-    const show = (shown: string, onShown: () => void, replacing?: AbortController) => {
+    const show = async (shown: string, onShown: () => void, replacing?: AbortController) => {
+      const among = onViewing ? await amongOf(shown) : undefined
       popups.push(runViewer($, 'view_file.ps1', shown, '', onShown, '', onViewing, onViewing && ((next, popup) => {
         onViewing(next)
-        show(next, () => undefined, popup)
-      }), replacing))
+        void show(next, () => undefined, popup)
+      }), replacing, among))
     }
-    if (file) show(file, () => { void isOver(true) })
+    if (file) await show(file, () => { void isOver(true) })
     for (let at = 0; at < popups.length; at++) await popups[at]
   } finally {
     await isOver(false).catch(() => undefined)
@@ -4453,9 +4515,26 @@ export const FIELD_HINT = 'filtrar *.pdf o pegar una ruta'
 const EXPLORER_FIELD_MARK = 'speedy:explorer-field-mark'
 /** ⏎ after the field's text, a control: pressed, what the field holds is searched for. */
 const EXPLORER_SEARCH = 'speedy:explorer-search:'
+/** && and || after ⏎, controls: pressed, each goes at the end of the field's text. */
+const EXPLORER_AND = 'speedy:explorer-and:'
+const EXPLORER_OR = 'speedy:explorer-or:'
+/** The color of && and ||: they join patterns, they search for nothing. */
+const EXPLORER_JOIN_COLOR = '#a5d8ff'
 
-/** The field's key as it is drawn now: a new one each time the field is emptied. */
-const explorerFieldKey = (state: Explorer) => `explorer-field:${state.cleared ?? 0}`
+/**
+ * The times && or || put text in the field: each draws a new field with that text, whose cursor stands at its
+ * end, where the next pattern is typed. A field drawn with another text keeps its cursor where it was.
+ */
+let fieldTurn = 0
+
+/**
+ * While && or || changes the field: its text is drawn alone, with no field, for a moment, so the field drawn
+ * after it is a new one, its cursor at the end of its text, and not the one before with its cursor where it was.
+ */
+let isFieldParked = false
+
+/** The field's key as it is drawn now: a new one each time the field is emptied, or && or || put text in it. */
+const explorerFieldKey = (state: Explorer) => `explorer-field:${state.cleared ?? 0}${fieldTurn > 0 ? `:${fieldTurn}` : ''}`
 
 /**
  * What is typed in the field, and the field it was typed in: ⏎ stands right after it, and searches for it as
@@ -4465,6 +4544,41 @@ let fieldTyped: { key: string; text: string } | undefined
 
 /** The field's text as it stands: what was typed in it, or else the pattern of the filter it shows. */
 const fieldText = (state: Explorer) => fieldTyped?.key === explorerFieldKey(state) ? fieldTyped.text : state.filter?.pattern ?? ''
+
+/** How long a new field is given to be drawn before it takes the keys. */
+const FIELD_DRAWN_MS = 120
+
+/** What && or || put in the field, drawn as its text until a filter is searched for. */
+let fieldSet: { key: string; text: string } | undefined
+
+/** The text the field is drawn with: what && or || put in it, or else the pattern of the filter it shows. */
+const fieldValue = (state: Explorer) => fieldSet?.key === explorerFieldKey(state) ? fieldSet.text : state.filter?.pattern ?? ''
+
+/**
+ * What the field's text is with `&&` or `||` at its end, a space at each side, for the next pattern to be
+ * typed after it: one at its end already is changed for this one. An empty field takes none.
+ */
+export function joinedField (text: string, operator: '&&' | '||') {
+  const before = text.replace(/\s*(&&|\|\|)\s*$/, '').trimEnd()
+  return before ? `${before} ${operator} ` : text
+}
+
+/** && or || beside ⏎: it goes at the end of what the field holds, and the field takes the keys, for the next pattern. */
+async function joinField ($: EngineInterface, operator: '&&' | '||') {
+  const state = await read($, explorer)
+  const text = joinedField(fieldText(state), operator)
+  fieldTurn += 1
+  const key = explorerFieldKey(state)
+  fieldTyped = fieldSet = { key, text }
+  isFieldParked = true
+  $.ui.invalidate('ui.render')
+  await $.clock.sleep(FIELD_DRAWN_MS)
+  isFieldParked = false
+  $.ui.invalidate('ui.render')
+  // The new field is drawn before it is given the keys.
+  await $.clock.sleep(FIELD_DRAWN_MS)
+  await focusField($)
+}
 
 /**
  * The field takes the keys, for a press on its magnifier. A press on the field itself gives them by the
@@ -4488,7 +4602,8 @@ async function focusField ($: EngineInterface) {
  */
 export function isPathText (text: string) {
   // One name with `/` or `\` before or after it filters folders: `/videos` is not a path, on the Mac too.
-  return folderPattern(text) === undefined && pastedPath(text).includes('/')
+  // Patterns joined by `&&` or `||` are no path either.
+  return !isFilterExpression(text) && folderPattern(text) === undefined && pastedPath(text).includes('/')
 }
 
 /** The field's Enter: a path is gone to, anything else filters the disk shown. */
@@ -4576,6 +4691,8 @@ async function filterExplorer ($: EngineInterface, text: string) {
   filtering?.abort()
   const controller = new AbortController()
   filtering = controller
+  // What && or || put in the field gives way to the pattern searched for.
+  fieldSet = undefined
   const { drive, here } = await read($, explorer)
   if (!drive) return
   await update($, explorer, now => ({ ...now, top: 0, found: undefined, filter: { pattern, paths: [], seen: 0, isBusy: true, isCut: false, closed: [] } }))
@@ -4852,10 +4969,9 @@ function treeLine (row: TreeRow, state: Explorer, flashed: string, width: number
   // starts in its row; none past where it is cut.
   const nameAt = indent.length + 2
   const shown = cut.length < nameAt + row.name.length ? cut.length - 1 : cut.length
-  const looked = state.filter ? folderPattern(state.filter.pattern) : undefined
   const marks = !state.filter || !row.isMatch
     ? []
-    : matchSpans(looked ?? state.filter.pattern, row.name).map(([start, end]): [number, number] => [start + nameAt, Math.min(end + nameAt, shown)]).filter(([start, end]) => start < end)
+    : patternSpans(state.filter.pattern, row.name, isFolder).map(([start, end]): [number, number] => [start + nameAt, Math.min(end + nameAt, shown)]).filter(([start, end]) => start < end)
   const mark = flashed === `speedy:explorer-view:${row.path}`
     ? FLASH_COLOR
     : state.viewed !== undefined && state.viewed === pathKey(row.path, state.caseless)
@@ -4929,8 +5045,11 @@ async function explorerPane ($: EngineInterface, e: Drawn, columns: number, body
   // draws its own ⏎ while the field has the keys: a cell after the text's end, so the cursor's cell stays free,
   // and over the engine's mark, which a press does not reach. Never past the field's end.
   const searchLabel = ' ⏎ '
+  // After ⏎, && and ||: each puts itself at the end of the field's text, to join another pattern to it.
+  const andLabel = '&& '
+  const orLabel = '|| '
   const fieldWidth = Math.max(4, width - cells(fieldMark) - (state.filter ? cells(pauseLabel) + cells(unfilterLabel) : 0))
-  const searchAt = cells(fieldMark) + Math.max(0, Math.min(cells(fieldText(state) || FIELD_HINT) + 1, fieldWidth - cells(searchLabel)))
+  const searchAt = cells(fieldMark) + Math.max(0, Math.min(cells(fieldText(state) || FIELD_HINT) + 1, fieldWidth - cells(searchLabel) - cells(andLabel) - cells(orLabel)))
   const pauseColor = state.filter?.isPaused ? FLASH_COLOR : state.filter?.isBusy ? EXPLORER_VIEWABLE_COLOR : UNFILTER_IDLE_COLOR
   // The tree draws only the rows in its window, so the body never scrolls and the disks stay on top.
   const rows = treeRows(state)
@@ -4998,15 +5117,19 @@ async function explorerPane ($: EngineInterface, e: Drawn, columns: number, body
               : <Text color={EXPLORER_VIEWABLE_COLOR}>{fieldMark}</Text>}
             {/* In a column the field is as wide as its box: a press anywhere on its line gives it the keys, not on its text alone. */}
             <Box flexDirection="column" width={fieldWidth}>
-              <Input
-                key={explorerFieldKey(state)}
-                placeholder={FIELD_HINT}
-                value={state.filter?.pattern ?? ''}
-                // No word beside the engine's own ⏎: the control drawn over it says what Enter does.
-                submitLabel=""
-                onInput={value => { fieldTyped = { key: explorerFieldKey(state), text: value }; $.ui.invalidate('ui.render') }}
-                onSubmit={value => { if (explorerHolds === 0) void submitField($, value) }}
-              />
+              {isFieldParked
+                ? <Text color={EXPLORER_VIEWABLE_COLOR} wrap="truncate-end">{fieldValue(state)}</Text>
+                : (
+                  <Input
+                    key={explorerFieldKey(state)}
+                    placeholder={FIELD_HINT}
+                    value={fieldValue(state)}
+                    // No word beside the engine's own ⏎: the control drawn over it says what Enter does.
+                    submitLabel=""
+                    onInput={value => { fieldTyped = { key: explorerFieldKey(state), text: value }; $.ui.invalidate('ui.render') }}
+                    onSubmit={value => { if (explorerHolds === 0) void submitField($, value) }}
+                  />
+                  )}
             </Box>
             {!state.filter
               ? null
@@ -5021,8 +5144,20 @@ async function explorerPane ($: EngineInterface, e: Drawn, columns: number, body
             {/* ⏎ searches for what the field holds, as Enter does: green for a second, as a press taken. Drawn
                 over the field, right after its text: the one ⏎ of the line. */}
             {Client
-              ? <Box key="explorer-search-at" position="absolute" top={0} left={searchAt}>{headerControl(EXPLORER_SEARCH, searchLabel, flashed === EXPLORER_SEARCH ? FLASH_COLOR : EXPLORER_VIEWABLE_COLOR, 'buscar', -1)}</Box>
-              : <Button key="explorer-search" plain onPress={unlessHeld(() => submitField($, fieldText(state)))}><Text color={EXPLORER_VIEWABLE_COLOR}>{' ⏎ buscar '}</Text></Button>}
+              ? (
+                <Box key="explorer-search-at" position="absolute" top={0} left={searchAt} flexDirection="row">
+                  {headerControl(EXPLORER_SEARCH, searchLabel, flashed === EXPLORER_SEARCH ? FLASH_COLOR : EXPLORER_VIEWABLE_COLOR, 'buscar', -1)}
+                  {headerControl(EXPLORER_AND, andLabel, flashed === EXPLORER_AND ? FLASH_COLOR : EXPLORER_JOIN_COLOR, 'y (&&)', -1)}
+                  {headerControl(EXPLORER_OR, orLabel, flashed === EXPLORER_OR ? FLASH_COLOR : EXPLORER_JOIN_COLOR, 'o (||)', -1)}
+                </Box>
+                )
+              : (
+                <Box key="explorer-search-row" flexDirection="row">
+                  <Button key="explorer-search" plain onPress={unlessHeld(() => submitField($, fieldText(state)))}><Text color={EXPLORER_VIEWABLE_COLOR}>{' ⏎ buscar '}</Text></Button>
+                  <Button key="explorer-and" plain onPress={unlessHeld(() => joinField($, '&&'))}><Text color={EXPLORER_JOIN_COLOR}>{' && '}</Text></Button>
+                  <Button key="explorer-or" plain onPress={unlessHeld(() => joinField($, '||'))}><Text color={EXPLORER_JOIN_COLOR}>{' || '}</Text></Button>
+                </Box>
+                )}
           </Box>
           )
         : null}
@@ -6629,6 +6764,9 @@ export const register: Register = on => {
       else if (kind === 'search') {
         void flashTool($, e.element)
         await submitField($, fieldText(await read($, explorer)))
+      } else if (kind === 'and' || kind === 'or') {
+        void flashTool($, e.element)
+        await joinField($, kind === 'and' ? '&&' : '||')
       } else if (kind === 'system') await openShownFolder($)
       else if (kind === 'pause') await pauseFilter($)
       else if (kind === 'collapse') {

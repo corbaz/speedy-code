@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -3638,7 +3638,7 @@ async function typeField (ui: { find: (query: { type?: string }) => Promise<{ ke
 }
 
 /** The name of a header control, hidden until the pointer is on it (⚙ → Ver labels). */
-const HEADER_TIP = /^ (Colapsar|Abrir con Explorer|Abrir con Finder|Buscar|Pausar|Seguir|Limpiar Filtro) $/
+const HEADER_TIP = /^ (Colapsar|Abrir con Explorer|Abrir con Finder|Buscar|Y \(&&\)|O \(\|\|\)|Pausar|Seguir|Limpiar Filtro) $/
 
 /** What the tree's Client is given to draw: its rows, its menus. */
 async function treeProps (ui: Finds) {
@@ -3952,6 +3952,8 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // A file of this machine has the popup's arrows to the others of its kind in its folder (SPEEDY_SIBLINGS):
   // the one an arrow shows, said as `viewing` and its path, is then the one marked yellow.
   expect(w.spoken.at(-1)?.SPEEDY_SIBLINGS).toBe('1')
+  // With no filter, the arrows go to all the folder holds: no names are given.
+  expect(w.spoken.at(-1)?.SPEEDY_AMONG).toBeUndefined()
   VIEWER.later = `viewing ${btoa('C:\\setup.exe')}\r\n`
   await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
   await w.clock.advance(100)
@@ -4004,7 +4006,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(await rowLook(pane, 'C:/Windows')).toMatchObject({ kind: 'dir', menu: 'dir', color: '#74c0fc', fill: '#74c0fc', at: 2 })
   expect(await rowLook(pane, 'C:/')).toMatchObject({ kind: 'dir', menu: 'disk', at: 0 })
   // The whole tree is one Client and the scroll bar another: no Client for each row, none for each tool.
-  expect((await pane.findAll({ type: 'Client' })).map(one => one.key)).toEqual([CRUMBS_KEY, 'speedy:explorer-collapse:', 'speedy:explorer-system:', 'speedy:explorer-field-mark', 'speedy:explorer-search:', TREE_KEY, 'speedy:explorer-bar'])
+  expect((await pane.findAll({ type: 'Client' })).map(one => one.key)).toEqual([CRUMBS_KEY, 'speedy:explorer-collapse:', 'speedy:explorer-system:', 'speedy:explorer-field-mark', 'speedy:explorer-search:', 'speedy:explorer-and:', 'speedy:explorer-or:', TREE_KEY, 'speedy:explorer-bar'])
   // The field's line. Its magnifier is yellow, and the field is as wide as the rest of the line, so a press
   // anywhere on it gives the field the keys. A press on the magnifier asks them for the field: of the pane, and
   // where the pane has not got them, the pane asks the prompt for them first. A prompt with text keeps its keys:
@@ -4514,7 +4516,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // alone, its name hidden until the pointer is on it.
   expect((await tree.find({ key: 'speedy:explorer-unfilter:' }))?.props?.props).toMatchObject({ label: ' × ', color: '#ff6b6b' })
   expect((await tree.find({ key: 'speedy:explorer-pause:' }))?.props?.props).toMatchObject({ label: ' ‖ ', color: '#868e96' })
-  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' Colapsar ', ' Abrir con Explorer ', ' Pausar ', ' Limpiar Filtro ', ' Buscar '])
+  expect((await tree.findAll({ type: 'Text' })).map(one => one.text ?? '').filter(text => HEADER_TIP.test(text))).toEqual([' Colapsar ', ' Abrir con Explorer ', ' Pausar ', ' Limpiar Filtro ', ' Buscar ', ' Y (&&) ', ' O (||) '])
   // A folder of a filter's tree closes with a press, and opens with another.
   await toggle(tree, 'C:/Users/test')
   expect(await filtered()).toContain('    ▸ test')
@@ -4534,6 +4536,15 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await fieldOf(tree))?.props).toMatchObject({ value: 'proyectos' })
   await toggle(tree, 'C:/Users/test/proyectos')
   expect(await filtered()).toContain('      ▸ proyectos ●')
+  // A file the filter found has the popup's arrows to the others it found in its folder alone, not to all the
+  // folder holds: their names, SPEEDY_AMONG, in Base64, one a line.
+  FINDER.lines = [JSON.stringify({ paths: ['C:/Users/test/proyectos/gol 1.mp4', 'C:/Users/test/proyectos/gol 2.mp4', 'C:/Users/Public/gol 3.mp4'], seen: 30, done: true, cut: false })]
+  await typeField(tree, 'gol')
+  await w.clock.advance(100)
+  await openRow(tree, 'C:/Users/test/proyectos/gol 2.mp4')
+  await w.clock.advance(300)
+  expect(w.spoken.at(-1)).toMatchObject({ SPEEDY_FILE: 'C:\\Users\\test\\proyectos\\gol 2.mp4', SPEEDY_SIBLINGS: '1' })
+  expect(atob(w.spoken.at(-1)?.SPEEDY_AMONG ?? '')).toBe('gol 1.mp4\ngol 2.mp4')
   FINDER.lines = pdfs
   await typeField(tree, ' *.pdf ')
   await w.clock.advance(100)
@@ -4555,7 +4566,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(await searchAt()).toMatchObject({ left: 3 + cells('*.txt y algo más largo') + 1 })
   // Past the field's end it stays within the line, before ‖ and ×.
   await tree.input({ key: String((await fieldOf(tree))?.key), text: 'x'.repeat(80), kind: 'change' })
-  expect(await searchAt()).toMatchObject({ left: 48 - 3 - 3 - 3 })
+  expect(await searchAt()).toMatchObject({ left: 48 - 3 - 3 - 3 - 3 - 3 })
   await tree.input({ key: String((await fieldOf(tree))?.key), text: '*.txt', kind: 'change' })
   expect(FINDER.asked.length).toBe(searches)
   await tree.post({ isClicked: true }, { in: 'speedy:explorer-search:' })
@@ -4569,6 +4580,34 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await tree.post({ isClicked: true }, { in: 'speedy:explorer-search:' })
   await w.clock.advance(1100)
   expect(FINDER.asked.length).toBe(searches + 2)
+  // && and || after ⏎ go at the end of the field's text, a space at each side, for the next pattern: one at its
+  // end already is changed for the other. Green for a second; nothing is searched for until Enter or ⏎.
+  expect((await tree.find({ key: 'speedy:explorer-and:' }))?.props?.props).toMatchObject({ label: '&& ', color: '#a5d8ff' })
+  expect((await tree.find({ key: 'speedy:explorer-or:' }))?.props?.props).toMatchObject({ label: '|| ', color: '#a5d8ff' })
+  await tree.input({ key: String((await fieldOf(tree))?.key), text: 'boca', kind: 'change' })
+  const keyBefore = (await fieldOf(tree))?.key
+  await tree.post({ isClicked: true }, { in: 'speedy:explorer-and:' })
+  await w.clock.advance(300)
+  expect((await fieldOf(tree))?.props?.value).toBe('boca && ')
+  expect((await tree.find({ key: 'speedy:explorer-and:' }))?.props?.props).toMatchObject({ color: '#51cf66' })
+  // The field drawn after && is a new one, its cursor at the end of its text: it has another key.
+  expect((await fieldOf(tree))?.key).not.toBe(keyBefore)
+  await tree.post({ isClicked: true }, { in: 'speedy:explorer-or:' })
+  await w.clock.advance(300)
+  expect((await fieldOf(tree))?.props?.value).toBe('boca || ')
+  await tree.input({ key: String((await fieldOf(tree))?.key), text: 'boca || *.videos', kind: 'change' })
+  await tree.post({ isClicked: true }, { in: 'speedy:explorer-and:' })
+  await w.clock.advance(300)
+  expect((await fieldOf(tree))?.props?.value).toBe('boca || *.videos && ')
+  expect(FINDER.asked.length).toBe(searches + 2)
+  await w.clock.advance(1100)
+  // Patterns joined are one filter: find_files.py is given them all, and the field shows them as searched.
+  await tree.input({ key: String((await fieldOf(tree))?.key), text: 'boca || *.videos && gol', kind: 'change' })
+  await tree.post({ isClicked: true }, { in: 'speedy:explorer-search:' })
+  await w.clock.advance(100)
+  expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_PATTERN: 'boca || *.videos && gol' })
+  expect((await fieldOf(tree))?.props?.value).toBe('boca || *.videos && gol')
+  await w.clock.advance(1100)
   // ‖ pausar holds a search that runs, by the file it was started with, and ▶ seguir lets it go on from there.
   FINDER.isLong = true
   await typeField(tree, '*.pdf')
@@ -4870,6 +4909,41 @@ test('a pattern with / or \\ before or after it, \\videos, videos\\, /videos or 
   expect(filterAdded({ ...state, filter }, '/tmp/videos.mp4').filter?.paths).toEqual(filter.paths)
   // A filter of files finds the folders by their names too.
   expect(filterAdded({ ...state, filter: { ...filter, pattern: '*.mp4' } }, '/tmp/clips.mp4', 'dir').filter?.paths).toEqual([...filter.paths, '/tmp/clips.mp4/'])
+})
+
+test('patterns joined with && all match a name, with || either does, && first; each part keeps what it finds alone', () => {
+  expect(filterTerms(' boca && *.videos || "gol/" ||  && ')).toEqual([['boca', '*.videos'], ['gol/']])
+  expect(filterTerms('*.pdf')).toEqual([['*.pdf']])
+  expect(filterTerms('  ')).toEqual([])
+  // A file's name or a folder's: a kind's part finds files alone, a folder's part folders alone.
+  const finds = (pattern: string) => [['la boca.mp4', false], ['la boca.mp3', false], ['gol', true], ['gol', false], ['boca', true]].map(([name, isDir]) => patternMatches(pattern, name as string, isDir as boolean))
+  expect(finds('boca && *.videos || gol/')).toEqual([true, false, true, false, false])
+  expect(finds('boca || gol')).toEqual([true, true, true, true, true])
+  expect(finds('boca && gol')).toEqual([false, false, false, false, false])
+  expect(finds('boca')).toEqual([true, true, false, false, true])
+  // A filter of folders alone: each of its || parts has a folder's.
+  expect([findsFoldersOnly('videos/'), findsFoldersOnly('videos/ || fotos/'), findsFoldersOnly('videos/ || *.pdf'), findsFoldersOnly('*.pdf'), findsFoldersOnly('')]).toEqual([true, true, false, false, false])
+  // What is marked: what each part of the || parts that match found, those that touch made one.
+  expect(patternSpans('boca && *.videos', 'la boca.mp4', false)).toEqual([[3, 11]])
+  expect(patternSpans('gol || boca', 'gol.txt', false)).toEqual([[0, 3]])
+  expect(patternSpans('gol && boca', 'gol de boca.txt', false)).toEqual([[0, 3], [7, 11]])
+  expect(patternSpans('videos/ || x', 'mis videos', true)).toEqual([[4, 10]])
+  expect(patternSpans('gol && boca', 'gol.txt', false)).toEqual([])
+  // Joined patterns are no path to go to, though a part has a `/`.
+  expect([isPathText('videos/ || fotos/'), isPathText('a && b/'), isPathText('C:/Users'), isPathText('a || b')]).toEqual([false, false, true, false])
+  // && or || at the end of the field's text, for the next pattern; one there already is changed for the other.
+  expect([joinedField('boca', '&&'), joinedField('boca && ', '||'), joinedField('boca ||', '&&'), joinedField('a && b', '&&'), joinedField('', '&&'), joinedField('  ', '||')]).toEqual(['boca && ', 'boca || ', 'boca && ', 'a && b && ', '', '  '])
+  // A filter's tree and its rule with joined patterns: folders alone when each part is a folder's.
+  const state = { drives: ['/'], drive: '/', open: [], listed: {}, here: '/Users/ana', caseless: false, top: 0 }
+  const filter = { pattern: 'videos/ || fotos/', paths: ['/Users/ana/videos/', '/Users/ana/fotos/'], seen: 40, isBusy: false, isCut: false, closed: [] as string[] }
+  expect(filterNote(filter)).toBe(' videos/ || fotos/: 2 carpetas ')
+  expect(filterRows(state, { ...filter, paths: [] }).map(row => row.name)).toEqual(['/', '(ninguna carpeta coincide)'])
+  // A file or a folder pasted shows when the whole pattern matches its name.
+  const either = { ...filter, pattern: 'boca && *.videos || gol/', paths: [] as string[] }
+  expect(filterAdded({ ...state, filter: either }, '/tmp/la boca.mp4').filter?.paths).toEqual(['/tmp/la boca.mp4'])
+  expect(filterAdded({ ...state, filter: either }, '/tmp/boca.txt').filter?.paths).toEqual([])
+  expect(filterAdded({ ...state, filter: either }, '/tmp/gol', 'dir').filter?.paths).toEqual(['/tmp/gol/'])
+  expect(filterAdded({ ...state, filter: either }, '/tmp/gol').filter?.paths).toEqual([])
 })
 
 test('*.imagenes, *.videos and *.audios filter every picture, video or sound by its extension, and no folder', () => {
