@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -28,7 +28,9 @@ const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined, isSlow: false }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
-const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[], names: [] as string[], queue: [] as string[], isLate: false }
+const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[], names: [] as string[], queue: [] as string[], isLate: false, infos: [] as string[] }
+/** What file_info.py says of a file (its JSON line), and the paths it was asked. */
+const FILE_INFO = { says: JSON.stringify({ rows: [['Nombre', 'notas.txt'], ['Tipo', 'Texto'], ['Tamaño', '13 bytes']] }), asked: [] as string[] }
 /** What the file viewer says after `shown`: a `copied <base64>` line when its Copiar is pressed. */
 /** Whether the speaker makes a narration asked to be only made; tests that look at what is spoken leave it off. */
 const SPEAKER = { makes: false, isSlow: false }
@@ -313,6 +315,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
         ? REMOTE.hosts
         : mode === 'home'
           ? { home: REMOTE.home }
+        : mode === 'info'
+          ? { rows: [['Nombre', path.split('/').pop() ?? ''], ['Ruta', path]] }
         : mode === 'list'
           ? (folder ? { entries: folder } : { error: 'not reached' })
           : mode === 'stat'
@@ -332,6 +336,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       if (SHOT.gate) await SHOT.gate
       return { value: { exitCode: 0, stdout: `${SHOT.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    // ℹ: file_info.py reads a file of this machine.
+    if (e.argv.some(arg => arg.endsWith('file_info.py'))) {
+      FILE_INFO.asked.push(e.init?.env?.SPEEDY_FILE ?? '')
+      return { value: { exitCode: 0, stdout: `${FILE_INFO.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (e.argv.some(arg => arg.endsWith('paste.py'))) {
       PASTE.ran.push(`${e.init?.env?.SPEEDY_VERB ?? ''} ${e.init?.env?.SPEEDY_FILE ?? ''} -> ${e.init?.env?.SPEEDY_TARGET ?? ''}`)
       return { value: { exitCode: 0, stdout: `${PASTE.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -340,6 +349,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       DIALOG.files.push(e.init?.env?.SPEEDY_FILE ?? '')
       DIALOG.asked.push([e.init?.env?.SPEEDY_MODE ?? '', e.init?.env?.SPEEDY_KIND === 'dir' ? 'dir' : '', e.init?.env?.SPEEDY_ONLY === 'copy' ? 'only copy' : ''].filter(Boolean).join(' '))
       DIALOG.names.push(e.init?.env?.SPEEDY_NAME ?? '')
+      DIALOG.infos.push(fromBase64Utf8(e.init?.env?.SPEEDY_INFO ?? ''))
       // A dialog left up answers nothing until the test lets it.
       while (DIALOG.isLate) await clock.sleep(100)
       // Answers given one after the other, for a dialog that follows another; then the one answer.
@@ -3744,17 +3754,20 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // A row's tools are its menu, which the tree's Client draws when asked: a folder's seven, each with what it
   // does and its color; 📥 is grey, and says why, until 📋 took something.
   const menus = (await treeProps(short))?.menus
-  expect(menus?.dir?.items.map(item => item.text.trimEnd())).toEqual(['Crear carpeta', 'Copiar carpeta', 'Pegar: primero copiá algo', 'Copiar path', 'Renombrar carpeta', 'Borrar carpeta', 'Cambiar espacio de trabajo'])
-  expect(menus?.dir?.items.map(item => item.color)).toEqual(['#ffd43b', '#74c0fc', '#ffa94d', '#63e6be', '#b197fc', '#ff8787', '#51cf66'])
+  expect(menus?.dir?.items.map(item => item.text.trimEnd())).toEqual(['Crear carpeta', 'Copiar carpeta', 'Pegar: primero copiá algo', 'Copiar path', 'Renombrar carpeta', 'Borrar carpeta', 'Cambiar espacio de trabajo', 'Info de la carpeta'])
+  expect(menus?.dir?.items.map(item => item.color)).toEqual(['#ffd43b', '#74c0fc', '#ffa94d', '#63e6be', '#b197fc', '#ff8787', '#51cf66', '#a5d8ff'])
   expect(menus?.dir?.items.filter(item => item.isIdle).map(item => item.kind)).toEqual(['paste'])
   // Every text of a menu is filled to the longest, so its lines are one width; each icon is on two cells.
   expect(new Set(menus?.dir?.items.map(item => cells(item.text))).size).toBe(1)
   expect(menus?.dir?.width).toBe(cells('Cambiar espacio de trabajo'))
-  expect(menus?.dir?.items.map(item => cells(item.icon))).toEqual([2, 2, 2, 2, 2, 2, 2])
-  // A file's row has the five that are a file's: 📂 opens it, as a double click does; no 📁, no 📥, no 📍.
-  expect(menus?.file?.items.map(item => item.text.trimEnd())).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(menus?.dir?.items.map(item => cells(item.icon))).toEqual([2, 2, 2, 2, 2, 2, 2, 2])
+  // A file's row has the six that are a file's: 📂 opens it, as a double click does; no 📁, no 📥, no 📍. ℹ,
+  // the last of every menu, is its Info.
+  expect(menus?.file?.items.map(item => item.text.trimEnd())).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo', 'Info del archivo'])
   // A disk's root has a folder's, to paste into it and to copy its path: 📋, ✏ and 🗑 are grey there, and say why.
   expect(menus?.disk?.items.filter(item => item.isIdle).map(item => item.text.trimEnd())).toEqual(['Copiar: no se hace con un disco', 'Pegar: primero copiá algo', 'Renombrar: no se hace con un disco', 'Borrar: no se hace con un disco'])
+  expect(menus?.disk?.items.at(-1)?.text.trimEnd()).toBe('Info del disco')
+  expect(menus?.fardir?.items.map(item => item.kind).at(-1)).toBe('info')
   expect([toolTip('copy', false), toolTip('rename', false), toolTip('trash', false)]).toEqual(['Copiar archivo', 'Renombrar archivo', 'Borrar archivo'])
   expect([toolTip('paste', true), toolTip('paste', true, false, 'dir'), toolTip('paste', true, false, 'file')]).toEqual(['Pegar', 'Pegar carpeta', 'Pegar archivo'])
   // The first name free for what is pasted where its own is taken.
@@ -4007,7 +4020,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   const rowAt = async (path: string) => (await treeProps(pane))?.rows.findIndex(row => row.path === path) ?? -1
   const drawn = async (path: string) => (await pane.findAll({ type: 'Text', in: TREE_KEY }))[await rowAt(path)]
   const press = async (path: string, x: number, how: { button?: 'left' | 'right', ctrl?: true } = {}) => pane.pointer({ type: 'down', x, y: await rowAt(path), button: how.button ?? 'left', ...(how.ctrl ? { ctrl: true } : {}), in: TREE_KEY })
-  const menuTexts = async () => (await pane.findAll({ type: 'Text', in: TREE_KEY })).map(one => one.text ?? '').filter(text => /^(Abrir|Crear|Copiar|Pegar|Renombrar|Borrar|Cambiar)/.test(text)).map(text => text.trimEnd())
+  const menuTexts = async () => (await pane.findAll({ type: 'Text', in: TREE_KEY })).map(one => one.text ?? '').filter(text => /^(Abrir|Crear|Copiar|Pegar|Renombrar|Borrar|Cambiar|Info)/.test(text)).map(text => text.trimEnd())
   const viewers = () => w.ran.filter(argv => argv.some(arg => arg.endsWith('view_file.ps1'))).length
   // A click selects a file: its row stays filled, with ⋯ at its end, and nothing opens.
   const opened = viewers()
@@ -4049,9 +4062,9 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // the other, each with what it does. A press on one does it, and the menu closes.
   expect(await menuTexts()).toEqual([])
   await press('C:/Windows', 10, { button: 'right' })
-  expect(await menuTexts()).toEqual(['Crear carpeta', 'Copiar carpeta', 'Pegar: primero copiá algo', 'Copiar path', 'Renombrar carpeta', 'Borrar carpeta', 'Cambiar espacio de trabajo'])
+  expect(await menuTexts()).toEqual(['Crear carpeta', 'Copiar carpeta', 'Pegar: primero copiá algo', 'Copiar path', 'Renombrar carpeta', 'Borrar carpeta', 'Cambiar espacio de trabajo', 'Info de la carpeta'])
   const menu = async () => (await pane.find({ key: 'menu', in: TREE_KEY }))?.props
-  expect(await menu()).toMatchObject({ position: 'absolute', top: (await rowAt('C:/Windows')) + 1, left: 10, height: 9 })
+  expect(await menu()).toMatchObject({ position: 'absolute', top: (await rowAt('C:/Windows')) + 1, left: 10, height: 10 })
   DIALOG.asked = []
   DIALOG.answer = 'cancel'
   await pane.pointer({ type: 'down', x: 14, y: (await rowAt('C:/Windows')) + 2, button: 'left', in: TREE_KEY })
@@ -4064,7 +4077,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await drawn('C:/Windows'))?.props).toMatchObject({ backgroundColor: '#74c0fc' })
   // Ctrl with a click opens it too, and so does ⋯ at the end of the row selected, from the tree's right edge.
   await press('C:/setup.exe', 6, { ctrl: true })
-  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo', 'Info del archivo'])
   // A press outside the menu closes it and does nothing else: the row under it is not selected.
   await press('C:/Users', 8)
   expect(await menu()).toBeUndefined()
@@ -4072,13 +4085,13 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await drawn('C:/Users'))?.props?.backgroundColor).toBeUndefined()
   const width = (await treeProps(pane))?.width ?? 0
   await press('C:/setup.exe', width - 1)
-  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo', 'Info del archivo'])
   // Asked at ⋯, the menu ends at the tree's right edge.
-  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1, left: width - (cells('Renombrar archivo') + 8), width: cells('Renombrar archivo') + 8, height: 7 })
+  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1, left: width - (cells('Renombrar archivo') + 8), width: cells('Renombrar archivo') + 8, height: 8 })
   // In a room with no rows left under the row, its menu stands over it.
   await pane.redraw({ ...PANE.props, title: 'Explorador', bodyColumns: 48, scroll: { offset: 0, bodyRows: 16 } })
   expect((await treeProps(pane))?.room).toBe(12)
-  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) - 7 })
+  expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) - 8 })
   await pane.redraw({ ...PANE.props, title: 'Explorador', bodyColumns: 48 })
   expect(await menu()).toMatchObject({ top: (await rowAt('C:/setup.exe')) + 1 })
   // 📂 Abrir archivo opens the file in the viewer, as a double click on its name does, and the menu closes.
@@ -4093,7 +4106,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect((await treeProps(pane))?.pick?.path).toBe('C:/')
   await press('C:/setup.exe', 6)
   await press('C:/setup.exe', width - 1)
-  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo'])
+  expect(await menuTexts()).toEqual(['Abrir archivo', 'Copiar archivo', 'Copiar path', 'Renombrar archivo', 'Borrar archivo', 'Info del archivo'])
   // The frame takes no press; a grey tool says why it does nothing, and asks nothing.
   await pane.pointer({ type: 'down', x: width - 1, y: (await rowAt('C:/setup.exe')) + 1, button: 'left', in: TREE_KEY })
   expect(await menu()).toBeDefined()
@@ -4241,6 +4254,34 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   const pathFills = prompt.fills.length
   await menuAct(pane, 'path', 'C:/Users/test/proyectos/notas.txt')
   expect(prompt.fills.length).toBe(pathFills)
+  // ℹ shows what file_info.py read of the file in the dialog, a row each (`label<TAB>value`), and its row is
+  // green for a second. Cerrar puts nothing in the prompt; Copiar puts it all there, apart, and on the clipboard.
+  DIALOG.asked = []
+  DIALOG.infos = []
+  await menuAct(pane, 'info', 'C:/Users/test/proyectos/notas.txt')
+  expect(await viewLook()).toMatchObject({ backgroundColor: '#51cf66' })
+  await w.clock.advance(1000)
+  expect(FILE_INFO.asked.at(-1)).toBe('C:\\Users\\test\\proyectos\\notas.txt')
+  expect(DIALOG.asked).toEqual(['info'])
+  expect(DIALOG.infos.at(-1)).toBe('Nombre\tnotas.txt\nTipo\tTexto\nTamaño\t13 bytes')
+  expect(prompt.fills.length).toBe(pathFills)
+  DIALOG.answer = 'copy'
+  await menuAct(pane, 'info', 'C:/Users/test/proyectos/notas.txt')
+  DIALOG.answer = 'cancel'
+  expect(prompt.fills.at(-1)).toBe('\nNombre: notas.txt\nTipo: Texto\nTamaño: 13 bytes\n')
+  expect(copies.at(-1)).toBe('Nombre: notas.txt\nTipo: Texto\nTamaño: 13 bytes')
+  expect(TOASTS.at(-1)).toBe('speedy-code: la info de notas.txt está en el prompt y en el portapapeles')
+  // What file_info.py could not read is said, and no dialog comes up.
+  const said = FILE_INFO.says
+  FILE_INFO.says = JSON.stringify({ error: 'not found' })
+  await menuAct(pane, 'info', 'C:/Users/test/proyectos/notas.txt')
+  FILE_INFO.says = said
+  expect(DIALOG.asked).toEqual(['info', 'info'])
+  expect(TOASTS.at(-1)).toBe('speedy-code: no pude leer la info de notas.txt.')
+  // A disk's root has its Info too, its path as Windows writes it.
+  await menuAct(pane, 'info', 'C:/')
+  expect(FILE_INFO.asked.at(-1)).toBe('C:\\')
+  expect(DIALOG.asked).toEqual(['info', 'info', 'info dir'])
   expect([isInDraft('a @C:/x.md b', 'C:/x.md'), isInDraft('a @C:/x.md', '@C:/x.md'), isInDraft('C:/x.md', 'C:/x.md'), isInDraft('C:/x.mdy', 'C:/x.md'), isInDraft('@"C:/a b.md" ', '@"C:/a b.md"')]).toEqual([false, true, true, false, true])
   // 📥 is lit on every folder's row once 📋 took a folder; a file's row has no 📥 nor 📁. On a folder's row it asks
   // whether the folder is copied or moved into it, and whether for sure: Cancelar does nothing; Copiar copies it
@@ -4587,6 +4628,10 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // 🔗 copies its path as that machine writes it; 📋 puts the copy on the clipboard and the path there in the prompt.
   await menuAct(far, 'path', 'mac:/nota.md')
   expect(copies.at(-1)).toBe('/nota.md')
+  // ℹ reads it there, by remote.py, which runs file_info.py on the machine; the machine's name comes first.
+  await menuAct(far, 'info', 'mac:/nota.md')
+  expect(REMOTE.asked.filter(one => one.mode === 'info').at(-1)).toEqual({ mode: 'info', host: 'mac', path: '/nota.md' })
+  expect(DIALOG.infos.at(-1)).toBe('Máquina\tmac\nNombre\tnota.md\nRuta\t/nota.md')
   await menuAct(far, 'copy', 'mac:/nota.md')
   expect(FILES.copied.at(-1)).toBe('C:\\Temp\\speedy-remote\\ab12\\nota.md')
   expect(prompt.fills.at(-1)).toContain('mac:/nota.md')
@@ -4989,4 +5034,14 @@ test('badFileName: a new name is refused empty, as . or .., or with a folder sep
   expect(badFileName('  ')).toBe('el nombre está vacío')
   expect(badFileName('..')).toBe('ese nombre no es válido')
   for (const name of ['a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b']) expect([name, badFileName(name)]).toEqual([name, 'el nombre no puede tener \\ / : * ? " < > |'])
+})
+
+test('infoRowsOf, infoText and toBase64Utf8: what file_info.py said, as the Info dialog and Copiar take it', () => {
+  // Its last line is the answer; a value of more than one line is one line; what is no row is left out.
+  expect(infoRowsOf('ruido\r\n{"rows": [["Nombre", "a\\tb\\nc.txt"], ["Tama\\u00f1o", "13 bytes"], ["solo"], [1, 2]]}\r\n')).toEqual([['Nombre', 'a b c.txt'], ['Tamaño', '13 bytes']])
+  expect([infoRowsOf('{"error": "no path"}'), infoRowsOf(''), infoRowsOf('no es JSON')]).toEqual([[], [], []])
+  expect(infoText([['Nombre', 'a.txt'], ['Tipo', 'Texto']])).toBe('Nombre: a.txt\nTipo: Texto')
+  // The dialog is given its rows in Base64 of UTF-8: they come back whole, accents and all.
+  for (const text of ['', 'a', 'ab', 'abc', 'Tamaño\t1,5 MB\nÚltimo acceso\thace 1 año ✓']) expect(fromBase64Utf8(toBase64Utf8(text))).toBe(text)
+  expect(toBase64Utf8('hola ñ')).toBe('aG9sYSDDsQ==')
 })

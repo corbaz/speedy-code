@@ -72,6 +72,8 @@ export const MAC = {
     : mode === 'rename'
     ? ['osascript', '-e', 'on run argv', '-e', 'try', '-e', 'set answer to text returned of (display dialog "Nombre nuevo:" default answer (item 1 of argv) with title "Renombrar" buttons {"Cancelar", "Aceptar"} default button "Aceptar" cancel button "Cancelar")', '-e', 'return "name " & answer', '-e', 'on error', '-e', 'return "cancel"', '-e', 'end try', '-e', 'end run', name]
     : ['osascript', '-e', 'on run argv', '-e', 'try', '-e', 'display dialog ("¿Mandar " & (item 1 of argv) & " a la papelera?") with title "Borrar" buttons {"No", "Sí, borrar"} default button "No" cancel button "No"', '-e', 'return "delete"', '-e', 'on error', '-e', 'return "cancel"', '-e', 'end try', '-e', 'end run', name],
+  /** The explorer's Info by AppleScript, where its popup does not come up: the rows as text, Copiar (`copy`) or Cerrar. */
+  info: (text: string) => ['osascript', '-e', 'on run argv', '-e', 'try', '-e', 'if button returned of (display dialog (item 1 of argv) with title "Info" buttons {"Copiar", "Cerrar"} default button "Cerrar" cancel button "Cerrar") is "Copiar" then return "copy"', '-e', 'return "cancel"', '-e', 'on error', '-e', 'return "cancel"', '-e', 'end try', '-e', 'end run', text],
   /** A file to the Trash by Finder, where Put Back brings it again. */
   trash: (path: string) => ['osascript', '-e', 'on run argv', '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e', 'return "deleted"', '-e', 'end run', path],
   clearClips: ['/bin/sh', '-c', 'rm -f "$SPEEDY_HISTORY"/*.mp3 "$SPEEDY_HISTORY"/*.txt'],
@@ -2121,6 +2123,20 @@ export function fromBase64Utf8 (base64: string) {
   return new TextDecoder('utf-8').decode(new Uint8Array(bytes))
 }
 
+/** UTF-8 text as Base64, as a popup reads what it is given to show. */
+export function toBase64Utf8 (text: string) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const bytes = new TextEncoder().encode(text)
+  let out = ''
+  for (let at = 0; at < bytes.length; at += 3) {
+    const chunk = (bytes[at] << 16) | ((bytes[at + 1] ?? 0) << 8) | (bytes[at + 2] ?? 0)
+    out += alphabet[(chunk >> 18) & 63] + alphabet[(chunk >> 12) & 63]
+    out += at + 1 < bytes.length ? alphabet[(chunk >> 6) & 63] : '='
+    out += at + 2 < bytes.length ? alphabet[chunk & 63] : '='
+  }
+  return out
+}
+
 /**
  * Puts text into the prompt where the cursor is, as typed there: `separator` first when the text before
  * the cursor does not already end apart (a space, or a new line for text brought from a popup).
@@ -3222,8 +3238,8 @@ const EXPLORER_MORE = ' ⋯ '
 /** The path's Client, crumbs.tsx: each folder from the disk down to the row selected. */
 const EXPLORER_CRUMBS = 'speedy:explorer-crumbs'
 /** Each row's tools, in its menu: what a press does, its emoji, its Nerd Fonts glyph (as the footer's, with ⚙ →
- * Usar Nerd Fonts) and its color. 📁, the first, makes a folder there; 📍, the last, is a folder's alone: the
- * session goes to work there. Both are for this machine's folders alone. */
+ * Usar Nerd Fonts) and its color. 📁 makes a folder there; 📍 is a folder's alone: the session goes to work there.
+ * Both are for this machine's folders alone. ℹ, the last, shows all that is known of a file, a folder or a disk. */
 const EXPLORER_TOOLS: ReadonlyArray<readonly [string, string, string, string]> = [
   ['open', '📂', '', '#ffd43b'],
   ['mkdir', '📁', '\uea80', '#ffd43b'],
@@ -3232,7 +3248,8 @@ const EXPLORER_TOOLS: ReadonlyArray<readonly [string, string, string, string]> =
   ['path', '🔗', '\uf0c1', '#63e6be'],
   ['rename', '✏', '\uf044', '#b197fc'],
   ['trash', '🗑', '\uf1f8', '#ff8787'],
-  ['work', '📍', '\uf041', '#51cf66']
+  ['work', '📍', '\uf041', '#51cf66'],
+  ['info', 'ℹ', '\uf05a', '#a5d8ff']
 ]
 /**
  * What a tool of a row does, as its menu says at the tool's right: for a file or a folder, and 📥 for what 📋
@@ -3250,6 +3267,7 @@ export function toolTip (kind: string, isFolder: boolean, isDisk = false, clipKi
     case 'trash': return `Borrar ${what}`
     case 'paste': return clipKind === 'dir' ? 'Pegar carpeta' : clipKind === 'file' ? 'Pegar archivo' : 'Pegar'
     case 'work': return 'Cambiar espacio de trabajo'
+    case 'info': return isDisk ? 'Info del disco' : isFolder ? 'Info de la carpeta' : 'Info del archivo'
     default: return ''
   }
 }
@@ -3258,8 +3276,9 @@ export function toolTip (kind: string, isFolder: boolean, isDisk = false, clipKi
 export type ToolItem = { kind: string; icon: string; text: string; color: string; isIdle?: true }
 
 /**
- * The menu of a row's tools, one under the other, each with what it does: a file's five (📂 opens it, as a double click does); a folder's seven, 📍
- * on this machine alone (`isFar`: a folder of another one); a disk's root as a folder's, 📋, ✏ and 🗑 grey there.
+ * The menu of a row's tools, one under the other, each with what it does: a file's six (📂 opens it, as a double click does); a folder's eight, 📍
+ * on this machine alone (`isFar`: a folder of another one); a disk's root as a folder's, 📋, ✏ and 🗑 grey there. ℹ, the last, is
+ * the Info of a file, a folder or a disk.
  * 📥 is grey until 📋 took a file or a folder (`clip`, and which of the two). A grey one says why at its right. `width` is the cells of the
  * longest text, which all are filled to, so the menu's lines are one width.
  */
@@ -3275,7 +3294,7 @@ export function toolMenu (row: { isFolder: boolean, isDisk?: boolean, isFar?: bo
     const isEmpty = kind === 'paste' && !clip
     const text = isOff
       ? `${toolTip(kind, true).split(' ')[0]}: ${toolTip(kind, true, true)}`
-      : isEmpty ? 'Pegar: primero copiá algo' : toolTip(kind, isFolder, false, clipKind)
+      : isEmpty ? 'Pegar: primero copiá algo' : toolTip(kind, isFolder, kind === 'info' && row.isDisk === true, clipKind)
     const icon = toolLabel(isGlyph ? glyph : isEmpty ? PASTE_IDLE_MARK : emoji, isGlyph)
     return [{ kind, icon, text, color, ...(isOff || isEmpty ? { isIdle: true as const } : {}) }]
   })
@@ -3327,7 +3346,7 @@ const FLASH_COLOR = '#51cf66'
 
 /**
  * A tool of a row's menu pressed, on the row's file or folder: one press does it. 🗑, ✏, 📁 and 📥 ask first, in
- * a dialog. The row is green for a second where the tool only takes something or starts a dialog.
+ * a dialog; ℹ shows in one. The row is green for a second where the tool only takes something or starts a dialog.
  */
 async function runExplorerTool ($: EngineInterface, kind: string, path: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
   if (!EXPLORER_TOOLS.some(([one]) => one === kind)) return
@@ -3335,6 +3354,12 @@ async function runExplorerTool ($: EngineInterface, kind: string, path: string, 
   // 📂 opens the file in the viewer, as a double click on its name does, and keeps what 📋 took.
   if (kind === 'open') {
     void viewTreeFile($, path)
+    return
+  }
+  // ℹ shows all that is known of it, and keeps what 📋 took too.
+  if (kind === 'info') {
+    void flashTool($, `speedy:explorer-view:${path}`)
+    void showInfo($, path, surface)
     return
   }
   // Any tool but 📋 and 📥 lets go of what 📋 took: 📥 pastes right after 📋 alone.
@@ -3900,14 +3925,18 @@ export function badFileName (name: string) {
  * own dialog: `name <name>`), `delete` or `cancel`. 📥's (`paste`) asks whether the file is copied or moved
  * into the folder `into`, then whether for sure, and answers `copy`, `move` or `cancel`. 📁's (`mkdir`) asks
  * the name of a folder to make in the folder `path`, and answers `mkdir <base64 name>` (macOS's own dialog:
- * `name <name>`) or `cancel`.
+ * `name <name>`) or `cancel`. ℹ's (`info`) shows `info`'s rows, `label<TAB>value` a line each, and answers
+ * `copy` (Copiar) or `cancel`.
  */
-function askDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'paste' | 'mkdir', path: string, into = '', offered = '', isCopyOnly = false) {
+function askDialog ($: EngineInterface, mode: DialogMode, path: string, into = '', offered = '', isCopyOnly = false, info = '') {
   // The explorer holds still while the dialog is up.
-  return holdingExplorer($, () => showDialog($, mode, path, into, offered, isCopyOnly))
+  return holdingExplorer($, () => showDialog($, mode, path, into, offered, isCopyOnly, info))
 }
 
-async function showDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'paste' | 'mkdir', path: string, into: string, offered: string, isCopyOnly: boolean) {
+/** What the explorer's dialog asks, or shows: ✏'s new name, 🗑's whether for sure, 📥's, 📁's, and ℹ's rows. */
+type DialogMode = 'rename' | 'delete' | 'paste' | 'mkdir' | 'info'
+
+async function showDialog ($: EngineInterface, mode: DialogMode, path: string, into: string, offered: string, isCopyOnly: boolean, info: string) {
   // A path of another machine is shown as the explorer writes it, `mac:/Users/ana`.
   const shown = async (one: string) => remoteOf(one) ? one : await nativePath($, one)
   const native = await shown(path)
@@ -3916,7 +3945,7 @@ async function showDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'past
   const isWindows = (await osNow($)) === 'windows'
   // A rename with `into`: the new name of what 📥 pastes there, its fields at `offered`. A paste with `offered`
   // shows that name; `isCopyOnly`, into the folder it is in, asks Copiar alone.
-  const env = { ...signEnv(), SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '' }
+  const env = { ...signEnv(), SPEEDY_FILE: native, SPEEDY_MODE: mode, SPEEDY_KIND: kind, SPEEDY_TARGET: into ? await shown(into) : '', SPEEDY_NAME: offered, SPEEDY_ONLY: isCopyOnly ? 'copy' : '', ...(info ? { SPEEDY_INFO: toBase64Utf8(info) } : {}) }
   const said = (stdout: string | undefined) => (stdout ?? '').split(/\r?\n/).map(line => line.trim()).find(Boolean)
   // macOS: dialog.py's popup, drawn as dialog.ps1's. With no pywebview it says nothing, and macOS's own dialog asks.
   if (!isWindows) {
@@ -3926,7 +3955,7 @@ async function showDialog ($: EngineInterface, mode: 'rename' | 'delete' | 'past
   }
   const argv = isWindows
     ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/dialog.ps1`]
-    : mode === 'paste' ? MAC.pasteDialog(offered || (path.split('/').pop() ?? path), into) : MAC.dialog(mode, offered || (path.split('/').pop() ?? path))
+    : mode === 'paste' ? MAC.pasteDialog(offered || (path.split('/').pop() ?? path), into) : mode === 'info' ? MAC.info(info.replace(/\t/g, ': ')) : MAC.dialog(mode, offered || (path.split('/').pop() ?? path))
   const result = await $.process.run(argv, { env }).catch(() => undefined)
   return said(result?.stdout) ?? 'cancel'
 }
@@ -4040,6 +4069,55 @@ async function remoteSaid ($: EngineInterface, mode: 'rename' | 'trash' | 'mkdir
   } catch {
     return ''
   }
+}
+
+/**
+ * What file_info.py said of a file or a folder (or remote.py, which runs it on another machine): its rows,
+ * each [label, value], a value on one line. None where it said none, or nothing it could read.
+ */
+export function infoRowsOf (stdout: string): Array<[string, string]> {
+  const last = stdout.trim().split(/\r?\n/).pop() ?? ''
+  try {
+    const said = JSON.parse(last) as { rows?: unknown }
+    if (!Array.isArray(said.rows)) return []
+    return said.rows
+      .filter((row): row is [string, string] => Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && typeof row[1] === 'string')
+      .map(([label, value]) => [label.replace(/\s+/g, ' '), value.replace(/[\t\r\n]+/g, ' ')])
+  } catch {
+    return []
+  }
+}
+
+/** ℹ's rows as Copiar puts them in the prompt: `label: value`, a line each. */
+export function infoText (rows: ReadonlyArray<readonly [string, string]>) {
+  return rows.map(([label, value]) => `${label}: ${value}`).join('\n')
+}
+
+/**
+ * ℹ: all that is known of a file, a folder or a disk, in the dialog, a row each: file_info.py reads it here,
+ * remote.py on another machine (the machine's name first). Copiar puts it in the prompt and on the clipboard.
+ */
+async function showInfo ($: EngineInterface, path: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
+  const remote = remoteOf(path)
+  const name = path.split('/').filter(Boolean).pop() ?? path
+  const env = remote
+    ? { SPEEDY_HOST: remote.host, SPEEDY_PATH: remote.path, PYTHONIOENCODING: 'utf-8' }
+    : { SPEEDY_FILE: await nativePath($, path), PYTHONIOENCODING: 'utf-8' }
+  const script = `${$.plugin.root}/hooks/${remote ? 'remote.py' : 'file_info.py'}`
+  const result = await $.process.run([await python($), script, ...(remote ? ['info'] : [])], { env }).catch(() => undefined)
+  const read = infoRowsOf(result?.stdout ?? '')
+  if (read.length === 0) {
+    $.ui.toast(`speedy-code: no pude leer la info de ${name}.`)
+    return
+  }
+  const rows: Array<[string, string]> = remote ? [['Máquina', remote.host], ...read] : read
+  const answer = await askDialog($, 'info', path, '', '', false, rows.map(([label, value]) => `${label}\t${value}`).join('\n'))
+  if (answer !== 'copy') return
+  const text = infoText(rows)
+  const copied = await $.ui.copy({ text, surface }).catch(() => ({ isCopied: false }))
+  // Between two line breaks, as what a popup's Copiar takes: it stands apart in the prompt.
+  await $.prompt.fill({ text: popupPaste(text), mode: 'insert' }).catch(() => undefined)
+  $.ui.toast(copied.isCopied ? `speedy-code: la info de ${name} está en el prompt y en el portapapeles` : `speedy-code: la info de ${name} está en el prompt; no pude copiarla al portapapeles.`)
 }
 
 /** ✏: the rename dialog, then the rename it asked for. */
