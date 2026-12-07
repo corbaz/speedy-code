@@ -30,7 +30,7 @@ const CLIPBOARD = { now: undefined as string | undefined, isSlow: false }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
 const DIALOG = { answer: 'cancel', asked: [] as string[], files: [] as string[], names: [] as string[], queue: [] as string[], isLate: false, infos: [] as string[] }
 /** What file_info.py says of a file (its JSON line), and the paths it was asked. */
-const FILE_INFO = { says: JSON.stringify({ rows: [['Nombre', 'notas.txt'], ['Tipo', 'Texto'], ['Tamaño', '13 bytes']] }), asked: [] as string[] }
+const FILE_INFO = { says: JSON.stringify({ rows: [['Nombre', 'notas.txt'], ['Tipo', 'Texto'], ['Tamaño', '13 bytes']] }), asked: [] as string[], briefs: [] as string[] }
 /** What the file viewer says after `shown`: a `copied <base64>` line when its Copiar is pressed. */
 /** Whether the speaker makes a narration asked to be only made; tests that look at what is spoken leave it off. */
 const SPEAKER = { makes: false, isSlow: false }
@@ -308,7 +308,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
         const said = REMOTE.says === 'error' ? 'error' : mode === 'rename' ? 'renamed' : 'trashed'
         return { value: { exitCode: 0, stdout: JSON.stringify({ said }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
       }
-      if (mode !== 'hosts') REMOTE.asked.push({ mode, host: e.init?.env?.SPEEDY_HOST ?? '', path })
+      if (mode !== 'hosts') REMOTE.asked.push({ mode, host: e.init?.env?.SPEEDY_HOST ?? '', path, ...(e.init?.env?.SPEEDY_BRIEF ? { brief: e.init.env.SPEEDY_BRIEF } : {}) })
       const folder = REMOTE.tree[path]
       const isFile = Object.entries(REMOTE.tree).some(([parent, entries]) => entries.some(entry => `${parent === '/' ? '' : parent}/${entry.name}` === path))
       const said = mode === 'hosts'
@@ -339,6 +339,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // ℹ: file_info.py reads a file of this machine.
     if (e.argv.some(arg => arg.endsWith('file_info.py'))) {
       FILE_INFO.asked.push(e.init?.env?.SPEEDY_FILE ?? '')
+      FILE_INFO.briefs.push(e.init?.env?.SPEEDY_BRIEF ?? '')
       return { value: { exitCode: 0, stdout: `${FILE_INFO.says}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.endsWith('paste.py'))) {
@@ -4284,6 +4285,26 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await menuAct(pane, 'info', 'C:/')
   expect(FILE_INFO.asked.at(-1)).toBe('C:\\')
   expect(DIALOG.asked).toEqual(['info', 'info', 'info dir'])
+  expect(FILE_INFO.briefs.at(-1)).toBe('')
+  // The viewer's popup of a file of the explorer's has Info at the left of its bottom line (SPEEDY_HAS_INFO); its
+  // press (`info` and the file shown) shows what a file manager says of that file (file_info.py, SPEEDY_BRIEF) in
+  // the dialog, and Copiar puts it in the prompt, apart, and on the clipboard.
+  const briefSaid = FILE_INFO.says
+  FILE_INFO.says = JSON.stringify({ rows: [['Nombre', 'notas.txt'], ['Fecha de modificación', '06/12/2026 18:41'], ['Tipo', 'Texto'], ['Tamaño', '13 bytes'], ['Path', 'C:\\Users\\test\\proyectos\\notas.txt']] })
+  DIALOG.answer = 'copy'
+  VIEWER.later = `info ${btoa('C:\\Users\\test\\proyectos\\notas.txt')}\r\n`
+  await openRow(pane, 'C:/Users/test/proyectos/notas.txt')
+  await w.clock.advance(1000)
+  VIEWER.later = ''
+  DIALOG.answer = 'cancel'
+  FILE_INFO.says = briefSaid
+  expect(w.spoken.at(-1)?.SPEEDY_HAS_INFO).toBe('1')
+  expect(FILE_INFO.asked.at(-1)).toBe('C:\\Users\\test\\proyectos\\notas.txt')
+  expect(FILE_INFO.briefs.at(-1)).toBe('1')
+  expect(DIALOG.asked).toEqual(['info', 'info', 'info dir', 'info'])
+  expect(DIALOG.infos.at(-1)).toBe('Nombre\tnotas.txt\nFecha de modificación\t06/12/2026 18:41\nTipo\tTexto\nTamaño\t13 bytes\nPath\tC:\\Users\\test\\proyectos\\notas.txt')
+  expect(prompt.fills.at(-1)).toBe('\nNombre: notas.txt\nFecha de modificación: 06/12/2026 18:41\nTipo: Texto\nTamaño: 13 bytes\nPath: C:\\Users\\test\\proyectos\\notas.txt\n')
+  expect(copies.at(-1)).toBe('Nombre: notas.txt\nFecha de modificación: 06/12/2026 18:41\nTipo: Texto\nTamaño: 13 bytes\nPath: C:\\Users\\test\\proyectos\\notas.txt')
   expect([isInDraft('a @C:/x.md b', 'C:/x.md'), isInDraft('a @C:/x.md', '@C:/x.md'), isInDraft('C:/x.md', 'C:/x.md'), isInDraft('C:/x.mdy', 'C:/x.md'), isInDraft('@"C:/a b.md" ', '@"C:/a b.md"')]).toEqual([false, true, true, false, true])
   // 📥 is lit on every folder's row once 📋 took a folder; a file's row has no 📥 nor 📁. On a folder's row it asks
   // whether the folder is copied or moved into it, and whether for sure: Cancelar does nothing; Copiar copies it
@@ -4664,6 +4685,15 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await w.clock.advance(100)
   expect(REMOTE.asked.at(-1)).toEqual({ mode: 'fetch', host: 'mac', path: '/nota.md' })
   expect(w.spoken.at(-1)?.SPEEDY_FILE).toBe('C:\\Temp\\speedy-remote\\ab12\\nota.md')
+  // Its Info is of the file there, not of the copy here: remote.py reads it on the machine, brief, and no row of
+  // the machine's own comes first.
+  expect(w.spoken.at(-1)?.SPEEDY_HAS_INFO).toBe('1')
+  VIEWER.later = `info ${btoa('C:\\Temp\\speedy-remote\\ab12\\nota.md')}\r\n`
+  await openRow(far, 'mac:/nota.md')
+  await w.clock.advance(1000)
+  VIEWER.later = ''
+  expect(REMOTE.asked.filter(one => one.mode === 'info').at(-1)).toEqual({ mode: 'info', host: 'mac', path: '/nota.md', brief: '1' })
+  expect(DIALOG.infos.at(-1)).toBe('Nombre\tnota.md\nRuta\t/nota.md')
   // 🔗 copies its path as that machine writes it; 📋 puts the copy on the clipboard and the path there in the prompt.
   await menuAct(far, 'path', 'mac:/nota.md')
   expect(copies.at(-1)).toBe('/nota.md')

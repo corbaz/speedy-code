@@ -2196,9 +2196,10 @@ const capturePopups = new Set<AbortController>()
  * kind to show it. With `replacing`, this popup is that one shown by another: the one before stays up until
  * this one is (and is closed then, or when this one ends without ever being up), so nothing blinks between.
  * With `among`, the names in its folder the arrows go to (SPEEDY_AMONG): a filter's files found there, not
- * all the folder holds.
+ * all the folder holds. With `onInfo`, the popup has Info at the left of its bottom line (SPEEDY_HAS_INFO), and a
+ * press on it is told there with the file shown.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[]) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[], onInfo?: (file: string) => void) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2225,7 +2226,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}), ...(onViewing && among ? { SPEEDY_AMONG: toBase64Utf8(among.join('\n')) } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}), ...(onViewing && among ? { SPEEDY_AMONG: toBase64Utf8(among.join('\n')) } : {}), ...(onInfo ? { SPEEDY_HAS_INFO: '1' } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -2269,6 +2270,12 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         if (line.startsWith('viewing ')) {
           const file = fromBase64Utf8(line.slice('viewing '.length).trim())
           if (file) onViewing?.(file)
+          continue
+        }
+        // `info <base64 path>`: Info pressed, on the file shown.
+        if (line.startsWith('info ')) {
+          const file = fromBase64Utf8(line.slice('info '.length).trim())
+          if (file) onInfo?.(file)
           continue
         }
         // `next <base64 path>`: an arrow came to a file of another kind, for a popup of its own to show.
@@ -3355,7 +3362,7 @@ async function runExplorerTool ($: EngineInterface, kind: string, path: string, 
   await forgetFound($)
   // 📂 opens the file in the viewer, as a double click on its name does, and keeps what 📋 took.
   if (kind === 'open') {
-    void viewTreeFile($, path)
+    void viewTreeFile($, path, surface)
     return
   }
   // ℹ shows all that is known of it, and keeps what 📋 took too.
@@ -4147,13 +4154,15 @@ export function infoText (rows: ReadonlyArray<readonly [string, string]>) {
 /**
  * ℹ: all that is known of a file, a folder or a disk, in the dialog, a row each: file_info.py reads it here,
  * remote.py on another machine (the machine's name first). Copiar puts it in the prompt and on the clipboard.
+ * Brief, the viewer's Info: only what a file manager says of it (SPEEDY_BRIEF), its name, when it was modified,
+ * its kind, its size and its path (another machine's as the explorer writes it, with no row of its own).
  */
-async function showInfo ($: EngineInterface, path: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
+async function showInfo ($: EngineInterface, path: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface'], isBrief = false) {
   const remote = remoteOf(path)
   const name = path.split('/').filter(Boolean).pop() ?? path
   const env = remote
-    ? { SPEEDY_HOST: remote.host, SPEEDY_PATH: remote.path, PYTHONIOENCODING: 'utf-8' }
-    : { SPEEDY_FILE: await nativePath($, path), PYTHONIOENCODING: 'utf-8' }
+    ? { SPEEDY_HOST: remote.host, SPEEDY_PATH: remote.path, PYTHONIOENCODING: 'utf-8', ...(isBrief ? { SPEEDY_BRIEF: '1' } : {}) }
+    : { SPEEDY_FILE: await nativePath($, path), PYTHONIOENCODING: 'utf-8', ...(isBrief ? { SPEEDY_BRIEF: '1' } : {}) }
   const script = `${$.plugin.root}/hooks/${remote ? 'remote.py' : 'file_info.py'}`
   const result = await $.process.run([await python($), script, ...(remote ? ['info'] : [])], { env }).catch(() => undefined)
   const read = infoRowsOf(result?.stdout ?? '')
@@ -4161,7 +4170,7 @@ async function showInfo ($: EngineInterface, path: string, surface: Parameters<E
     $.ui.toast(`speedy-code: no pude leer la info de ${name}.`)
     return
   }
-  const rows: Array<[string, string]> = remote ? [['Máquina', remote.host], ...read] : read
+  const rows: Array<[string, string]> = remote && !isBrief ? [['Máquina', remote.host], ...read] : read
   const answer = await askDialog($, 'info', path, '', '', false, rows.map(([label, value]) => `${label}\t${value}`).join('\n'))
   if (answer !== 'copy') return
   const text = infoText(rows)
@@ -4354,7 +4363,7 @@ let viewTurn = 0
  * is green from the press, and stays green while its popup is up, as the one being looked at, until another
  * press, or until the popup's arrows show another of its folder's: then that one is.
  */
-async function viewTreeFile ($: EngineInterface, path: string) {
+async function viewTreeFile ($: EngineInterface, path: string, surface: Parameters<EngineInterface['ui']['copy']>[0]['surface']) {
   const turn = ++viewTurn
   const key = `speedy:explorer-view:${path}`
   await update($, explorerFlash, () => key)
@@ -4395,6 +4404,9 @@ async function viewTreeFile ($: EngineInterface, path: string) {
       const folder = pathKey(folderOf(shown), now.caseless)
       return now.filter.paths.filter(one => !one.endsWith('/') && pathKey(folderOf(one), now.caseless) === folder).map(one => one.slice(one.lastIndexOf('/') + 1))
     }
+    // Info on the popup: what a file manager says of the file shown, in the dialog over it; of another
+    // machine's, the file there, not its copy here.
+    const onInfo = (shown: string) => { void showInfo($, remoteOf(path) ? path : shown.replace(/\\/g, '/'), surface, true) }
     // An arrow to a file of another kind: a popup of that kind shows it, in place of the one before, which
     // closes once it is up. The tree's mark goes to it at once. The press is over when the last popup is.
     const popups: Array<Promise<void>> = []
@@ -4403,7 +4415,7 @@ async function viewTreeFile ($: EngineInterface, path: string) {
       popups.push(runViewer($, 'view_file.ps1', shown, '', onShown, '', onViewing, onViewing && ((next, popup) => {
         onViewing(next)
         void show(next, () => undefined, popup)
-      }), replacing, among))
+      }), replacing, among, onInfo))
     }
     if (file) await show(file, () => { void isOver(true) })
     for (let at = 0; at < popups.length; at++) await popups[at]
@@ -5179,7 +5191,7 @@ async function explorerPane ($: EngineInterface, e: Drawn, columns: number, body
                 <Button
                   key={`${line.kind === 'dir' ? 'explorer' : 'explorer-file'}:${line.path}`}
                   plain
-                  onPress={() => { if (line.kind === 'dir') void toggleTreeFolder($, line.path); else { void forgetFound($); void viewTreeFile($, line.path) } }}
+                  onPress={() => { if (line.kind === 'dir') void toggleTreeFolder($, line.path); else { void forgetFound($); void viewTreeFile($, line.path, e.surface) } }}
                 >
                   <Text color={line.color} wrap="truncate-end">{line.text}</Text>
                 </Button>
@@ -6729,7 +6741,7 @@ export const register: Register = on => {
         await forgetFound($)
         if (said.isMenu === true || !isDoubleClick(`${EXPLORER_TREE}:${said.pick}`, await $.clock.now())) return result
         if (said.isFolder === true) await toggleTreeFolder($, said.pick)
-        else void viewTreeFile($, said.pick)
+        else void viewTreeFile($, said.pick, e.surface)
       } else if (typeof said?.act === 'string' && typeof said.path === 'string') {
         await runExplorerTool($, said.act, said.path, e.surface)
       }
