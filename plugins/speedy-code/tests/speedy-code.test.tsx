@@ -2188,8 +2188,9 @@ test('a chip pressed opens its image in a popup with Info, and Info shows that i
   on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
   on('session.id', () => ({ value: 'sesion-1' }))
   // Claude Code keeps the session's pasted images in TEMP/claude/<folder>/<session>/images.
+  // As written: on macOS the engine resolves a Windows path against the folder it runs in.
   on('fs.list', (_, e) => {
-    const path = e.path.replace(/\\/g, '/')
+    const path = asWritten(e.path)
     if (path === 'C:/Users/test/claude') return { value: [{ name: 'proyecto', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }
     if (path === 'C:/Users/test/claude/proyecto/sesion-1/images') return { value: [{ name: '3.png', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] }
     return { value: [] }
