@@ -61,14 +61,24 @@ class Input(unittest.TestCase):
 
 
 class Bar(unittest.TestCase):
-    def test_right_aligned_and_hit(self):
+    def test_centered_and_hit(self):
         placed, bars = host.lay_out(host.buttons({'model': {'display_name': 'Gemini'}}), 200)
-        last = placed[-1]
+        first, last = placed[0], placed[-1]
         self.assertEqual(last.key, 'exit')
-        self.assertEqual(last.start + last.width, 200)
+        # As many cells free before it as after it.
+        self.assertLessEqual(abs((first.start - 1) - (200 - (last.start + last.width - 1))), 1)
         self.assertIs(host.hit(placed, last.start), last)
         self.assertIsNone(host.hit(placed, 1))
         self.assertTrue(all(column < last.start for column in bars))
+
+    def test_nerd_icons_as_in_claude_code(self):
+        labels = {one.key: (one.label, one.color) for group in host.buttons({}, 'nerd') for one in group if one != '|'}
+        self.assertEqual(labels['copy'], ('   ', '#74c0fc'))
+        self.assertEqual(labels['texts'][0], ' ')
+        self.assertEqual(labels['exit'][0], '  ')
+        # A pending button stays dim whatever its glyph.
+        self.assertEqual(labels['shot'], ('   ', host.DIM))
+        self.assertEqual(host.cells(labels['copy'][0]), host.cells(' 📋 '))
 
     def test_narrow_window_drops_groups(self):
         placed, _ = host.lay_out(host.buttons({}), 60)

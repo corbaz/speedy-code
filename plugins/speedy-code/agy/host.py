@@ -272,9 +272,53 @@ class Button:
         return cells(self.label)
 
 
-def buttons(state):
-    """The bar's groups, in order, from agy's state as its status line gives it: each a list of buttons,
-    `|` standing for the dim bar that sets a group off."""
+# Claude Code's speedy saves the icon set chosen in ⚙ → Barra de Estado here; agy's bar draws the same.
+CLAUDE_STORE = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'store')
+
+# Each emoji the bar writes, with the Nerd Fonts glyph Claude Code's bar draws for it (register.tsx, NERD_ICONS).
+NERD_ICONS = {
+    '📋': '', '📥': '', '🖼': '', '🗑': '', '📸': '', '🗜': '',
+    '🔊': '', '🔇': '', '📎': '', '🎙': '', '🖋': '', '⏳': '',
+    '🔄': '', '⚙': '', '×': '', '⏎': '', '☰': '', '⏵': '', '⏸': '',
+}
+NERD_SIGN = re.compile('(%s)[︎️]?' % '|'.join(NERD_ICONS))
+# A glyph spills over the cell after it: a no-break space, so the terminal paints it in the glyph's color.
+GLYPH_GAP = ' '
+# With glyphs, as Claude Code's bar colors them (register.tsx, NERD_COLORS): an emoji has its own colors.
+NERD_COLORS = {'copy': '#74c0fc', 'paste': '#63e6be', 'texts': '#63e6be', 'image': '#b197fc', 'images': '#b197fc',
+               'shot': '#ffa8a8', 'clear': '#ff8787', 'reload': '#4dabf7', 'settings': '#ced4da'}
+
+
+def icon_set():
+    """'nerd' or 'emoji', as chosen for Claude Code's bar; emoji when nothing was chosen."""
+    try:
+        names = [name for name in os.listdir(CLAUDE_STORE) if name.startswith('speedy-code_speedy-code-')]
+        with open(os.path.join(CLAUDE_STORE, names[0]), encoding='utf-8') as file:
+            return 'nerd' if json.load(file).get('icons') == 'nerd' else 'emoji'
+    except (OSError, IndexError, ValueError, AttributeError):
+        return 'emoji'
+
+
+def nerd_text(text):
+    """`text` with each emoji as its glyph and a cell after it to spill over; × is thin and takes none."""
+    return NERD_SIGN.sub(lambda found: NERD_ICONS[found.group(1)] + ('' if found.group(1) == '×' else GLYPH_GAP), text)
+
+
+def buttons(state, icons='emoji'):
+    """The bar's groups, in order, from agy's state as its log gives it: each a list of buttons,
+    `|` standing for the dim bar that sets a group off; drawn with `icons`, as Claude Code's bar is."""
+    groups = plain_buttons(state)
+    if icons == 'nerd':
+        for group in groups:
+            for one in group:
+                if one != '|':
+                    one.label = nerd_text(one.label).replace('▾ ', ' ')
+                    if one.color != DIM:
+                        one.color = NERD_COLORS.get(one.key, one.color)
+    return groups
+
+
+def plain_buttons(state):
     model = state.get('model') or {}
     name = model.get('display_name') or model.get('id') or 'modelo'
     effort = (model.get('effort') or '').lower()
@@ -294,7 +338,8 @@ def buttons(state):
         Button('images', '▾ ', DIM, 'historial de imágenes (falta)'),
         Button('clear', ' 🗑️ ', GRAY, 'borrar el prompt'),
     ]
-    model_group = ['|', Button('model', ' %s ' % name, MODEL_COLOR, 'modelo', True)]
+    # The model's ▾ only when there is no effort beside it to carry one, as in Claude Code's bar.
+    model_group = ['|', Button('model', (' %s ' if effort else ' %s ▾ ') % name, MODEL_COLOR, 'modelo', True)]
     if effort:
         model_group.append(Button('effort', '· %s ▾ ' % effort, EFFORT_COLORS.get(effort, GRAY), 'esfuerzo', True))
     return [
@@ -303,9 +348,9 @@ def buttons(state):
         [Button('mode', ' %s ▾ ' % mode, MODE_COLORS.get(mode, GRAY), 'modo de permisos', True)],
         ['|', Button('switch', ' 🔊 ', DIM, 'narrador (falta)'), Button('play', ' ⏵ ', DIM, 'repetir audio (falta)'),
          Button('clip', ' 📎 ', DIM, 'historial de audios (falta)')],
-        [Button('mic', ' 🎤 ', GRAY, 'dictar')],
+        [Button('mic', ' 🎙️ ', GRAY, 'dictar')],
         ['|', Button('polish', ' 🖋️ ', DIM, 'corregir prompt (falta)')],
-        [Button('send', ' ⏎ ', GREEN, 'enviar prompt'), Button('sessions', ' ☰ ', '#74c0fc', 'historial de chats')],
+        [Button('send', ' ⏎ ', GREEN, 'enviar prompt'), Button('sessions', ' ☰ ', '#63e6be', 'historial de chats')],
         [Button('compact', ' 🗜️ ', '#ff6b6b', 'compactar chat')],
         [Button('new', ' + ', GREEN, 'nuevo chat')],
         ['|', Button('reload', ' 🔄 ', GRAY, 'reiniciar agy')],
@@ -319,8 +364,8 @@ DROP_ORDER = [9, 3, 5, 0, 2, 7]
 
 
 def lay_out(groups, width):
-    """The buttons that fit in `width` cells, right aligned, each with its first column (1-based) set;
-    and the columns of the bars between groups."""
+    """The buttons that fit in `width` cells, centered as Claude Code's bar is, each with its first column
+    (1-based) set; and the columns of the bars between groups."""
     groups = list(groups)
     alive = list(range(len(groups)))
 
@@ -332,7 +377,7 @@ def lay_out(groups, width):
             break
         if drop in alive:
             alive.remove(drop)
-    column = max(1, width - sum(size(index) for index in alive))
+    column = 1 + max(0, (width - sum(size(index) for index in alive)) // 2)
     placed, bars = [], []
     for index in alive:
         for one in groups[index]:
@@ -570,7 +615,8 @@ class Host:
 
     def redraw(self):
         """Draws the bar again; called with the lock held."""
-        self.placed, self.bars = lay_out(buttons(self.log.state), self.cols)
+        self.placed, self.bars = lay_out(buttons(self.log.state, icon_set()), self.cols)
+        debug('bar', ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
         self.console.write(draw(self.placed, self.bars, self.rows, self.flashed, self.note))
 
     def refresh(self):
