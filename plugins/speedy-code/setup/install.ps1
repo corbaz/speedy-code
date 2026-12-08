@@ -73,10 +73,10 @@ Step 'python' 'Creando el entorno con Python 3.12' {
 }
 
 Step 'packages' 'Instalando las voces y el dictado' {
-  Run { uv pip install --python $python edge-tts transcribe-cpp sounddevice numpy pdfminer.six jsbeautifier cssbeautifier msdoc2docx sharepoint-to-text }
+  Run { uv pip install --python $python edge-tts transcribe-cpp sounddevice numpy pdfminer.six jsbeautifier cssbeautifier msdoc2docx sharepoint-to-text pywinpty pyte }
   if ($LASTEXITCODE -ne 0) { throw "uv pip install salió con $LASTEXITCODE" }
   # transcribe-cpp notes on stderr as it loads: Run keeps them from counting as a failure.
-  Run { & $python -c "import edge_tts, transcribe_cpp, sounddevice, numpy, pdfminer, jsbeautifier, cssbeautifier, doc2docx, sharepoint2text, xlrd, openpyxl" }
+  Run { & $python -c "import edge_tts, transcribe_cpp, sounddevice, numpy, pdfminer, jsbeautifier, cssbeautifier, doc2docx, sharepoint2text, xlrd, openpyxl, winpty, pyte" }
   if ($LASTEXITCODE -ne 0) { throw 'los paquetes no se pueden importar' }
   'edge-tts, transcribe-cpp, sounddevice, numpy, pdfminer.six, los formateadores y los lectores de Office viejo listos'
 }
