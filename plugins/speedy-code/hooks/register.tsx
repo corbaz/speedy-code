@@ -1854,7 +1854,8 @@ export function wakeText (checked: readonly number[], folder: string, branch: st
  * Starts the popup of the images copied (copies.ps1 on Windows, copies.py on macOS), standing by on `wake`.
  * A card pressed says `pick <id>` once the popup is gone, and that image is pasted as 🖼️ pastes; a box
  * checked says `paste <id>`, unchecked `unpaste <id>`; a card's 🗑 says `delete <id>`, "Borrar Historial"
- * says `clear`.
+ * says `clear`. A card's ⓘ says `info <id>`: that image's name, date, kind, size and path, in a dialog over the
+ * popup, which stays up.
  */
 function startCopies ($: EngineInterface, wake: string): CopiesRun {
   const controller = new AbortController()
@@ -1885,6 +1886,13 @@ function startCopies ($: EngineInterface, wake: string): CopiesRun {
           } else if (line === 'clear') await clearCopies($, 'images')
           else if (/^delete \d+$/.test(line)) await forgetCopy($, 'images', Number(line.slice('delete '.length)))
           else if (/^unpaste \d+$/.test(line)) await unpasteCopy($, Number(line.slice('unpaste '.length)))
+          else if (/^info \d+$/.test(line)) {
+            await readCopies($)
+            const shown = (await read($, copiedImages)).find(one => one.id === Number(line.slice('info '.length)))
+            // The dialog is waited for apart: the popup goes on being heard meanwhile.
+            if (shown) void showInfo($, shown.path, undefined, true)
+            else $.ui.toast('speedy-code: esa imagen ya no está guardada.')
+          }
           else if (/^(pick|paste) \d+$/.test(line)) {
             // `pick`: a card pressed, the popup gone. `paste`: a card checked, the popup still up, the keys
             // already given back to the terminal. Each is pasted in turn, as 🖼️ pastes.
@@ -2176,8 +2184,15 @@ export function fileMention (path: string) {
   return /\s/.test(path) ? `@"${path}"` : `@${path}`
 }
 
-/** Shows a pasted image in a popup in the middle of the screen, in its own proportions; another file shown closes it. */
-const openView = ($: EngineInterface, image: PastedImage) => runViewer($, 'view.ps1', image.path)
+/**
+ * Shows a pasted image in a popup in the middle of the screen, in its own proportions; another file shown closes it.
+ * Info at the left of its bottom line shows over it its name, date, kind, size and path.
+ */
+const openView = ($: EngineInterface, image: PastedImage, surface?: Parameters<EngineInterface['ui']['copy']>[0]['surface']) =>
+  runViewer($, 'view.ps1', image.path, '', undefined, '', undefined, undefined, undefined, undefined, shown => void showInfo($, slashedPath(shown), surface, true))
+
+/** A path with forward slashes, as the mod writes its own: what a popup says comes in Windows' backslashes. */
+const slashedPath = (path: string) => path.replace(/\\/g, '/')
 
 /** The popup a narration kept sounds in, while it does: `stop` closes it. */
 let popupPlay: AbortController | undefined
@@ -2734,7 +2749,7 @@ async function takeShot ($: EngineInterface) {
   await keepPasted($)
   // Its preview, after the paste: the popup takes the keys as it comes up. With the popup of images copied up,
   // none: the capture comes into it as the newest card, and a second window over it would hide it.
-  if (!copiesPopup) void runViewer($, 'view.ps1', file, '', undefined, name)
+  if (!copiesPopup) void runViewer($, 'view.ps1', file, '', undefined, name, undefined, undefined, undefined, undefined, shown => void showInfo($, slashedPath(shown), undefined, true))
 }
 
 /**
@@ -4406,7 +4421,7 @@ async function viewTreeFile ($: EngineInterface, path: string, surface: Paramete
     }
     // Info on the popup: what a file manager says of the file shown, in the dialog over it; of another
     // machine's, the file there, not its copy here.
-    const onInfo = (shown: string) => { void showInfo($, remoteOf(path) ? path : shown.replace(/\\/g, '/'), surface, true) }
+    const onInfo = (shown: string) => { void showInfo($, remoteOf(path) ? path : slashedPath(shown), surface, true) }
     // An arrow to a file of another kind: a popup of that kind shows it, in place of the one before, which
     // closes once it is up. The tree's mark goes to it at once. The press is over when the last popup is.
     const popups: Array<Promise<void>> = []
@@ -6820,7 +6835,7 @@ export const register: Register = on => {
     } else if (e.element.startsWith('speedy:draft-image:')) {
       // A chip above the prompt: its image opens straight in the popup, with no menu.
       const image = await draftImage($, Number(e.element.slice('speedy:draft-image:'.length)))
-      if (image) void openView($, image)
+      if (image) void openView($, image, e.surface)
       else $.ui.toast('speedy-code: esa imagen ya no está guardada.')
     } else if (Object.hasOwn(READ_KEYS, e.element)) {
       await readPending($, READ_KEYS[e.element] ?? 'selection')

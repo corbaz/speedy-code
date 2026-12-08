@@ -24,7 +24,9 @@ const FILES = { copied: [] as string[], trashed: [] as string[], renamed: [] as 
 /** What the explorer's paste.py was asked, and what it says. */
 const PASTE = { ran: [] as string[], says: 'done' }
 /** What 📸 was asked: the captures taken (where each is kept, and whether to paste it), the previews opened, what the capture says and what its popup does. */
-const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', app: '', gate: undefined as Promise<void> | undefined, stays: false, open: 0, shifts: [] as string[] }
+const SHOT = { taken: [] as string[], previews: [] as string[], says: 'shot 800x600 attached', popupSays: '', app: '', gate: undefined as Promise<void> | undefined, stays: false, open: 0, shifts: [] as string[], infos: [] as string[] }
+/** A pasted image's popup (view.ps1, view.py) but a capture's: what each was told, and what a press on it says. */
+const IMAGE_VIEW = { envs: [] as Array<Record<string, string>>, says: '' }
 /** The clipboard's text when a test changes it midway; undefined: the one its world was given. */
 const CLIPBOARD = { now: undefined as string | undefined, isSlow: false }
 /** What the explorer's dialog answers (dialog.ps1), and the modes it was asked in. */
@@ -452,6 +454,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       SHOT.previews.push(`${e.argv.some(arg => arg.endsWith('view.ps1')) ? 'view.ps1' : (e.env.SPEEDY_POPUP ?? '').split('/').pop()} ${e.env.SPEEDY_IMAGE ?? ''} as ${e.env.SPEEDY_SAVE}`)
       SHOT.app = `${e.env.SPEEDY_APP ?? ''} | ${typeof e.env.SPEEDY_PLACE} | ${typeof e.env.SPEEDY_BRANCH}`
       SHOT.shifts.push(e.env.SPEEDY_SHIFT ?? '')
+      SHOT.infos.push(e.env.SPEEDY_HAS_INFO ?? '')
       // A preview left open stays so until the test closes it, or the mod ends it.
       SHOT.open += 1
       try {
@@ -463,6 +466,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       } finally {
         SHOT.open -= 1
       }
+      return { value: { code: 0, signal: null } }
+    }
+    if (e.argv.some(arg => arg.endsWith('view.ps1')) || (e.env?.SPEEDY_POPUP ?? '').endsWith('view.py')) {
+      IMAGE_VIEW.envs.push(e.env ?? {})
+      yield { stream: 'stdout' as const, text: `shown\r\n${IMAGE_VIEW.says}` }
       return { value: { code: 0, signal: null } }
     }
     if (e.argv.some(arg => arg.endsWith('view_file.ps1'))) {
@@ -1461,8 +1469,10 @@ test('▾ beside 🖼️ shows the images copied in a popup, as Windows + V does
 
 test('a box checked in the popup pastes its image with the popup still up, one more for each; unchecked, takes it out of the prompt; its 🗑️ forgets that one image', { timeoutMs: 30000 }, async ($, on) => {
   COPIES.history = HISTORY
-  COPIES.popupSays = 'paste 7\r\npaste 5\r\nunpaste 7\r\ndelete 7\r\n'
+  COPIES.popupSays = 'paste 7\r\npaste 5\r\nunpaste 7\r\ndelete 7\r\ninfo 5\r\ninfo 99\r\n'
   COPIES.checked = []
+  DIALOG.asked = []
+  TOASTS.length = 0
   // The draft as Claude Code keeps it: an `[Image #N]` for each image pasted, until the mod writes it anew.
   let pasted: string[] = []
   let written: string | undefined
@@ -1482,6 +1492,12 @@ test('a box checked in the popup pastes its image with the popup still up, one m
     expect(fills).toEqual([{ text: 'Mirá [Image #2] esto', mode: 'replace' }])
     const forgot = w.ran.find(argv => argv.includes('forget'))
     expect(forgot?.slice(-4)).toEqual(['forget', 'C:\\Users\\test\\speedy-code\\clipboard', 'images', '7'])
+    // A card's ⓘ: that image's name, date, kind, size and path in the dialog, the popup still up; one no longer
+    // kept says so.
+    expect(FILE_INFO.asked.at(-1)).toBe('C:\\Users\\test\\speedy-code\\clipboard\\images\\5.png')
+    expect(FILE_INFO.briefs.at(-1)).toBe('1')
+    expect(DIALOG.asked).toEqual(['info'])
+    expect(TOASTS).toContain('speedy-code: esa imagen ya no está guardada.')
     // Opened again, the popup checks the box of 5, still in the prompt.
     COPIES.popupSays = ''
     await ui.post({ isClicked: true }, { in: 'speedy:copied' })
@@ -2165,6 +2181,48 @@ test('a draft naming [Image #3] is painted, and its chip above the prompt shows'
   await w.clock.advance(600)
   expect(painted.length).toBe(1)
   await ui.unmount()
+})
+
+test('a chip pressed opens its image in a popup with Info, and Info shows that image\'s name, date, kind, size and path', { timeoutMs: 30000 }, async ($, on) => {
+  const draft = 'mirá esto [Image #3]'
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
+  on('session.id', () => ({ value: 'sesion-1' }))
+  // Claude Code keeps the session's pasted images in TEMP/claude/<folder>/<session>/images.
+  on('fs.list', (_, e) => {
+    const path = e.path.replace(/\\/g, '/')
+    if (path === 'C:/Users/test/claude') return { value: [{ name: 'proyecto', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }
+    if (path === 'C:/Users/test/claude/proyecto/sesion-1/images') return { value: [{ name: '3.png', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] }
+    return { value: [] }
+  })
+  IMAGE_VIEW.envs = []
+  IMAGE_VIEW.says = `info ${btoa('C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png')}\r\n`
+  const said = FILE_INFO.says
+  FILE_INFO.says = JSON.stringify({ rows: [['Nombre', '3.png'], ['Fecha de modificación', '08/12/2026 10:15'], ['Tipo', 'Imagen PNG'], ['Tamaño', '684 bytes'], ['Path', 'C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png']] })
+  DIALOG.asked = []
+  DIALOG.answer = 'copy'
+  const fills: string[] = []
+  on('prompt.fill', (_, e) => { fills.push(e.text); return { isFilled: true } })
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await w.clock.advance(600)
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:draft-image:3' })
+    await w.clock.settle()
+    expect(IMAGE_VIEW.envs.length).toBe(1)
+    expect(IMAGE_VIEW.envs[0]?.SPEEDY_IMAGE).toBe('C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png')
+    expect(IMAGE_VIEW.envs[0]?.SPEEDY_HAS_INFO).toBe('1')
+    expect(FILE_INFO.asked.at(-1)).toBe('C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png')
+    expect(FILE_INFO.briefs.at(-1)).toBe('1')
+    expect(DIALOG.asked).toEqual(['info'])
+    expect(DIALOG.infos.at(-1)).toBe('Nombre\t3.png\nFecha de modificación\t08/12/2026 10:15\nTipo\tImagen PNG\nTamaño\t684 bytes\nPath\tC:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png')
+    expect(fills.at(-1)).toBe('\nNombre: 3.png\nFecha de modificación: 08/12/2026 10:15\nTipo: Imagen PNG\nTamaño: 684 bytes\nPath: C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\3.png\n')
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    IMAGE_VIEW.says = ''
+    FILE_INFO.says = said
+    DIALOG.answer = 'cancel'
+  }
 })
 
 test('🗜️ is always in the footer, whatever the context used', { timeoutMs: 30000 }, async ($, on) => {
@@ -3245,7 +3303,9 @@ test('📸 stands first, at the left of 📋: the capture goes to the clipboard 
   SHOT.previews.length = 0
   SHOT.says = 'shot 800x600 attached'
   SHOT.popupSays = 'saved QzpcVXNlcnNcdGVzdFxQaWN0dXJlc1xzcGVlZHktY29kZVxjYXB0dXJhLnBuZw==\r\n'
+  SHOT.infos.length = 0
   TOASTS.length = 0
+  DIALOG.asked = []
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     const controls = (await ui.findAll({ type: 'Client' })).map(client => String(client.key ?? ''))
@@ -3266,6 +3326,17 @@ test('📸 stands first, at the left of 📋: the capture goes to the clipboard 
     expect(SHOT.previews[0]).toMatch(/^view\.ps1 C:\\Users\\test\\speedy-code\\shots\\(captura_\d\d-\d\d-\d\d_\d\d-\d\d-\d\d\.png) as \1$/)
     // Guardar pressed there: the popup says where it wrote it.
     expect(TOASTS).toContain('speedy-code: guardé la captura en C:\\Users\\test\\Pictures\\speedy-code\\captura.png')
+    // It has Info at the left of its bottom line: pressed, it shows the capture's name, date, kind, size and path.
+    expect(SHOT.infos).toEqual(['1'])
+    const shot = /^view\.ps1 (\S+) as /.exec(SHOT.previews[0] ?? '')?.[1] ?? ''
+    SHOT.popupSays = `info ${btoa(shot)}\r\n`
+    await ui.post({ isClicked: true }, { in: 'speedy:shot' })
+    await w.clock.settle()
+    expect(SHOT.previews.length).toBe(2)
+    const second = /^view\.ps1 (\S+) as /.exec(SHOT.previews[1] ?? '')?.[1] ?? ''
+    expect(FILE_INFO.asked.at(-1)).toBe(second)
+    expect(FILE_INFO.briefs.at(-1)).toBe('1')
+    expect(DIALOG.asked).toEqual(['info'])
     await ui.unmount()
   } finally {
     SHOT.popupSays = ''
