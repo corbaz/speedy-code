@@ -53,6 +53,26 @@ finds agy itself by its own path (`%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bi
 `agy_command.py remove` takes the launcher and the PATH entry away; the setup's uninstaller runs it.
 `plugins/speedy-code/agy/speedy-agy.cmd` still runs the host by its whole path, for a shortcut made before.
 
+## Settings (⚙)
+
+⚙ opens Claude Code's own settings menu, as wide as the window, in four tabs and the same order and colors:
+
+- **Instalación**: each setup step with ✔ / ✘ and what it found (python, packages, model, microphones, fonts, ffmpeg,
+  git, accessibility, Groq key; uv, voices, remotes and prefs show what the last run told), and the buttons
+  **Instalar / reparar todo**, **Instalar sin dictado (750 MB menos)** and **Desinstalar** (asked twice, the second
+  within 10 s). On Windows they run `setup/install.ps1` / `uninstall.ps1`, on macOS `setup/install.sh` / `uninstall.sh`,
+  and the last lines they print show under the buttons.
+- **Barra de Estado**: Barra speedy-code, Iconos (with the `prueba:` glyphs), Ver labels, Avisos (agy's own), the
+  terminal's font (JetBrains Mono or Meslo, by `setup/terminal_font.py`) and its size, COLORES (the four levels) and
+  PRIORIDAD AL ACHICARSE (▲ ▼), and **Restaurar los valores por defecto**.
+- **Redes Sociales**: the table Red / Usuario / Link; **+** adds an account of a network, **−** removes an added one,
+  a click on a user name types it (Enter keeps it, Esc leaves it). The Redes ▾ menu of the bar updates at once.
+- **agy**: **🔧 Configuración de agy**, agy's own `/config`.
+
+Levels, priority, font, size and accounts are written to Claude Code's store (`~/.claude/plugins/store/speedy-code_*`)
+and the levels and priority to `~/.claude/speedy-code/levels.json`, so Claude Code and agy share them. Every row is a
+table (name 28 cells, state 27, then its buttons) and each icon is a single-cell sign, so the columns line up.
+
 ## Platforms
 
 - **Windows**: Windows Terminal, with PowerShell or Git Bash in it. agy runs in a ConPTY (pywinpty).

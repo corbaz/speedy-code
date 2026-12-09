@@ -157,6 +157,20 @@ def run(argv, env=None, data=None, timeout=None):
     return out.decode('utf-8', 'replace')
 
 
+def run_status(argv, env=None, timeout=None):
+    """A script's exit code and its whole output; (-1, '') when it could not run or took longer than `timeout`."""
+    try:
+        process = spawn(argv, env)
+    except OSError:
+        return -1, ''
+    try:
+        out, _ = process.communicate(timeout=timeout)
+    except subprocess.SubprocessError:
+        kill(process)
+        return -1, ''
+    return process.returncode, out.decode('utf-8', 'replace')
+
+
 def kill(process):
     """Ends a script and what it started (the voice's player, a popup's window)."""
     if process is not None and process.poll() is None:
@@ -174,15 +188,45 @@ def kill(process):
 # ---- Settings -----------------------------------------------------------------------------------------
 
 
+def claude_store_file():
+    """The file Claude Code's speedy keeps its settings in ('' when it has none)."""
+    try:
+        names = [name for name in os.listdir(CLAUDE_STORE) if name.startswith('speedy-code_speedy-code-')]
+    except OSError:
+        return ''
+    return os.path.join(CLAUDE_STORE, names[0]) if names else ''
+
+
 def claude_settings():
     """What was chosen in Claude Code's speedy (its ⚙): the voices, the narrator, the icons."""
     try:
-        names = [name for name in os.listdir(CLAUDE_STORE) if name.startswith('speedy-code_speedy-code-')]
-        with open(os.path.join(CLAUDE_STORE, names[0]), encoding='utf-8') as file:
+        with open(claude_store_file(), encoding='utf-8') as file:
             found = json.load(file)
         return found if isinstance(found, dict) else {}
-    except (OSError, IndexError, ValueError):
+    except (OSError, ValueError):
         return {}
+
+
+def claude_store_write(key, value):
+    """Sets `key` in Claude Code's store as `value`, so what is chosen in agy's ⚙ is what Claude Code's ⚙ has
+    (the levels, the priority, the font, the accounts), every other key as it was; written whole to a temporary
+    file and put in its place. Nothing is done, nothing said, where Claude Code has no store: whether it was written."""
+    path = claude_store_file()
+    if not path:
+        return False
+    try:
+        with open(path, encoding='utf-8') as file:
+            found = json.load(file)
+        if not isinstance(found, dict):
+            return False
+        found[key] = value
+        temporary = path + '.agy.tmp'
+        with open(temporary, 'w', encoding='utf-8') as file:
+            json.dump(found, file, indent=2, ensure_ascii=False)
+        os.replace(temporary, path)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def voice_now():

@@ -712,8 +712,9 @@ class Menu:
     above the prompt: framed in its color, its title on the frame. A click on a row, or ↑ ↓ and Enter, does
     what the row does; Esc or a click away closes it, and agy's rows come back as agy left them."""
 
-    def __init__(self, key, title, color, build):
-        self.key, self.title, self.color, self.build = key, title, color, build
+    def __init__(self, key, title, color, build, wide=False):
+        # `wide`: as wide as the window, as Claude Code's settings band is; the others keep MENU_WIDTH.
+        self.key, self.title, self.color, self.build, self.wide = key, title, color, build, wide
         self.rows = []
         self.top = self.bottom = self.left = self.width = 0
         self.selected = None
@@ -722,7 +723,7 @@ class Menu:
     def lay_out(self, area, cols, icons='emoji'):
         """Builds the rows again for a window `cols` wide whose agy takes `area` rows."""
         self.icons = icons
-        self.width = max(20, min(cols, MENU_WIDTH))
+        self.width = max(20, min(cols, cols if self.wide else MENU_WIDTH))
         self.left = 1 + max(0, (cols - self.width) // 2)
         rows = self.build(self.width - 4)
         if icons == 'nerd':
@@ -784,6 +785,163 @@ class Menu:
             self.selected = doing[0] if step > 0 else doing[-1]
         else:
             self.selected = doing[(doing.index(self.selected) + step) % len(doing)]
+
+
+# ---- ⚙ Claude Code's settings, as agy's ⚙ has them (register.tsx: settingsMenu and its helpers) ---------
+
+# The folder of the plugin: its setup/ scripts are the ones Claude Code's ⚙ runs.
+PLUGIN_ROOT = os.path.dirname(speedy.HOOKS)
+# The columns of the table of accounts: +, badge, network, user name; the link takes the rest.
+SOCIAL_PLUS_WIDTH = 4
+SOCIAL_BADGE_WIDTH = 5
+SOCIAL_NAME_WIDTH = 12
+SOCIAL_FIELD_WIDTH = 28
+# The gap between two tables, and the least a link column may be.
+TABLE_GAP = 3
+MIN_LINK_WIDTH = 26
+# What the settings above the tables are: a name, what is in use, and what changes it.
+NAME_WIDTH = 28
+STATE_WIDTH = 27
+# The setup's steps: the widest name with its mark, how many of its last lines show, and how long Desinstalar waits
+# for the second press.
+STEP_WIDTH = 51
+SETUP_LOG_LINES = 6
+REMOVE_ASK_SECONDS = 10
+PRIORITY_COLOR = '#74c0fc'
+DISABLED = '#495057'
+LABEL_FILL = '#ffd43b'
+NERD_HINT = '(¿cuadrados? falta una Nerd Font)'
+NERD_PROOF = ' prueba:      '
+LEVEL_COLORS = {'contextYellow': '#ffd43b', 'contextRed': '#ff6b6b', 'limitYellow': '#ffd43b', 'limitRed': '#ff6b6b'}
+# The level that goes with each, in the other direction: yellow stays under its red, red over its yellow.
+LEVEL_PAIR = {'contextYellow': 'contextRed', 'contextRed': 'contextYellow', 'limitYellow': 'limitRed',
+              'limitRed': 'limitYellow'}
+DEFAULT_LEVELS = {'contextYellow': 60, 'contextRed': 80, 'limitYellow': 75, 'limitRed': 90}
+# The status line's parts in their default priority, and how the settings name them.
+BAR_PARTS = [('core', 'Versión de Claude Code'), ('app', 'Versión de speedy-code'), ('five_hour', 'Límite de 5 horas'),
+             ('seven_day', 'Límite semanal'), ('scoped', 'Límite semanal del modelo'), ('context', 'Contexto'),
+             ('time', 'Tiempo de sesión'), ('tokens', 'Tokens in, out y caché')]
+DEFAULT_ORDER = [key for key, _ in BAR_PARTS]
+# The fonts terminal_font.py knows: its name for it, what it is called, and the start of its files' names.
+FONT_FAMILIES = [('jetbrains', 'JetBrains Mono', 'JetBrainsMonoNerdFont'), ('meslo', 'Meslo', 'MesloLGSNerdFont')]
+FONT_SIZES = [8, 9, 10, 11, 12, 13, 14, 16]
+DEFAULT_FONT_SIZE = 12
+# The setup's steps, by the name install.ps1 prints, and what each is for.
+SETUP_STEPS = [
+    ('uv', 'uv, el administrador de Python'),
+    ('python', 'Entorno de Python 3.12'),
+    ('packages', 'Voces y dictado (edge-tts, transcribe-cpp)'),
+    ('model', 'Modelo de dictado Nemotron (~750 MB, local)'),
+    ('mics', 'Micrófonos'),
+    ('voices', 'Voces de Edge (internet)'),
+    ('font', 'Fuente de iconos (Symbols Nerd Font)'),
+    ('fonts', 'Fuentes de texto (JetBrains Mono, Meslo)'),
+    ('ffmpeg', 'ffmpeg (videos que el sistema no reproduce)'),
+    ('git', 'git (la rama y la actualización)'),
+    ('remotes', 'Otras máquinas por ssh (opcional)'),
+    ('access', 'Accesibilidad (macOS: pegar imágenes y enviar)'),
+    ('groq', 'Clave de Groq (la pluma, opcional)'),
+    ('prefs', 'Claude Code: sesión normal al iniciar')]
+SETUP_MARKS = {'': ('·', '#868e96'), 'working': ('…', '#ffd43b'), 'ok': ('✔', '#51cf66'), 'fail': ('✘', '#ff6b6b')}
+ASK_REMOVE = ['¿Seguro? Se borran el entorno de Python, el modelo de dictado y el ffmpeg propio (vuelven con Instalar).',
+              'Tus audios, imágenes, historial y ajustes se quedan. Pulsá Desinstalar otra vez en 10 s para borrar.']
+# What an account's field asks for where the user name is not the plain one.
+SOCIAL_HINTS = {'gmail': 'usuario, sin @gmail.com', 'discord': 'ID numérico de usuario'}
+
+
+def bar_order_of(saved):
+    """A priority list as saved, made whole: the parts it knows in its order, once each, then any it lacks in the
+    default order (register.tsx: barOrderOf)."""
+    named = ['scoped' if key == 'cost' else key for key in saved] if isinstance(saved, list) else []
+    order = []
+    for key in named:
+        if key in DEFAULT_ORDER and key not in order:
+            order.append(key)
+    return order + [key for key in DEFAULT_ORDER if key not in order]
+
+
+def accounts_of(users, network):
+    """A network's accounts, by key: the first under the network's id, each one added after it under `id#2`,
+    `id#3`... in that order (register.tsx: accountsOf)."""
+    more = [key for key in users if key.startswith(network + '#')]
+    more.sort(key=lambda key: int(key.split('#')[1]) if key.split('#')[1].isdigit() else 0)
+    return [network] + more
+
+
+def pad(text, width):
+    """`text` as it is, its spaces kept, cut to `width` cells with … and filled with spaces to them."""
+    line = text if cells(text) <= width else text_line(text, width)
+    return line + ' ' * (width - cells(line))
+
+
+def dimmed(color):
+    """`color` as a dim text shows it: three fifths of each of its channels."""
+    return '#%02x%02x%02x' % tuple(int(int(color[at:at + 2], 16) * 0.6) for at in (1, 3, 5))
+
+
+def venv_python():
+    """The mod's own Python, where the setup puts it (whether or not it is there yet)."""
+    inside = ('bin', 'python') if speedy.MAC else ('Scripts', 'python.exe')
+    return os.path.join(os.path.expanduser('~'), '.claude', 'speedy-code', 'venv', *inside)
+
+
+def fonts_folder():
+    """Where the setup puts the fonts, the user's own."""
+    if speedy.MAC:
+        return os.path.join(os.path.expanduser('~'), 'Library', 'Fonts')
+    return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local'),
+                        'Microsoft', 'Windows', 'Fonts')
+
+
+def beside(left, right, width, gap):
+    """Two blocks of rows side by side: `left` filled to `width` cells, then `gap` cells, then `right`; what a
+    click on a part of either does stays with the part."""
+    rows = []
+    for index in range(max(len(left), len(right))):
+        one = left[index] if index < len(left) else Row([])
+        other = right[index] if index < len(right) else Row([])
+        parts = list(one.parts)
+        if other.parts:
+            used = sum(cells(part[0]) for part in parts)
+            parts.append((' ' * max(0, width - used) + ' ' * gap, None, False))
+        actions = dict(one.actions)
+        actions.update({len(parts) + number: work for number, work in other.actions.items()})
+        parts += other.parts
+        rows.append(Row(parts, actions=actions))
+    return rows
+
+
+def wrap_items(items, room):
+    """Buttons and notes, (text, color, bold, background, what a click does), in lines of `room` cells at most,
+    a cell between them; one wider than the room has a line of its own."""
+    lines, used = [[]], 0
+    for item in items:
+        width = cells(item[0])
+        gap = 1 if lines[-1] else 0
+        if lines[-1] and used + gap + width > room:
+            lines.append([])
+            used, gap = 0, 0
+        lines[-1].append(item)
+        used += gap + width
+    return lines
+
+
+def item_row(lead, items):
+    """A row: the parts of `lead`, then each of `items` (see wrap_items) a cell apart; a click on one does its work."""
+    parts, actions = list(lead), {}
+    for number, (text, color, bold, back, work) in enumerate(items):
+        if number:
+            parts.append((' ', None, False))
+        if work:
+            actions[len(parts)] = work
+        parts.append((text, color, bold, False, back) if back else (text, color, bold))
+    return Row(parts, actions=actions)
+
+
+def action(text, back, work):
+    """A button: black on `back`."""
+    return (text, '#000000', True, back, work)
+
 
 
 # ---- The session's state, from agy's log --------------------------------------------------------------
@@ -1806,7 +1964,9 @@ class Host:
         elif key == 'more':
             self.menu = Menu('more', 'Más', GRAY, self.more_rows)
         elif key == 'settings':
-            self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows)
+            self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows, wide=True)
+            if self.settings_tab == 'setup':
+                self.start_checks()
         elif key == 'texts':
             self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
         else:
@@ -1831,6 +1991,8 @@ class Host:
             self.sampler.stop()
         with self.lock:
             menu, self.menu = self.menu, None
+            if menu is not None and menu.key == 'settings':
+                self.stop_editing()
             if menu is not None and menu.top:
                 self.console.write(self.mirror.paint(menu.top, menu.bottom))
 
@@ -1848,6 +2010,12 @@ class Host:
             menu = self.menu
             if menu is None:
                 self.forward(key)
+            elif key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key):
+                # The window taking or losing the focus, or answering agy (where its cursor is, after a
+                # resize): agy's, and the menu stays.
+                self.forward(key)
+            elif self.editing and menu.key == 'settings':
+                self.edit_key(key)
             elif key == '\x1b':
                 self.close_menu()
             elif key in ('\x1b[A', '\x1bOA', '\x1b[B', '\x1bOB'):
@@ -1856,10 +2024,6 @@ class Host:
             elif key == '\r':
                 if menu.selected is not None:
                     self.menu_pick(menu.selected)
-            elif key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key):
-                # The window taking or losing the focus, or answering agy (where its cursor is, after a
-                # resize): agy's, and the menu stays.
-                self.forward(key)
             else:
                 self.close_menu()
                 self.forward(key)
@@ -2380,80 +2544,205 @@ class Host:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    # -- ⚙ speedy's own settings, as Claude Code's ⚙ has them
+    # -- ⚙ speedy's own settings, as Claude Code's ⚙ has them (register.tsx: settingsMenu)
 
-    SETTINGS_TABS = [('bar', 'Barra de Estado', '#4dabf7'), ('socials', 'Redes Sociales', '#f783ac'),
-                     ('agy', 'agy', MODEL_COLOR)]
+    # The tabs: key, name, color, the short name where the menu is narrow.
+    SETTINGS_TABS = [('setup', 'Instalación', '#51cf66', 'Instalar'), ('bar', 'Barra de Estado', '#4dabf7', 'Barra'),
+                     ('socials', 'Redes Sociales', '#f783ac', 'Redes'), ('agy', 'agy', MODEL_COLOR, 'agy')]
     LEVELS = [('contextYellow', 'Contexto usado · amarillo desde', ''), ('contextRed', 'Contexto usado · rojo desde',
                                                                          '⚠  compactar, y el aviso'),
               ('limitYellow', 'Límite usado · amarillo desde', ''), ('limitRed', 'Límite usado · rojo desde',
                                                                      '⚠  y el aviso')]
+    # The tab open, the account whose user name is being typed ('' when none) with what is typed, and the page of
+    # accounts shown.
+    settings_tab = 'bar'
+    editing = ''
+    edit_value = ''
+    social_page = 0
+
+    def setup_state(self):
+        """What the Instalación tab shows: each step's check, the log, and whether the setup (or its checks) runs."""
+        return self.__dict__.setdefault('setup', {'checks': {}, 'log': [], 'running': False, 'checking': False,
+                                                  'asked': None})
 
     def settings_rows(self, width):
-        """The tabs, then the open one: the bar (status line, icons, notices, colors), the networks, agy's own."""
-        open_tab = getattr(self, 'settings_tab', 'bar')
-        tabs = Row([], actions={})
-        for key, label, color in self.SETTINGS_TABS:
-            tabs.actions[len(tabs.parts)] = lambda key=key: self.settings_view(key)
-            tabs.parts.append((' %s ' % label, '#000000' if key == open_tab else color, True, False,
-                               color if key == open_tab else None))
-            tabs.parts.append((' ', None, False))
-        rows = [tabs, Row([])]
-        if open_tab == 'bar':
-            nerd = self.settings.icons == 'nerd'
-            for label, color, state, on, button, work in (
-                    (' ▤  Barra de estado ', '#4dabf7', '● sobre la barra' if self.status_on else '○ oculta',
-                     self.status_on, ' Ocultar ' if self.status_on else ' Mostrar ', self.switch_status),
-                    (' ◈  Iconos ', '#b197fc', '● Nerd Fonts' if nerd else '○ emojis', nerd,
-                     ' Volver a los emojis ' if nerd else ' Usar Nerd Fonts ', self.switch_icons),
-                    (' 💬 Avisos ', '#ffd43b', '● debajo de la barra' if self.notices_on else '○ apagados',
-                     self.notices_on, ' Apagar ' if self.notices_on else ' Encender ', self.switch_notices),
-                    (' 🏷️ Etiquetas ', '#ffa94d', '● sobre cada botón' if self.settings.labels else '○ ocultas',
-                     self.settings.labels, ' Ocultar ' if self.settings.labels else ' Mostrar ', self.switch_labels)):
-                row = Row([(label + ' ' * (22 - cells(label)), color, True), (state.ljust(22), GREEN if on else MUTED, on)],
-                          actions={})
-                row.actions[len(row.parts)] = work
-                row.parts.append((button, '#000000', True, False, '#868e96' if on else color))
-                rows.append(row)
-            rows.append(Row([]))
-            rows.append(Row([('COLORES', MUTED, True)]))
-            levels = self.levels()
-            for key, label, hint in self.LEVELS:
-                row = Row([(' ' + label.ljust(34), '#e9ecef', False)], actions={})
-                row.actions[len(row.parts)] = lambda key=key: self.step_level(key, -5)
-                row.parts.append((' − ', '#000000', True, False, '#ff8787'))
-                row.parts.append((' %3d%% ' % levels[key], '#ffd43b' if 'Yellow' in key else '#ff6b6b', True))
-                row.actions[len(row.parts)] = lambda key=key: self.step_level(key, 5)
-                row.parts.append((' + ', '#000000', True, False, GREEN))
-                row.parts.append(('  ' + hint, MUTED, False))
-                rows.append(row)
-            rows.append(Row([(text_line('  Los colores son los de Claude Code: cambiarlos aquí los cambia allá.', width),
-                              MUTED, False)]))
+        """The tabs, then the open one: the setup, the bar (status line, icons, labels, notices, font, colors,
+        priority), the networks, agy's own."""
+        inside = max(20, width)
+        narrow = inside < SOCIAL_PLUS_WIDTH + SOCIAL_BADGE_WIDTH + SOCIAL_NAME_WIDTH + SOCIAL_FIELD_WIDTH + MIN_LINK_WIDTH
+        open_tab = self.settings_tab
+        pager = []
+        if open_tab == 'setup':
+            body = self.setup_rows(inside, narrow)
+        elif open_tab == 'bar':
+            body = self.bar_rows(inside, narrow)
         elif open_tab == 'socials':
-            accounts = self.socials
-            for label, network, color, who, link in accounts:
-                rows.append(Row([(' %s' % label.ljust(5), color, True), (network.ljust(11), color, True),
-                                 (fit(who, 26), '#e9ecef', False), (text_line(link, max(10, width - 44)), MUTED, False)]))
-            if not accounts:
-                rows.append(Row([('Todavía no hay redes.', MUTED, False)]))
-            rows.append(Row([]))
-            rows.append(Row([(text_line('  Se cargan en Claude Code, ⚙️ → Redes Sociales: las dos las comparten.',
-                                        width), MUTED, False)]))
+            body, pager = self.accounts_table(inside)
         else:
             row = Row([(' 🔧 Configuración de agy ', '#000000', True, True, MODEL_COLOR)], actions={})
             row.actions[0] = self.open_agy_config
-            rows.append(row)
-            rows.append(Row([(text_line('  Abre /config de agy: sus propias opciones. También con 🔧 en la barra.',
-                                        width), MUTED, False)]))
-        return rows
+            body = [row, Row([(text_line('  Abre /config de agy: sus propias opciones. También con 🔧 en la barra.',
+                                         inside), MUTED, False)])]
+        tabs = Row([], actions={})
+        for key, label, color, short in self.SETTINGS_TABS:
+            tabs.actions[len(tabs.parts)] = lambda key=key: self.settings_view(key)
+            tabs.parts.append((' %s%s ' % ('▸ ' if key == open_tab else '', short if narrow else label),
+                               '#000000' if key == open_tab else color, True, False, color if key == open_tab else None))
+            tabs.parts.append((' ' * (1 if narrow else 2), None, False))
+        if pager:
+            tabs.parts.append(('  ', None, False))
+            for text, color, work in pager:
+                if work:
+                    tabs.actions[len(tabs.parts)] = work
+                tabs.parts.append((text, color, True))
+        return [tabs, Row([])] + body
 
     def settings_view(self, tab):
+        self.stop_editing()
         self.settings_tab = tab
         self.show_menu('settings')
+        if tab == 'setup':
+            self.start_checks()
 
     def open_agy_config(self):
         self.close_menu()
         self.command('agyconfig', '/config')
+
+    # -- ⚙ → Barra de Estado
+
+    def setting_rows(self, inside, narrow, name, tint, state, on, items, last=False):
+        """A setting as a table's row: a name of 28 cells, what is in use in 27, then what changes it (`items`, see
+        wrap_items), going on to the next line where the room ends; with too little room, under the name."""
+        room = inside - NAME_WIDTH - STATE_WIDTH
+        stacked = narrow or room < cells(' Usar barra speedy-code ')
+        color = '#51cf66' if on else '#868e96'
+        if stacked:
+            # The state goes on a line of its own where the name and it do not fit one.
+            if cells(name) + 2 + cells(state) <= inside:
+                rows = [Row([(name + '  ', tint, True), (state, color, True)])]
+            else:
+                rows = [Row([(name, tint, True)]), Row([(' ' + state, color, True)])]
+            rows += [item_row([(' ', None, False)], line) for line in wrap_items(items, inside - 1)]
+        else:
+            lead = [(name + ' ' * (NAME_WIDTH - cells(name)), tint, True),
+                    (state + ' ' * (STATE_WIDTH - cells(state)), color, True)]
+            lines = wrap_items(items, room)
+            rows = [item_row(lead, lines[0])] + [item_row([(' ' * (NAME_WIDTH + STATE_WIDTH), None, False)], line)
+                                                  for line in lines[1:]]
+        if stacked or last:
+            rows.append(Row([]))
+        return rows
+
+    def bar_rows(self, inside, narrow):
+        nerd = self.settings.icons == 'nerd'
+        stored = speedy.claude_settings()
+        try:
+            size = int(stored.get('fontSize') or 0)
+        except (TypeError, ValueError):
+            size = 0
+        family = stored.get('fontFamily') if stored.get('fontFamily') in [one[0] for one in FONT_FAMILIES] else 'jetbrains'
+        family_name = next(one[1] for one in FONT_FAMILIES if one[0] == family)
+        room = inside - NAME_WIDTH - STATE_WIDTH
+        rows = []
+        rows += self.setting_rows(inside, narrow, ' ▤  Barra speedy-code ', '#4dabf7',
+                                  '● activa' if self.status_on else '○ inactiva', self.status_on,
+                                  [action(' Ocultar la barra ' if self.status_on else ' Usar barra speedy-code ',
+                                          '#868e96' if self.status_on else '#4dabf7', self.switch_status)])
+        icons = [action(' Volver a los emojis ' if nerd else ' Usar Nerd Fonts ', '#868e96' if nerd else '#b197fc',
+                        self.switch_icons),
+                 # The glyphs themselves, whatever the set: they tell whether the terminal's font has them.
+                 (NERD_PROOF, '#b197fc', False, None, None)]
+        if not narrow and room >= cells(NERD_HINT) + 1:
+            icons.append((NERD_HINT, MUTED, False, None, None))
+        rows += self.setting_rows(inside, narrow, ' ◈  Iconos ', '#b197fc', '● Nerd Fonts' if nerd else '○ emojis', nerd,
+                                  icons)
+        labels = self.settings.labels
+        rows += self.setting_rows(inside, narrow, ' ⓘ  Ver labels ', LABEL_FILL,
+                                  '● al pasar el mouse' if labels else '○ ocultas', labels,
+                                  [action(' Ocultar labels ' if labels else ' Mostrar labels ',
+                                          '#868e96' if labels else LABEL_FILL, self.switch_labels)])
+        rows += self.setting_rows(inside, narrow, ' ▣  Avisos ', '#ffd43b',
+                                  '● debajo de la barra' if self.notices_on else '○ apagados', self.notices_on,
+                                  [action(' Apagar ' if self.notices_on else ' Encender ',
+                                          '#868e96' if self.notices_on else '#ffd43b', self.switch_notices)])
+        rows += self.setting_rows(
+            inside, narrow, ' Aa  Fuente de la terminal ', '#ffa94d',
+            '● %s · %d pt' % (family_name, size) if size else '○ la de tu terminal', size > 0,
+            [action(' %s ' % name, '#51cf66' if size and family == one else '#ffa94d',
+                    lambda one=one: self.set_font(one, size or DEFAULT_FONT_SIZE)) for one, name, _ in FONT_FAMILIES])
+        rows += self.setting_rows(
+            inside, narrow, '     Tamaño en puntos ', '#ffa94d', '', False,
+            [action(' %2d ' % one, '#51cf66' if size == one else '#ffa94d',
+                    lambda one=one: self.set_font(family, one)) for one in FONT_SIZES], True)
+        rows += self.tables_rows(inside, narrow)
+        return rows
+
+    def level_row(self, key, label, note, levels, narrow, side):
+        color = LEVEL_COLORS[key]
+        text = label.replace(' usado', '').replace(' desde', '') if narrow else label
+        number = '%d%%' % levels[key]
+        before = (6 - len(number)) // 2
+        parts = [(text + ' ' * ((22 if narrow else 38) - cells(text)), color, True),
+                 (' − ', '#000000', True, False, color),
+                 (' ' * before + number + ' ' * (6 - before - len(number)), color, True),
+                 (' + ', '#000000', True, False, color)]
+        if not (narrow or side or not note):
+            parts.append(('  ' + note, color, False))
+        return Row(parts, actions={1: lambda: self.step_level(key, -5), 3: lambda: self.step_level(key, 5)})
+
+    def priority_row(self, key, index, total, name_width):
+        parts = [('%2d ' % (index + 1), PRIORITY_COLOR, True),
+                 (fit(next(name for part, name in BAR_PARTS if part == key), name_width) + ' ', None, False)]
+        actions = {}
+        for glyph, delta, on in ((' ▲ ', -1, index > 0), (' ▼ ', 1, index < total - 1)):
+            if on:
+                actions[len(parts)] = lambda delta=delta: self.move_part(key, delta)
+                parts.append((glyph, '#000000', True, False, PRIORITY_COLOR))
+            else:
+                parts.append((glyph, DISABLED, False))
+            if delta < 0:
+                parts.append((' ', None, False))
+        return Row(parts, actions=actions)
+
+    def tables_rows(self, inside, narrow):
+        """COLORES and PRIORIDAD AL ACHICARSE: side by side where the width holds both, else one over the other,
+        and the button that puts them back as they start."""
+        levels, order = self.levels(), self.bar_order()
+        name_width = min(26, max(10, inside - 12))
+        side = not narrow and inside >= 38 + 12 + 4 + 3 + name_width + 1 + 7
+        priority_width = 3 + name_width + 1 + 7
+        two = side and inside >= 38 + 12 + 4 + 2 * priority_width + 3
+        reset = (' Restaurar los valores por defecto ', '#000000', True, False, '#4dabf7')
+        colors = [self.level_row(key, label, note, levels, narrow, side) for key, label, note in self.LEVELS]
+        priorities = [self.priority_row(key, index, len(order), name_width) for index, key in enumerate(order)]
+        title = Row([('COLORES', MUTED, True)])
+        priority_title = Row([('PRIORIDAD AL ACHICARSE', MUTED, True)])
+        if side:
+            title = Row([('COLORES', MUTED, True), ('  ', None, False), reset], actions={2: self.reset_levels})
+            if two:
+                half = (len(priorities) + 1) // 2
+                priorities = beside(priorities[:half], priorities[half:], priority_width, 3)
+            return beside([title] + colors, [priority_title] + priorities, 50, 4)
+        return ([title] + colors + [Row([]), priority_title] + priorities + [Row([])] +
+                [Row([reset], actions={0: self.reset_levels})])
+
+    def set_font(self, family, size):
+        """The terminal's font, `family` at `size` points, by terminal_font.py: a program in a terminal has none
+        of its own, so the terminal's settings are changed. What it said is told; what was set is kept in Claude
+        Code's store, where its ⚙ reads it."""
+        name = next((one[1] for one in FONT_FAMILIES if one[0] == family), family)
+        self.say('poniendo %s a %d pt en tu terminal…' % (name, size))
+        code, said = speedy.run_status([sys.executable, os.path.join(PLUGIN_ROOT, 'setup', 'terminal_font.py'),
+                                        '--family', family, '--size', str(size)], {'PYTHONIOENCODING': 'utf-8'},
+                                       timeout=900)
+        said = said.strip()
+        if code != 0:
+            self.say(said or 'no pude cambiar la fuente: falta instalar')
+            return
+        speedy.claude_store_write('fontSize', size)
+        speedy.claude_store_write('fontFamily', family)
+        self.say(said)
+        self.show_menu('settings')
 
     def relayout(self):
         """The footer's rows changed (the status line or the notices switched): agy gets the rows left."""
@@ -2491,26 +2780,364 @@ class Host:
     def levels(self):
         return status_module().claude_line.load_levels(self.levels_path())[0]
 
-    def step_level(self, key, step):
-        """A color's level, 5 points up or down: yellow stays under red, both within 5 and 100."""
+    def bar_order(self):
+        """The status line's parts in their priority: as Claude Code's store has them, else as the status line's file."""
+        saved = speedy.claude_settings().get('barOrder')
+        if not isinstance(saved, list):
+            saved = status_module().claude_line.load_levels(self.levels_path())[1]
+        return bar_order_of(saved)
+
+    def write_bar_file(self, levels=None, order=None):
+        """The file the status line reads: the levels and the priority given, every other key as it was."""
         path = self.levels_path()
         try:
             with open(path, encoding='utf-8-sig') as file:
                 saved = json.load(file)
         except (OSError, ValueError):
             saved = {}
-        levels = self.levels()
-        value = min(100, max(5, levels[key] + step))
-        pair = key.replace('Yellow', 'Red') if 'Yellow' in key else key.replace('Red', 'Yellow')
-        if 'Yellow' in key and value >= levels[pair] or 'Red' in key and value <= levels[pair]:
-            self.say('el amarillo va antes que el rojo')
-            return
-        saved[key] = value
+        saved = saved if isinstance(saved, dict) else {}
+        if levels is not None:
+            saved.update(levels)
+        if order is not None:
+            saved['priority'] = order
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as file:
             json.dump(saved, file, indent=2)
+            file.write('\n')
+
+    def save_levels(self, levels):
+        """The levels, in the file the status line reads and in Claude Code's store, so both have the same."""
+        self.write_bar_file(levels=levels)
+        speedy.claude_store_write('barLevels', levels)
         self.refresh()
         self.show_menu('settings')
+
+    def save_order(self, order):
+        self.write_bar_file(order=order)
+        speedy.claude_store_write('barOrder', order)
+        self.refresh()
+        self.show_menu('settings')
+
+    def step_level(self, key, step):
+        """A color's level, 5 points up or down: yellow stays 5 under red, red 5 over yellow, within 5 and 100
+        (register.tsx: adjustLevel)."""
+        levels = dict(self.levels())
+        other = levels[LEVEL_PAIR[key]]
+        yellow = 'Yellow' in key
+        low, high = (5, other - 5) if yellow else (other + 5, 100)
+        value = min(high, max(low, levels[key] + step))
+        if value == levels[key]:
+            if yellow and step > 0 or not yellow and step < 0:
+                self.say('el amarillo va antes que el rojo')
+            return
+        levels[key] = value
+        self.save_levels({one: levels[one] for one in DEFAULT_LEVELS})
+
+    def move_part(self, key, delta):
+        """One part a place up (-1) or down (+1) in the priority, swapping with the one there."""
+        order = self.bar_order()
+        at = order.index(key)
+        to = at + delta
+        if not 0 <= to < len(order):
+            return
+        order[at], order[to] = order[to], order[at]
+        self.save_order(order)
+
+    def reset_levels(self):
+        """The status line's levels and priority back to the defaults."""
+        self.write_bar_file(levels=DEFAULT_LEVELS, order=DEFAULT_ORDER)
+        speedy.claude_store_write('barOrder', list(DEFAULT_ORDER))
+        speedy.claude_store_write('barLevels', dict(DEFAULT_LEVELS))
+        self.refresh()
+        self.show_menu('settings')
+
+    # -- ⚙ → Redes Sociales, shared with Claude Code's store
+
+    def social_users(self):
+        """The accounts: Claude Code's store has them, as ⚙ there keeps them; kept here only until it has a store."""
+        found = speedy.claude_settings().get('socials')
+        if isinstance(found, dict):
+            return {str(key): str(value or '') for key, value in found.items()}
+        return dict(self.__dict__.get('social_memory') or {})
+
+    def save_users(self, users):
+        """The accounts kept, in the store and in the Redes ▾ menu."""
+        self.social_memory = dict(users)
+        speedy.claude_store_write('socials', users)
+        self.socials = speedy.linked_accounts(users)
+
+    def save_social(self, key, value):
+        users = self.social_users()
+        users[key] = value.strip()
+        self.save_users(users)
+
+    def add_account(self, network):
+        """The + button: another account of a network, empty, its field open to type in. One already empty is
+        opened instead."""
+        users = self.social_users()
+        extra = accounts_of(users, network)[1:]
+        empty = next((key for key in extra if not users.get(key, '').strip()), None)
+        if not empty:
+            numbers = [int(key.split('#')[1]) for key in extra if key.split('#')[1].isdigit()]
+            empty = '%s#%d' % (network, max([1] + numbers) + 1)
+            users[empty] = ''
+            self.save_users(users)
+        self.start_edit(empty)
+
+    def remove_account(self, key):
+        """The − button: an added account goes, whatever it holds. A network's first account always stays."""
+        if '#' not in key:
+            return
+        users = self.social_users()
+        users.pop(key, None)
+        self.save_users(users)
+        if self.editing == key:
+            self.editing, self.edit_value = '', ''
+        self.show_menu('settings')
+
+    def start_edit(self, key):
+        self.editing, self.edit_value = key, self.social_users().get(key, '')
+        self.show_menu('settings')
+
+    def drop_if_empty(self, key):
+        """An added account left empty when its field is done with: it goes."""
+        users = self.social_users()
+        if '#' in key and not users.get(key, '').strip():
+            users.pop(key, None)
+            self.save_users(users)
+
+    def drop_empty_accounts(self):
+        """Every added account still empty goes, as when the tab changes or the settings close with nothing typed."""
+        users = self.social_users()
+        rest = {key: value for key, value in users.items() if '#' not in key or value.strip()}
+        if len(rest) != len(users):
+            self.save_users(rest)
+
+    def stop_editing(self):
+        """The field of an account is left without keeping what was typed; the empty accounts added go."""
+        self.editing, self.edit_value = '', ''
+        self.drop_empty_accounts()
+
+    def save_edit(self):
+        """Enter: what was typed is kept, trimmed, and the field is text again."""
+        key, value = self.editing, self.edit_value
+        self.editing, self.edit_value = '', ''
+        if key:
+            self.save_social(key, value)
+            self.drop_if_empty(key)
+        self.show_menu('settings')
+
+    def edit_key(self, key):
+        """A key while an account's field is open: typed signs go in it, Backspace takes one out, Enter keeps it,
+        Esc leaves it (the menu stays); the other keys do nothing."""
+        if key == '\x1b':
+            self.stop_editing()
+        elif key == '\r':
+            self.save_edit()
+            return
+        elif key in ('\x7f', '\b'):
+            self.edit_value = self.edit_value[:-1]
+        elif len(key) == 1 and key >= ' ':
+            self.edit_value += key
+        else:
+            return
+        self.show_menu('settings')
+
+    def turn_page(self, to, pages):
+        self.stop_editing()
+        self.social_page = min(max(to, 0), pages - 1)
+        self.show_menu('settings')
+
+    def accounts_table(self, inside):
+        """The table Red / Usuario / Link: every network's accounts, + to add one, − to remove an added one, a click
+        on the user name to type it. In pages where the rows are more than the room; two tables where the width
+        holds them. Returns the rows and the pager's parts for the tabs' row."""
+        users = self.social_users()
+        fixed = SOCIAL_PLUS_WIDTH + SOCIAL_BADGE_WIDTH + SOCIAL_NAME_WIDTH + SOCIAL_FIELD_WIDTH
+        half = (inside - TABLE_GAP) // 2 - fixed
+        count = 2 if half >= MIN_LINK_WIDTH else 1
+        link_width = half if count == 2 else max(MIN_LINK_WIDTH, inside - fixed)
+        # Narrow: the network's name and the link go; the badge names the network and the field takes the room.
+        narrow = inside < fixed + MIN_LINK_WIDTH
+        field_width = max(12, inside - SOCIAL_PLUS_WIDTH - SOCIAL_BADGE_WIDTH) if narrow else SOCIAL_FIELD_WIDTH
+        room = field_width - 2
+        keys, rows = [], []
+        for network, name, badge, color, _ in speedy.SOCIALS:
+            for index, key in enumerate(accounts_of(users, network)):
+                first = index == 0
+                keys.append(key)
+                user = users.get(key, '')
+                tint = color if first else dimmed(color)
+                actions = {0: (lambda network=network: self.add_account(network)) if first
+                           else (lambda key=key: self.remove_account(key))}
+                parts = [(' + ' if first else ' − ', color if first else '#ff6b6b', True),
+                         (' ' * (SOCIAL_PLUS_WIDTH - 3), None, False),
+                         (fit(badge + (key.split('#')[1] if '#' in key else ''), SOCIAL_BADGE_WIDTH), tint, True)]
+                if not narrow:
+                    parts.append((pad(name if first else '  cuenta %d' % (index + 1), SOCIAL_NAME_WIDTH), tint, first))
+                if self.editing == key:
+                    # The user name as a field: what is typed and a block where the next sign goes; the hint when empty.
+                    typed = self.edit_value[-(room - 1):]
+                    hint = '' if typed else text_line(SOCIAL_HINTS.get(network, 'usuario'), room - 1)
+                    parts += [(typed, '#e9ecef', False), ('█', '#e9ecef', False), (hint, MUTED, False),
+                              (' ' * (field_width - cells(typed) - 1 - cells(hint)), None, False)]
+                else:
+                    actions[len(parts)] = lambda key=key: self.start_edit(key)
+                    parts.append((fit(user or 'usuario ✎', room), '#e9ecef' if user else MUTED, False))
+                    parts.append(('  ', None, False))
+                link = speedy.social_link(network, user)
+                if not narrow:
+                    parts.append((fit(link or '—', link_width), color if link else MUTED, False))
+                rows.append(Row(parts, actions=actions))
+        header = Row([(pad(' Red', SOCIAL_PLUS_WIDTH + SOCIAL_BADGE_WIDTH + (0 if narrow else SOCIAL_NAME_WIDTH)) +
+                       pad('Usuario', field_width) + ('' if narrow else pad('Link', link_width)),
+                       '#000000', True, False, '#f783ac')])
+        per_page = max(3, self.agy_rows() - 5) * count
+        pages = max(1, -(-len(rows) // per_page))
+        at = keys.index(self.editing) // per_page if self.editing in keys else min(self.social_page, pages - 1)
+        shown = rows[at * per_page:(at + 1) * per_page]
+        per_table = -(-len(shown) // count) or 1
+        tables = [[header] + shown[number * per_table:(number + 1) * per_table] for number in range(count)]
+        body = beside(tables[0], tables[1], fixed + link_width, TABLE_GAP) if count == 2 else tables[0]
+        pager = []
+        if pages > 1:
+            pager = [(' ◀ ', GRAY if at > 0 else DISABLED, lambda: self.turn_page(at - 1, pages)),
+                     (' %d/%d ' % (at + 1, pages), GRAY, None),
+                     (' ▶ ', GRAY if at < pages - 1 else DISABLED, lambda: self.turn_page(at + 1, pages))]
+        return body, pager
+
+    # -- ⚙ → Instalación
+
+    def set_check(self, name, state, detail=''):
+        self.setup_state()['checks'][name] = (state, detail)
+        self.show_menu('settings')
+
+    def setup_rows(self, inside, narrow):
+        """Each setup step with its mark and what was found, in two columns where the width holds them; the buttons
+        that run the setup, and its last lines."""
+        state = self.setup_state()
+        two = not narrow and inside >= 2 * (STEP_WIDTH + 20) + 2
+        column = (inside - 2) // 2 if two else inside
+
+        def step(name, label):
+            found, detail = state['checks'].get(name, ('', ''))
+            glyph, tint = SETUP_MARKS[found]
+            lead = (' %s  ' % glyph, tint, True)
+            name_color = tint if found == 'fail' else '#74c0fc'
+            if narrow:
+                return [Row([lead, (text_line(label, inside - 4), name_color, True)]),
+                        Row([('    ' + text_line(detail, inside - 4), tint if found else MUTED, False)]), Row([])]
+            return [Row([lead, (fit(label, STEP_WIDTH - 4), name_color, True),
+                         (fit(detail, column - STEP_WIDTH), tint if found else MUTED, False)])]
+
+        half = (len(SETUP_STEPS) + 1) // 2
+        if two:
+            rows = beside([row for one in SETUP_STEPS[:half] for row in step(*one)],
+                          [row for one in SETUP_STEPS[half:] for row in step(*one)], column, 2)
+        else:
+            rows = [row for one in SETUP_STEPS for row in step(*one)]
+        rows.append(Row([]))
+        buttons = [action(' Instalando… ' if state['running'] else ' Instalar / reparar todo ',
+                          '#ffd43b' if state['running'] else '#51cf66', lambda: self.run_setup('all')),
+                   action(' Instalar sin dictado (750 MB menos) ', '#74c0fc', lambda: self.run_setup('lean')),
+                   action(' Desinstalar ', '#ff6b6b', lambda: self.run_setup('remove'))]
+        rows += [item_row([], line) for line in wrap_items(buttons, inside)]
+        rows += [Row([('   ' + text_line(line, inside - 3), MUTED, False)]) for line in state['log']]
+        return rows
+
+    def start_checks(self):
+        threading.Thread(target=self.check_setup, daemon=True).start()
+
+    def check_setup(self):
+        """Checks what is in place without the network and without installing: the Python environment, its packages,
+        the dictation model, the microphones, the fonts, ffmpeg, git, the accessibility and the Groq key
+        (register.tsx: checkSetup). uv, the Edge voices, the other machines and the preferences are told by the
+        setup itself."""
+        state = self.setup_state()
+        if state['checking']:
+            return
+        state['checking'] = True
+        try:
+            python = venv_python()
+            has_python = os.path.exists(python)
+            self.set_check('python', 'ok' if has_python else 'fail', 'listo' if has_python else 'falta')
+            has_packages = has_python and speedy.run_status(
+                [python, '-c', 'import edge_tts, transcribe_cpp, sounddevice, numpy'], timeout=120)[0] == 0
+            self.set_check('packages', 'ok' if has_packages else 'fail', 'listos' if has_packages else 'faltan')
+            # The model loaded as a dictation loads it: "ok es-US", or "fail" and why.
+            answer = speedy.run([python, os.path.join(speedy.HOOKS, 'listen.py'), '--check', speedy.voice_now()[0]],
+                                {'PYTHONIOENCODING': 'utf-8'}, timeout=300).strip() if has_packages else ''
+            self.set_check('model', 'ok' if answer.startswith('ok ') else 'fail',
+                           answer[3:] if answer.startswith('ok ') else answer[5:] if answer.startswith('fail ')
+                           else 'faltan los paquetes')
+            found = len(speedy.list_mics()) if has_packages else 0
+            self.set_check('mics', 'ok' if found else 'fail',
+                           '%d conectado(s)' % found if found else 'ninguno conectado' if has_python
+                           else 'se buscan al instalar')
+            fonts = fonts_folder()
+            has_font = os.path.exists(os.path.join(fonts, 'SymbolsNerdFontMono-Regular.ttf'))
+            self.set_check('font', 'ok' if has_font else 'fail', 'instalada' if has_font else 'falta')
+            missing = [name for _, name, start in FONT_FAMILIES
+                       if not all(os.path.exists(os.path.join(fonts, '%s-%s.ttf' % (start, style)))
+                                  for style in ('Regular', 'Bold', 'Italic', 'BoldItalic'))]
+            self.set_check('fonts', 'fail' if missing else 'ok',
+                           'falta %s' % ' y '.join(missing) if missing else 'instaladas')
+            for name in ('ffmpeg', 'git', 'access'):
+                said = speedy.run([python, os.path.join(PLUGIN_ROOT, 'setup', 'extras.py'), name],
+                                  {'PYTHONIOENCODING': 'utf-8'}, timeout=120).strip() if has_python else ''
+                self.set_check(name, 'ok' if said.startswith('ok ') else 'fail',
+                               said[3:] if said.startswith('ok ') else said[5:] if said.startswith('fail ')
+                               else 'sin revisar')
+            has_key = bool(os.environ.get('GROQ_API_KEY'))
+            self.set_check('groq', 'ok' if has_key else 'fail', 'presente' if has_key else 'falta GROQ_API_KEY')
+        finally:
+            state['checking'] = False
+
+    def setup_line(self, line):
+        """A line the setup printed: `step|ok|fail <name> <detail>` is a step's state, `info <text>` a line of the
+        log."""
+        word, _, rest = line.partition(' ')
+        name, _, detail = rest.partition(' ')
+        state = self.setup_state()
+        if word == 'step':
+            self.set_check(name, 'working', detail)
+        elif word in ('ok', 'fail'):
+            self.set_check(name, word, detail)
+        elif word == 'info' and len(line) > 5:
+            state['log'] = (state['log'] + [line[5:]])[-SETUP_LOG_LINES:]
+            self.show_menu('settings')
+
+    def run_setup(self, what='all'):
+        """Runs the setup, each line it prints shown as it comes; then checks again. `all` is install, `lean` the
+        same without the dictation's model (750 MB less); `remove` is uninstall, asked twice, the second press
+        within ten seconds (register.tsx: runSetup)."""
+        state = self.setup_state()
+        if state['running']:
+            return
+        now = time.monotonic()
+        if what == 'remove' and (state['asked'] is None or now - state['asked'] > REMOVE_ASK_SECONDS):
+            state['asked'], state['log'] = now, list(ASK_REMOVE)
+            self.show_menu('settings')
+            return
+        state['asked'], state['running'], state['log'] = None, True, []
+        self.show_menu('settings')
+        script = 'uninstall' if what == 'remove' else 'install'
+        if speedy.MAC:
+            argv = ['/bin/bash', os.path.join(PLUGIN_ROOT, 'setup', script + '.sh')]
+        else:
+            argv = [speedy.powershell(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+                    os.path.join(PLUGIN_ROOT, 'setup', script + '.ps1')]
+        try:
+            process = speedy.spawn(argv, {'SPEEDY_NO_DICTATION': '1'} if what == 'lean' else None)
+            for line in speedy.lines_of(process):
+                self.setup_line(line)
+            process.wait()
+        except OSError as error:
+            self.say('no pude correr el instalador: %s' % error)
+        finally:
+            state['running'] = False
+            self.show_menu('settings')
+            self.check_setup()
 
     # -- ⋯ and 🧹
 

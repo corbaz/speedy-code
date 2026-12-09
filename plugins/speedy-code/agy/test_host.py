@@ -1292,7 +1292,7 @@ class Footer(unittest.TestCase):
             one.settings_tab = 'bar'
             labels = [''.join(part[0] for part in row.parts) for row in one.settings_rows(96)]
             self.assertTrue(any('○ apagados' in label and ' Encender ' in label for label in labels))
-            self.assertTrue(any('○ oculta' in label and ' Mostrar ' in label for label in labels))
+            self.assertTrue(any('○ inactiva' in label and ' Usar barra speedy-code ' in label for label in labels))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -1309,9 +1309,11 @@ class Footer(unittest.TestCase):
         saved = host.Host.__dict__['levels_path']
         host.Host.levels_path = staticmethod(lambda: path)
         try:
-            one.step_level('contextRed', 5)
-            one.step_level('contextYellow', 5)
-            one.step_level('contextYellow', 5)
+            # Claude Code's store is not the real one: a folder with none, where nothing is written.
+            with mock.patch.object(host.speedy, 'CLAUDE_STORE', folder):
+                one.step_level('contextRed', 5)
+                one.step_level('contextYellow', 5)
+                one.step_level('contextYellow', 5)
         finally:
             host.Host.levels_path = saved
         with open(path, encoding='utf-8') as file:
@@ -1494,6 +1496,368 @@ class ModeQueries(unittest.TestCase):
         out, _ = found.feed('a\x1b[?2026$p\x1b[?2027$p\x1b[?1004$pb')
         self.assertEqual(out, 'a\x1b[?1004$pb')
         self.assertEqual(''.join(found.answers), '\x1b[?2026;2$y\x1b[?2027;3$y')
+
+
+class Claude(unittest.TestCase):
+    """⚙ as Claude Code's ⚙ is: its tabs, its rows in a table, its store."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.store = os.path.join(self.folder, 'store')
+        os.makedirs(self.store)
+        self.store_file = os.path.join(self.store, 'speedy-code_speedy-code-test.json')
+        self.levels_file = os.path.join(self.folder, 'levels.json')
+        self.write_store({'isEnabled': True, 'mic': 'x'})
+        patches = [mock.patch.object(host.speedy, 'CLAUDE_STORE', self.store),
+                   mock.patch.object(host.Host, 'levels_path', staticmethod(lambda: self.levels_file))]
+        for one in patches:
+            one.start()
+            self.addCleanup(one.stop)
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        one = object.__new__(host.Host)
+        self.written = []
+        one.console = type('Window', (), {'write': lambda me, text: self.written.append(text)})()
+        one.lock, one.rows, one.cols = threading.Lock(), 40, 160
+        one.status_on, one.notices_on = True, True
+        one.settings = host.speedy.Settings(self.folder)
+        one.socials = []
+        self.notes = []
+        one.say = self.notes.append
+        one.show_menu = lambda key=None: None
+        one.refresh = lambda: None
+        self.one = one
+
+    def write_store(self, found):
+        with open(self.store_file, 'w', encoding='utf-8') as file:
+            json.dump(found, file)
+
+    def read_store(self):
+        with open(self.store_file, encoding='utf-8') as file:
+            return json.load(file)
+
+    def read_levels(self):
+        with open(self.levels_file, encoding='utf-8') as file:
+            return json.load(file)
+
+    def texts(self, tab, width=96):
+        self.one.settings_tab = tab
+        return [''.join(part[0] for part in row.parts) for row in self.one.settings_rows(width)]
+
+    def test_tabs_in_claudes_order_the_open_one_filled(self):
+        self.one.settings_tab = 'bar'
+        tabs = self.one.settings_rows(96)[0]
+        names = [part[0].strip() for part in tabs.parts if part[0].strip()]
+        self.assertEqual(names, ['Instalación', '▸ Barra de Estado', 'Redes Sociales', 'agy'])
+        colors = [part[1] for part in tabs.parts if part[0].strip()]
+        self.assertEqual(colors, ['#51cf66', '#000000', '#f783ac', host.MODEL_COLOR])
+        self.assertEqual([part[4] for part in tabs.parts if len(part) > 4 and part[4]], ['#4dabf7'])
+        self.assertEqual(len(tabs.actions), 4)
+
+    def test_no_color_emoji_in_a_row_and_one_column_for_what_is_in_use(self):
+        for tab in ('setup', 'bar', 'socials'):
+            for width in (60, 96, 160, 200):
+                for text in self.texts(tab, width):
+                    self.assertFalse([sign for sign in text if ord(sign) >= 0x1f000 or sign == '\ufe0f'], text)
+        self.one.settings_tab = 'bar'
+        table = [row for row in self.one.settings_rows(96) if row.parts and row.parts[0][0].strip(' ').split(' ')[0]
+                 in ('▤', '◈', 'ⓘ', '▣', 'Aa', 'Tamaño')]
+        self.assertEqual(len(table), 6)
+        for row in table:
+            self.assertEqual((host.cells(row.parts[0][0]), host.cells(row.parts[1][0])), (28, 27))
+        self.assertEqual([row.parts[0][0].rstrip() for row in table[:5]], [
+            ' ▤  Barra speedy-code', ' ◈  Iconos', ' ⓘ  Ver labels', ' ▣  Avisos', ' Aa  Fuente de la terminal'])
+        self.assertEqual(table[5].parts[0][0].rstrip(), '     Tamaño en puntos')
+
+    def test_every_row_fits_the_room_it_is_given(self):
+        for tab in ('setup', 'bar', 'socials', 'agy'):
+            for width in (40, 70, 96, 140, 200):
+                for row in (lambda: (setattr(self.one, 'settings_tab', tab), self.one.settings_rows(width))[1])():
+                    self.assertLessEqual(sum(host.cells(part[0]) for part in row.parts), max(20, width), (tab, width))
+
+    def test_the_bar_tab_has_every_row_claudes_has(self):
+        text = '\n'.join(self.texts('bar'))
+        self.one.settings.labels = False
+        off = '\n'.join(self.texts('bar'))
+        self.assertIn('○ ocultas', off)
+        self.assertIn(' Mostrar labels ', off)
+        for wanted in ('Barra speedy-code', '● activa', ' Ocultar la barra ', 'Iconos', '○ emojis', ' Usar Nerd Fonts ',
+                       'prueba: \uf0c5 \uf0ea \uf03e \uf130 \uf013', '(¿cuadrados? falta una Nerd Font)', 'Ver labels',
+                       '● al pasar el mouse', ' Ocultar labels ', 'Avisos', '● debajo de la barra', ' Apagar ',
+                       'Fuente de la terminal', '○ la de tu terminal', ' JetBrains Mono ', ' Meslo ',
+                       'Tamaño en puntos', ' 8 ', '16', 'COLORES', 'Contexto usado · amarillo desde',
+                       'Límite usado · rojo desde', ' 60% ', ' 80% ', 'PRIORIDAD AL ACHICARSE', 'Versión de Claude Code',
+                       'Tokens in, out y caché', ' ▲ ', ' ▼ ', ' Restaurar los valores por defecto '):
+            self.assertIn(wanted, text, wanted)
+        self.assertNotIn('Etiquetas', text)
+
+    def test_the_font_in_use_and_the_one_that_sets_it(self):
+        self.write_store({'fontSize': 14, 'fontFamily': 'meslo'})
+        self.one.settings_tab = 'bar'
+        rows = self.one.settings_rows(96)
+        font = next(row for row in rows if row.parts and 'Fuente de la terminal' in row.parts[0][0])
+        self.assertEqual(font.parts[1][0].strip(), '● Meslo · 14 pt')
+        buttons = {part[0]: part[4] for part in font.parts if len(part) > 4 and part[4]}
+        self.assertEqual(buttons, {' JetBrains Mono ': '#ffa94d', ' Meslo ': '#51cf66'})
+        calls = []
+        with mock.patch.object(host.speedy, 'run_status', lambda argv, env=None, timeout=None: (calls.append((argv, env)),
+                                                                                                  (0, 'Meslo a 9 pt\n'))[1]):
+            size = next(row for row in rows if row.parts and 'Tamaño en puntos' in row.parts[0][0])
+            size.actions[[n for n, part in enumerate(size.parts) if part[0] == '  9 '][0]]()
+        argv, env = calls[0]
+        self.assertEqual((argv[0], os.path.basename(argv[1]), argv[2:]), (sys.executable, 'terminal_font.py',
+                                                                          ['--family', 'meslo', '--size', '9']))
+        self.assertEqual(env, {'PYTHONIOENCODING': 'utf-8'})
+        self.assertEqual((self.read_store()['fontSize'], self.read_store()['fontFamily']), (9, 'meslo'))
+        self.assertEqual(self.notes[-1], 'Meslo a 9 pt')
+
+    def test_a_font_that_fails_is_told_and_not_kept(self):
+        with mock.patch.object(host.speedy, 'run_status', lambda argv, env=None, timeout=None: (1, 'fail sin red')):
+            self.one.set_font('jetbrains', 12)
+        self.assertEqual(self.notes[-1], 'fail sin red')
+        self.assertNotIn('fontSize', self.read_store())
+
+    def test_levels_and_priority_go_to_the_status_lines_file_and_to_the_store(self):
+        with open(self.levels_file, 'w', encoding='utf-8') as file:
+            json.dump({'contextYellow': 60, 'version': 'v1'}, file)
+        self.one.step_level('contextRed', 5)
+        self.assertEqual((self.read_levels()['contextRed'], self.read_levels()['version']), (85, 'v1'))
+        self.assertEqual(self.read_store()['barLevels'], {'contextYellow': 60, 'contextRed': 85, 'limitYellow': 75,
+                                                         'limitRed': 90})
+        self.one.move_part('core', 1)
+        order = self.read_store()['barOrder']
+        self.assertEqual(order[:2], ['app', 'core'])
+        self.assertEqual(self.read_levels()['priority'], order)
+        self.assertEqual(self.read_store()['isEnabled'], True)
+        self.one.reset_levels()
+        self.assertEqual(self.read_store()['barOrder'], host.DEFAULT_ORDER)
+        self.assertEqual(self.read_store()['barLevels'], host.DEFAULT_LEVELS)
+        self.assertEqual((self.read_levels()['priority'], self.read_levels()['contextRed']), (host.DEFAULT_ORDER, 80))
+        for _ in range(4):
+            self.one.step_level('contextYellow', 5)
+        self.assertEqual(self.read_levels()['contextYellow'], 75)
+        self.assertEqual(self.notes, ['el amarillo va antes que el rojo'])
+
+    def test_priority_arrows_are_off_at_the_ends(self):
+        for key, index, wanted in (('core', 0, [(' ▲ ', host.DISABLED), (' ▼ ', '#000000')]),
+                                   ('tokens', 7, [(' ▲ ', '#000000'), (' ▼ ', host.DISABLED)]),
+                                   ('time', 6, [(' ▲ ', '#000000'), (' ▼ ', '#000000')])):
+            built = self.one.priority_row(key, index, 8, 26)
+            arrows = [part for part in built.parts if part[0] in (' ▲ ', ' ▼ ')]
+            self.assertEqual([(part[0], part[1]) for part in arrows], wanted)
+            self.assertEqual(len(built.actions), sum(part[1] == '#000000' for part in arrows))
+            self.assertEqual(built.parts[0][0], '%2d ' % (index + 1))
+
+    def test_colors_and_priority_side_by_side_when_wide_else_stacked(self):
+        wide = self.texts('bar', 140)
+        self.assertTrue(any('COLORES' in line and 'PRIORIDAD AL ACHICARSE' in line for line in wide))
+        narrow = self.texts('bar', 90)
+        self.assertFalse(any('COLORES' in line and 'PRIORIDAD' in line for line in narrow))
+        self.assertTrue(any(line.strip() == 'COLORES' for line in narrow))
+        self.assertEqual(sum(' Restaurar los valores por defecto ' in line for line in wide + narrow), 2)
+
+    def test_socials_table_with_every_network_in_claudes_order(self):
+        self.write_store({'socials': {'github': '@corbaz', 'github#2': 'otro', 'gmail': 'yo'}})
+        self.one.rows = 80
+        lines = self.texts('socials', 96)
+        self.assertTrue(lines[2].startswith(' Red') and 'Usuario' in lines[2] and 'Link' in lines[2])
+        names = [line[9:21].strip() for line in lines[3:]]
+        self.assertEqual(names[:3], ['GitHub', 'cuenta 2', 'LinkedIn'])
+        self.assertEqual(names[-1], 'Discord')
+        self.assertIn('https://github.com/corbaz', lines[3])
+        self.assertIn('usuario ✎', lines[5])
+        self.assertIn('—', lines[5])
+        built = self.one.settings_rows(96)
+        self.assertEqual(built[2].parts[0][4], '#f783ac')
+        self.assertEqual(built[3].parts[0][0].strip(), '+')
+        self.assertEqual(built[4].parts[0][0].strip(), '−')
+        self.assertEqual(built[4].parts[0][1], '#ff6b6b')
+
+    def test_socials_add_edit_and_remove_write_the_store_and_the_bars_redes(self):
+        one = self.one
+        one.settings_tab = 'socials'
+        one.add_account('github')
+        self.assertEqual((one.editing, self.read_store()['socials']), ('github#2', {'github#2': ''}))
+        one.add_account('github')
+        self.assertEqual(self.read_store()['socials'], {'github#2': ''})
+        one.menu = host.Menu('settings', 'x', '#ffffff', one.settings_rows, wide=True)
+        one.forward = lambda key: self.notes.append(('agy', key))
+        one.close_menu = lambda: self.notes.append('closed')
+        one.menu_keys('  ab\x7fc ')
+        one.menu_keys('\r')
+        self.assertEqual(one.editing, '')
+        self.assertEqual(self.read_store()['socials'], {'github#2': 'ac'})
+        self.assertEqual(self.read_store()['isEnabled'], True)
+        self.assertEqual([(one[0], one[3]) for one in one.socials], [('GH2', 'ac')])
+        self.assertNotIn('closed', self.notes)
+        # A click on the user name starts the field with what it holds; Esc leaves it and keeps the menu.
+        rows = one.settings_rows(96)
+        row = next(row for row in rows if 'cuenta 2' in ''.join(part[0] for part in row.parts))
+        row.actions[[n for n, part in enumerate(row.parts) if part[0].strip() == 'ac'][0]]()
+        self.assertEqual((one.editing, one.edit_value), ('github#2', 'ac'))
+        one.menu_keys('zz')
+        one.menu_keys('\x1b')
+        self.assertEqual((one.editing, self.read_store()['socials']['github#2'], 'closed' in self.notes), ('', 'ac', False))
+        one.remove_account('github')
+        self.assertIn('github#2', self.read_store()['socials'])
+        row.actions[0]()
+        self.assertEqual(self.read_store()['socials'], {})
+        self.assertEqual(one.socials, [])
+
+    def test_an_added_account_left_empty_goes_when_the_tab_changes_or_the_menu_closes(self):
+        one = self.one
+        one.add_account('x')
+        one.settings_view('bar')
+        self.assertEqual(self.read_store()['socials'], {})
+        one.add_account('x')
+        one.menu = host.Menu('settings', 'x', '#ffffff', one.settings_rows, wide=True)
+        host.Host.close_menu(one)
+        self.assertEqual(self.read_store()['socials'], {})
+
+    def test_the_field_shows_a_cursor_and_the_hint_when_empty(self):
+        one = self.one
+        one.add_account('gmail')
+        lines = self.texts('socials', 96)
+        self.assertTrue(any('█usuario, sin @gmail.com' in line for line in lines))
+        one.edit_value = 'julio'
+        self.assertTrue(any('julio█' in line for line in self.texts('socials', 96)))
+
+    def test_accounts_in_pages_with_a_pager_on_the_tabs_line(self):
+        one = self.one
+        one.rows = 14
+        one.settings_tab = 'socials'
+        tabs = one.settings_rows(96)[0]
+        text = ''.join(part[0] for part in tabs.parts)
+        self.assertIn('◀  1/', text.replace('  ', '  '))
+        self.assertIn('▶', text)
+        one.social_page = 0
+        first = self.texts('socials')
+        one.turn_page(1, 5)
+        self.assertEqual(one.social_page, 1)
+        self.assertNotEqual(self.texts('socials'), first)
+
+    def test_menu_is_as_wide_as_the_window_only_where_it_asks(self):
+        wide = host.Menu('settings', 'x', '#ffffff', lambda width: [], wide=True)
+        narrow = host.Menu('texts', 'x', '#ffffff', lambda width: [])
+        wide.lay_out(20, 160)
+        narrow.lay_out(20, 160)
+        self.assertEqual((wide.width, wide.left, narrow.width), (160, 1, host.MENU_WIDTH))
+
+    def fake_setup(self, lines):
+        class Process:
+            def __init__(me):
+                me.stdout = __import__('io').BytesIO(''.join(line + '\n' for line in lines).encode())
+
+            def wait(me):
+                return 0
+        asked = []
+        self.one.check_setup = lambda: asked.append('checked')
+        return Process, asked
+
+    def test_setup_run_reads_what_the_installer_prints(self):
+        process, asked = self.fake_setup(['step python Creando', 'ok python 3.12', 'fail model sin red', 'info uno',
+                                          'info dos', 'info', 'otra cosa'] + ['info l%d' % n for n in range(8)])
+        spawned = []
+        with mock.patch.object(host.speedy, 'spawn', lambda argv, env=None, stdin=False: (spawned.append((argv, env)),
+                                                                                           process())[1]):
+            self.one.run_setup('lean')
+        argv, env = spawned[0]
+        self.assertEqual(env, {'SPEEDY_NO_DICTATION': '1'})
+        if host.speedy.MAC:
+            self.assertEqual(argv[:1], ['/bin/bash'])
+        else:
+            self.assertEqual(argv[1:6], ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'])
+        self.assertEqual(os.path.basename(argv[-1]), 'install.sh' if host.speedy.MAC else 'install.ps1')
+        state = self.one.setup_state()
+        self.assertEqual(state['checks'], {'python': ('ok', '3.12'), 'model': ('fail', 'sin red')})
+        self.assertEqual(state['log'], ['l%d' % n for n in range(2, 8)])
+        self.assertEqual((state['running'], asked), (False, ['checked']))
+
+    def test_uninstall_asks_twice_the_second_within_ten_seconds(self):
+        process, asked = self.fake_setup(['info fuera'])
+        spawned = []
+        with mock.patch.object(host.speedy, 'spawn', lambda argv, env=None, stdin=False: (spawned.append(argv),
+                                                                                           process())[1]):
+            self.one.run_setup('remove')
+            self.assertEqual(spawned, [])
+            self.assertEqual(self.one.setup_state()['log'], host.ASK_REMOVE)
+            self.assertTrue(host.ASK_REMOVE[0].startswith('¿Seguro?'))
+            self.one.run_setup('remove')
+            self.assertEqual(os.path.basename(spawned[0][-1]), 'uninstall.sh' if host.speedy.MAC else 'uninstall.ps1')
+            # A press that comes late asks again.
+            self.one.setup_state()['asked'] = time.monotonic() - 11
+            self.one.run_setup('remove')
+            self.assertEqual(len(spawned), 1)
+
+    def test_setup_tab_one_row_a_step_with_its_mark_and_two_columns_where_wide(self):
+        self.one.setup_state()['checks'] = {'python': ('ok', 'listo'), 'model': ('fail', 'falta'), 'uv': ('working', '')}
+        lines = self.texts('setup', 96)
+        python = next(line for line in lines if 'Entorno de Python 3.12' in line)
+        self.assertTrue(python.startswith(' ✔  Entorno de Python 3.12') and python.rstrip().endswith('listo'))
+        self.assertTrue(next(line for line in lines if 'uv, el administrador' in line).startswith(' …  '))
+        self.assertTrue(next(line for line in lines if 'Micrófonos' in line).startswith(' ·  '))
+        self.assertEqual(sum(1 for line in lines if line[:2] in (' ·', ' ✔', ' ✘', ' …')), 14)
+        self.assertTrue(any(' Instalar / reparar todo ' in line and ' Desinstalar ' in line for line in lines))
+        self.assertTrue(any(' Instalar sin dictado (750 MB menos) ' in line for line in lines))
+        wide = self.texts('setup', 160)
+        self.assertEqual(sum(1 for line in wide if line[:2] in (' ·', ' ✔', ' ✘', ' …')), 7)
+        self.assertTrue(any('uv, el administrador' in line and 'Fuentes de texto' in line for line in wide))
+
+    def test_the_checks_read_what_is_in_place(self):
+        fonts = os.path.join(self.folder, 'fonts')
+        os.makedirs(fonts)
+        for name in ('SymbolsNerdFontMono-Regular.ttf', 'MesloLGSNerdFont-Regular.ttf'):
+            open(os.path.join(fonts, name), 'w').close()
+        venv = os.path.join(self.folder, 'python.exe')
+        open(venv, 'w').close()
+        said = {'ffmpeg': 'ok ffmpeg 7', 'git': 'fail sin git', 'access': ''}
+        with mock.patch.object(host, 'venv_python', lambda: venv), mock.patch.object(host, 'fonts_folder', lambda: fonts), \
+                mock.patch.object(host.speedy, 'run_status', lambda argv, env=None, timeout=None: (0, '')), \
+                mock.patch.object(host.speedy, 'run', lambda argv, env=None, data=None, timeout=None:
+                                  'ok es-US' if 'listen.py' in argv[1] else said[argv[-1]]), \
+                mock.patch.object(host.speedy, 'list_mics', lambda: ['a', 'b']), \
+                mock.patch.dict(os.environ, {'GROQ_API_KEY': ''}):
+            self.one.check_setup()
+        checks = self.one.setup_state()['checks']
+        self.assertEqual(checks['python'], ('ok', 'listo'))
+        self.assertEqual(checks['packages'], ('ok', 'listos'))
+        self.assertEqual(checks['model'], ('ok', 'es-US'))
+        self.assertEqual(checks['mics'], ('ok', '2 conectado(s)'))
+        self.assertEqual(checks['font'], ('ok', 'instalada'))
+        self.assertEqual(checks['fonts'], ('fail', 'falta JetBrains Mono y Meslo'))
+        self.assertEqual((checks['ffmpeg'], checks['git'], checks['access']),
+                         (('ok', 'ffmpeg 7'), ('fail', 'sin git'), ('fail', 'sin revisar')))
+        self.assertEqual(checks['groq'], ('fail', 'falta GROQ_API_KEY'))
+        self.assertNotIn('uv', checks)
+
+
+class ClaudeStore(unittest.TestCase):
+    """What agy's ⚙ writes into Claude Code's store: one key, every other as it was, never half written."""
+
+    def test_a_key_set_keeps_every_other_and_leaves_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host.speedy, 'CLAUDE_STORE', folder):
+            path = os.path.join(folder, 'speedy-code_speedy-code-abc.json')
+            with open(path, 'w', encoding='utf-8') as file:
+                json.dump({'isEnabled': True, 'mic': 'Micrófono (G432)', 'socials': {'x': 'a'}}, file)
+            self.assertTrue(host.speedy.claude_store_write('socials', {'x': 'b', 'github#2': 'c'}))
+            self.assertTrue(host.speedy.claude_store_write('fontSize', 12))
+            with open(path, encoding='utf-8') as file:
+                found = json.load(file)
+            self.assertEqual(found, {'isEnabled': True, 'mic': 'Micrófono (G432)', 'fontSize': 12,
+                                     'socials': {'x': 'b', 'github#2': 'c'}})
+            self.assertEqual(host.speedy.claude_settings(), found)
+            self.assertEqual(os.listdir(folder), ['speedy-code_speedy-code-abc.json'])
+
+    def test_no_store_nothing_written_and_nothing_made(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for where in (os.path.join(folder, 'none'), folder):
+                with mock.patch.object(host.speedy, 'CLAUDE_STORE', where):
+                    self.assertFalse(host.speedy.claude_store_write('socials', {}))
+            self.assertEqual(os.listdir(folder), [])
+
+    def test_a_script_says_its_exit_code(self):
+        code, said = host.speedy.run_status([sys.executable, '-c', 'print("hola"); raise SystemExit(3)'])
+        self.assertEqual((code, said.strip()), (3, 'hola'))
+        self.assertEqual(host.speedy.run_status(['no-such-program-speedy']), (-1, ''))
 
 
 if __name__ == '__main__':
