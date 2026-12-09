@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -100,9 +101,6 @@ class Bar(unittest.TestCase):
         self.assertEqual((waiting['shot'], waiting['polish']), (' ⏳ ', ' ⏳ '))
         resting = {one.key: one.label for group in host.buttons({}) for one in group if one != '|'}
         self.assertEqual((resting['shot'], resting['polish']), (' 📸 ', ' 🖋\ufe0f '))
-        # No button is left dim: every one does its work.
-        self.assertFalse([one.key for group in host.buttons({}) for one in group
-                          if one != '|' and one.color == host.DIM])
 
     def test_narrow_window_drops_groups(self):
         placed, _ = host.lay_out(host.buttons({}), 60)
@@ -110,6 +108,17 @@ class Bar(unittest.TestCase):
         self.assertIn('send', keys)
         self.assertNotIn('reload', keys)
         self.assertLessEqual(max(one.start + one.width for one in placed), 60)
+
+    def test_groups_are_dropped_by_name(self):
+        groups = host.buttons({})
+        # Each name dropped is a group's first button.
+        self.assertTrue(set(host.DROP_ORDER) <= {host.group_key(group) for group in groups})
+        # A window one cell short of the whole bar loses 🔄 only.
+        whole = sum(1 if one == '|' else one.width for group in groups for one in group)
+        placed, _ = host.lay_out(host.buttons({}), whole)
+        keys = {one.key for one in placed}
+        self.assertNotIn('reload', keys)
+        self.assertTrue({'switch', 'polish', 'shot', 'send'} <= keys)
 
     def test_model_effort_and_mode_from_state(self):
         state = {'model': {'display_name': 'Gemini 4 Neon (Medium)', 'effort': 'medium'}, 'cycle_mode': 'auto'}
@@ -367,7 +376,187 @@ for line in said:
         self.assertEqual(one.sent, [('paste', '\nNombre: 5.png\nTamaño: 1 KB\n')])
 
 
-class Answers(unittest.TestCase):
+class Guards(unittest.TestCase):
+    """What keeps the person's prompt, keys and window safe from what a button or agy does."""
+
+    def fake(self):
+        one = object.__new__(host.Host)
+        one.sent, one.notes = [], []
+        one.send = one.sent.append
+        one.flash = lambda key, note='': one.notes.append(note)
+        one.hold_lock, one.holding, one.held = threading.Lock(), 0, []
+        return one
+
+    def test_paste_carries_no_control_signs(self):
+        # An ESC would end the paste and type what follows as keys, Enter included.
+        self.assertEqual(host.bracketed('a\x1b[201~\rb\x07\r\nc\td\x9b'), '\x1b[200~a[201~\nb\nc\td\x1b[201~')
+
+    def test_paste_button_waits_for_the_prompt(self):
+        saved = host.clipboard_text
+        host.clipboard_text = lambda: 'hola\x1b[201~\r'
+        try:
+            one = self.fake()
+            one.mirror = host.Mirror(6, 40)
+            one.mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> ', '─' * 40, '  ↑/↓ Navigate']))
+            one.act('paste')
+            self.assertEqual(one.sent, [])
+            self.assertEqual(one.notes, ['speedy: agy tiene un panel abierto; Esc lo cierra'])
+            one.mirror = host.Mirror(6, 40)
+            one.mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> ', '─' * 40]))
+            one.act('paste')
+            self.assertEqual(one.sent, ['\x1b[200~hola[201~\n\x1b[201~'])
+        finally:
+            host.clipboard_text = saved
+
+    def test_keys_typed_while_a_command_goes_wait_for_it(self):
+        one = self.fake()
+        one.empty_prompt = lambda key: True
+        one.wait_draft = lambda wanted, seconds: True
+        # The person types `z` while the button types /copy.
+        one.type_keys = lambda text: (one.sent.append(text), one.forward('z'))
+        self.assertTrue(one.command('copy', '/copy'))
+        self.assertEqual(one.sent, ['/copy', host.ENTER, 'z'])
+        one.forward('y')
+        self.assertEqual(one.sent[-1], 'y')
+
+    def test_clear_gives_up_on_a_prompt_that_stays(self):
+        one = self.fake()
+        one.type_keys = lambda keys: None
+        one.wait_draft = lambda wanted, seconds: False
+        one.mirror = type('Copy', (), {'draft': lambda self: 'texto'})()
+        self.assertFalse(one.clear_prompt())
+        drafts = iter(['dos\nlineas', 'dos', ''])
+        one.mirror = type('Copy', (), {'draft': lambda self: next(drafts)})()
+        self.assertTrue(one.clear_prompt())
+        # 🗑 says so when agy kept the text.
+        one.clear_prompt = lambda: False
+        one.act('clear')
+        self.assertEqual(one.notes, ['speedy: agy no dejó borrar el prompt'])
+
+    def test_pen_does_not_paste_over_a_prompt_it_could_not_empty(self):
+        one = self.fake()
+        one.polishing = False
+        one.refresh = lambda: None
+        one.say = one.notes.append
+        one.mirror = type('Copy', (), {'draft': lambda self: 'ola', 'panel_open': lambda self: False})()
+        one.clear_prompt = lambda: False
+        one.paste = lambda text: one.sent.append(('paste', text))
+        saved = host.speedy.ask_groq
+        host.speedy.ask_groq = lambda system, text: ('Hola', None)
+        try:
+            one.polish()
+        finally:
+            host.speedy.ask_groq = saved
+        self.assertEqual(one.sent, [])
+        self.assertEqual(one.notes, ['agy no dejó borrar el prompt; no pegué la corrección'])
+
+    def test_escape_keys_are_whole(self):
+        self.assertEqual(host.KEY.findall('\x1bOA\x1bx\x1b\x1b[Bq'), ['\x1bOA', '\x1bx', '\x1b', '\x1b[B', 'q'])
+
+    def test_menu_takes_arrows_of_application_mode(self):
+        one = self.fake()
+        moves = []
+        one.menu = type('Menu', (), {'move': lambda self, step: moves.append(step), 'selected': None})()
+        one.show_menu = lambda: None
+        one.close_menu = lambda: setattr(one, 'menu', None)
+        one.menu_keys('\x1bOB\x1bOA')
+        self.assertEqual(moves, [1, -1])
+        self.assertIsNotNone(one.menu)
+        # Alt with a key closes the menu and goes to agy whole.
+        one.menu_keys('\x1bx')
+        self.assertIsNone(one.menu)
+        self.assertEqual(one.sent, ['\x1bx'])
+
+    def test_conversation_named_across_two_reads(self):
+        first, second = 'agy --conversation=27baa505-7c02', '-410c-a71d-31b61c60060f\r\n'
+        self.assertIsNone(host.resume_id('', first))
+        self.assertEqual(host.resume_id(first, second), '27baa505-7c02-410c-a71d-31b61c60060f')
+
+    def test_mirror_follows_after_a_sequence_pyte_fails_on(self):
+        mirror = host.Mirror(6, 40)
+
+        def fails(text):
+            raise ValueError('pyte')
+        mirror.stream.feed = fails
+        mirror.feed('x')
+        mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> hola', '─' * 40]))
+        self.assertEqual(mirror.draft(), 'hola')
+
+    def test_output_error_ends_this_agy(self):
+        one = self.fake()
+        one.done = threading.Event()
+
+        def fails(size):
+            raise RuntimeError('pty')
+        one.pty = type('Pty', (), {'read': lambda self, size: fails(size)})()
+        with self.assertRaises(RuntimeError):
+            one.pump_output()
+        self.assertTrue(one.done.is_set())
+
+    def test_keys_keep_coming_through_a_restart(self):
+        one = self.fake()
+        one.done, one.closing = threading.Event(), threading.Event()
+        one.menu, one.splitter = None, host.InputSplitter()
+        # The first key comes as agy ends for 🔄; the second reaches the agy started after it.
+        reads = iter([('a', one.done), ('b', one.closing)])
+
+        def read():
+            text, event = next(reads)
+            event.set()
+            return text
+        one.console = type('Window', (), {'read': lambda self: read()})()
+        one.pump_input()
+        self.assertEqual(one.sent, ['a', 'b'])
+
+    def test_release_runs_once(self):
+        one = self.fake()
+        one.cleaned, one.copies, one.watcher, one.previews, one.pty = False, 'copies', 'watcher', ['preview'], None
+        stops, killed = [], []
+        one.narrator = type('Voice', (), {'stop': lambda self: stops.append(1)})()
+        one.log = type('Log', (), {'path': os.path.join(tempfile.gettempdir(), 'no-such-agy-log')})()
+        saved = host.speedy.kill
+        host.speedy.kill = killed.append
+        try:
+            one.release()
+            one.release()
+        finally:
+            host.speedy.kill = saved
+        self.assertEqual((stops, killed), ([1], ['copies', 'watcher', 'preview']))
+
+    @unittest.skipUnless(sys.platform == 'win32', 'a job of Windows')
+    def test_what_the_host_started_ends_with_it(self):
+        import ctypes
+        import subprocess
+        kernel32 = ctypes.WinDLL('kernel32')
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+
+        def child_left(tie):
+            """Whether the child of a parent that ended is still running 3 s after (then it is ended here)."""
+            script = ('import subprocess, sys, host; %s'
+                      'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], '
+                      'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); '
+                      'print(child.pid, flush=True)') % ('host.tie_children(); ' if tie else '')
+            # The interpreter itself: a venv's launcher puts what it starts in a job of its own.
+            python = getattr(sys, '_base_executable', sys.executable)
+            parent = subprocess.run([python, '-c', script], capture_output=True, text=True, timeout=30,
+                                    cwd=os.path.dirname(os.path.abspath(host.__file__)))
+            pid = int(parent.stdout.split()[0])
+            # SYNCHRONIZE | PROCESS_TERMINATE.
+            handle = kernel32.OpenProcess(0x00100001, False, pid)
+            if not handle:
+                return False
+            try:
+                # WAIT_TIMEOUT: still running.
+                left = kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 3000) == 0x102
+                kernel32.TerminateProcess(ctypes.c_void_p(handle), 1)
+                return left
+            finally:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+        self.assertTrue(child_left(False))
+        self.assertFalse(child_left(True))
+
+
+class ModeQueries(unittest.TestCase):
     def test_mode_queries_answered_by_the_host_at_once(self):
         found = host.OutputFilter()
         out, _ = found.feed('a\x1b[?2026$p\x1b[?2027$p\x1b[?1004$pb')

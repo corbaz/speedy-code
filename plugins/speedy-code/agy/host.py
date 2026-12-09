@@ -12,10 +12,12 @@ The menus of texts and narrations open over agy's last rows; agy's commands go t
 
     python host.py [agy arguments...]
 """
+import contextlib
 import datetime
 import json
 import os
 import re
+import signal
 import sys
 import threading
 import time
@@ -171,11 +173,10 @@ class Mirror:
         with self.lock:
             try:
                 self.stream.feed(UNKNOWN_TO_PYTE.sub('', text))
-            except Exception as error:  # noqa: BLE001 - a copy pyte cannot follow only stops the buttons that read it
+            except Exception as error:  # noqa: BLE001 - a sequence pyte cannot follow must not stop the copy
+                # A new parser on the same screen: agy draws its rows again often, and the copy follows them.
                 debug('mirror', repr(error))
-                self.broken = True
-
-    broken = False
+                self.stream = type(self.stream)(self.screen)
 
     def resize(self, rows, cols):
         with self.lock:
@@ -192,8 +193,6 @@ class Mirror:
         """What the prompt holds: '' when empty (its gray hint is no text; typed text has other colors,
         a command blue), None when no prompt is shown (a panel or a list of agy's is open)."""
         with self.lock:
-            if self.broken:
-                return None
             buffer, cols = self.screen.buffer, self.screen.columns
             rows = [''.join(buffer[y][x].data for x in range(cols)) for y in range(self.screen.lines)]
             # The lowest '> ' row between two rules: the list of commands agy opens under the prompt
@@ -277,7 +276,14 @@ def cell_style(sign):
 
 MOUSE = re.compile(r'\x1b\[<(\d+);(\d+);(\d+)([Mm])')
 # What agy prints as it ends: `agy --conversation=<id>` to resume it.
-RESUME_LINE = re.compile(r'--conversation=([0-9a-fA-F-]{8,})')
+RESUME_LINE = re.compile(r'--conversation=([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})')
+
+
+def resume_id(before, text):
+    """The conversation agy names as it ends, in `text` with the end of the read before it (`before`) in
+    front, as the line may come cut between two reads; None when no whole id is there."""
+    found = RESUME_LINE.findall(before + text)
+    return found[-1] if found else None
 
 
 class InputSplitter:
@@ -308,7 +314,6 @@ class InputSplitter:
 # ---- The bar ------------------------------------------------------------------------------------------
 
 GRAY = '#adb5bd'
-DIM = '#5c636a'
 GREEN = '#51cf66'
 MODEL_COLOR = '#8ab4f8'
 EFFORT_COLORS = {'low': '#51cf66', 'medium': '#ffd43b', 'high': '#ff922b', 'xhigh': '#ff6b6b', 'max': '#ff6b6b'}
@@ -316,12 +321,23 @@ MODE_COLORS = {'auto': '#51cf66', 'accept-edits': '#ffd43b', 'plan': '#748ffc', 
 # Keys agy takes as the person's: a round that empties a line of the prompt (Ctrl+K, Ctrl+U, Backspace,
 # Delete), Enter, Shift+Tab, F5, its paste.
 CLEAR_ROUND = '\x0b\x15\x7f\x1b[3~'
-# One key of a string: an escape sequence or a single sign.
-KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|.', re.S)
+# Rounds in a row that leave the prompt as it was before 🗑 gives up.
+CLEAR_TRIES = 5
+# One key of a string: an escape sequence (CSI, SS3 as arrows in application mode send, Alt with a key) or a
+# single sign.
+KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]|\x1b[^\x1b\[O]|.', re.S)
 ENTER = '\r'
 SHIFT_TAB = '\x1b[Z'
 F5 = '\x1b[15~'
 PASTE = '\x16'
+# The signs a paste must not carry: control characters but the newline and the tab (an ESC could end the
+# paste and type the rest as keys, Enter included), and C1 controls.
+UNPASTABLE = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+
+
+def bracketed(text):
+    """`text` as a bracketed paste agy takes as text: every line end a newline, no control signs."""
+    return '\x1b[200~' + UNPASTABLE.sub('', text.replace('\r\n', '\n').replace('\r', '\n')) + '\x1b[201~'
 
 
 def hex_color(color, background=False):
@@ -338,9 +354,6 @@ class Button:
     def width(self):
         return cells(self.label)
 
-
-# Claude Code's speedy saves the icon set chosen in ⚙ → Barra de Estado here; agy's bar draws the same.
-CLAUDE_STORE = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'store')
 
 # Each emoji the bar writes, with the Nerd Fonts glyph Claude Code's bar draws for it (register.tsx, NERD_ICONS).
 NERD_ICONS = {
@@ -359,12 +372,7 @@ NERD_COLORS = {'copy': '#74c0fc', 'paste': '#63e6be', 'texts': '#63e6be', 'image
 
 def icon_set():
     """'nerd' or 'emoji', as chosen for Claude Code's bar; emoji when nothing was chosen."""
-    try:
-        names = [name for name in os.listdir(CLAUDE_STORE) if name.startswith('speedy-code_speedy-code-')]
-        with open(os.path.join(CLAUDE_STORE, names[0]), encoding='utf-8') as file:
-            return 'nerd' if json.load(file).get('icons') == 'nerd' else 'emoji'
-    except (OSError, IndexError, ValueError, AttributeError):
-        return 'emoji'
+    return 'nerd' if speedy.claude_settings().get('icons') == 'nerd' else 'emoji'
 
 
 def nerd_text(text):
@@ -381,8 +389,7 @@ def buttons(state, icons='emoji', live=None):
             for one in group:
                 if one != '|':
                     one.label = nerd_text(one.label).replace('▾ ', ' ')
-                    if one.color != DIM:
-                        one.color = NERD_COLORS.get(one.key, one.color)
+                    one.color = NERD_COLORS.get(one.key, one.color)
     return groups
 
 
@@ -446,8 +453,14 @@ PLAY_SIGNS = {'idle': ('⏵', '#51cf66'), 'thinking': ('⧗', '#748ffc'), 'playi
 UNPLAYABLE = '#495057'
 
 
-# Dropped first when the window is narrow, as Claude Code's bar moves them to its ⋯ panel.
-DROP_ORDER = [9, 3, 5, 0, 2, 7]
+# Dropped first when the window is narrow, as Claude Code's bar moves them to its ⋯ panel: each group named
+# by its first button.
+DROP_ORDER = ['reload', 'switch', 'polish', 'shot', 'mode', 'compact']
+
+
+def group_key(group):
+    """The key of a group's first button, the name it is dropped by."""
+    return next(one.key for one in group if one != '|')
 
 
 def lay_out(groups, width):
@@ -459,11 +472,10 @@ def lay_out(groups, width):
     def size(index):
         return sum(1 if one == '|' else one.width for one in groups[index])
 
-    for drop in DROP_ORDER:
+    for name in DROP_ORDER:
         if sum(size(index) for index in alive) <= width - 1:
             break
-        if drop in alive:
-            alive.remove(drop)
+        alive = [index for index in alive if group_key(groups[index]) != name]
     column = 1 + max(0, (width - sum(size(index) for index in alive)) // 2)
     placed, bars = [], []
     for index in alive:
@@ -708,6 +720,20 @@ class WindowsConsole:
         self.kernel32.SetConsoleCP(self.saved_cp[0])
         self.kernel32.SetConsoleOutputCP(self.saved_cp[1])
 
+    # The window closed, the session logged off, Windows shutting down: the host has a few seconds left.
+    CLOSE_EVENTS = (2, 5, 6)
+
+    def on_close(self, release):
+        """`release` runs when the window is closed, before Windows ends the host (no finally runs then)."""
+        def handler(kind):
+            if kind in self.CLOSE_EVENTS:
+                release()
+                return True
+            return False
+        # Kept on the console: a callback collected while Windows holds it would crash the host.
+        self.handler = self.ctypes.WINFUNCTYPE(self.wintypes.BOOL, self.wintypes.DWORD)(handler)
+        self.kernel32.SetConsoleCtrlHandler(self.handler, True)
+
     def read(self):
         buffer = self.ctypes.create_unicode_buffer(4096)
         count = self.wintypes.DWORD()
@@ -724,6 +750,40 @@ class WindowsConsole:
     def size():
         size = os.get_terminal_size(1)
         return size.lines, size.columns
+
+
+def tie_children():
+    """Puts the host in a job of its own that Windows ends with it: agy, the voice, the popups and the
+    clipboard's watcher end when the host does, however it ends (its window closed, the host killed)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Limits(ctypes.Structure):
+        _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64), ('PerJobUserTimeLimit', ctypes.c_int64),
+                    ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+                    ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+                    ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD),
+                    ('SchedulingClass', wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [('BasicLimitInformation', Limits), ('IoInfo', ctypes.c_uint64 * 6),
+                    ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
+                    ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    limits = Extended()
+    # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: the job's last handle, the host's, closes as the host ends.
+    limits.BasicLimitInformation.LimitFlags = 0x2000
+    # 9: JobObjectExtendedLimitInformation.
+    if not (job and kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
+        debug('job', 'not tied: error %d' % ctypes.get_last_error())
+    return job
 
 
 # ---- The host -----------------------------------------------------------------------------------------
@@ -801,6 +861,17 @@ class Host:
         self.previews = []
         self.watcher = None
         self.signed = None
+        # The keys the person types while a button types in agy's prompt (holding counts the buttons doing so).
+        self.hold_lock = threading.Lock()
+        self.holding = 0
+        self.held = []
+        # One reader of the window's keys for the whole session, through every agy 🔄 starts: it ends when
+        # the host closes, not when an agy does.
+        self.reading = False
+        self.closing = threading.Event()
+        # The end of agy's last read, for the line naming the conversation that comes cut in two reads.
+        self.tail = ''
+        self.cleaned = False
 
     def agy_argv(self):
         exe = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
@@ -852,6 +923,13 @@ class Host:
     # -- Loops
 
     def pump_output(self):
+        # Whatever ends the loop, an error included, ends this agy: the host then gives the window back.
+        try:
+            self.copy_output()
+        finally:
+            self.done.set()
+
+    def copy_output(self):
         while True:
             try:
                 text = self.pty.read(65536)
@@ -862,9 +940,10 @@ class Host:
                     break
                 continue
             debug('agy', text)
-            named = RESUME_LINE.search(text)
+            named = resume_id(self.tail, text)
             if named:
-                self.conversation = named.group(1)
+                self.conversation = named
+            self.tail = text[-120:]
             out, again = self.filter.feed(text)
             with self.lock:
                 self.console.write(out)
@@ -878,10 +957,9 @@ class Host:
                 self.filter.answers = []
             # After the window has it: the copy is only read when a button is pressed.
             self.mirror.feed(out)
-        self.done.set()
 
     def pump_input(self):
-        while not self.done.is_set():
+        while not self.closing.is_set():
             text = self.console.read()
             if not text:
                 continue
@@ -891,7 +969,7 @@ class Host:
                     if self.menu is not None:
                         self.menu_keys(value)
                     else:
-                        self.send(value)
+                        self.forward(value)
                 else:
                     self.mouse(*value)
 
@@ -976,28 +1054,63 @@ class Host:
 
     def command(self, key, text):
         """A slash command, typed in agy's empty prompt and sent once agy shows it there whole; whether it was."""
-        if not self.empty_prompt(key):
-            return False
-        self.type_keys(text)
-        if not self.wait_draft(text, 2.0):
-            # Not shown as typed (agy busy, a key lost): taken back, never sent.
-            debug('command', 'not shown: %r' % self.mirror.draft())
-            self.clear_prompt()
-            self.flash(key, 'speedy: agy no tomó %s; probá de nuevo' % text)
-            return False
-        # agy lists the commands that match as the text comes; an Enter before the list is up was lost.
-        time.sleep(0.4)
-        self.send(ENTER)
-        return True
+        # The person's keys wait until the command is sent or taken back: typed in between, they would be
+        # cleared with it or sent with it.
+        with self.holding_keys():
+            if not self.empty_prompt(key):
+                return False
+            self.type_keys(text)
+            if not self.wait_draft(text, 2.0):
+                # Not shown as typed (agy busy, a key lost): taken back, never sent.
+                debug('command', 'not shown: %r' % self.mirror.draft())
+                self.clear_prompt()
+                self.flash(key, 'speedy: agy no tomó %s; probá de nuevo' % text)
+                return False
+            # agy lists the commands that match as the text comes; an Enter before the list is up was lost.
+            time.sleep(0.4)
+            self.send(ENTER)
+            return True
+
+    @contextlib.contextmanager
+    def holding_keys(self):
+        """While a button types in agy's prompt, the keys the person types wait, and go to agy after it."""
+        with self.hold_lock:
+            self.holding += 1
+        try:
+            yield
+        finally:
+            with self.hold_lock:
+                self.holding -= 1
+                if not self.holding:
+                    held, self.held = ''.join(self.held), []
+                    if held:
+                        self.send(held)
+
+    def forward(self, keys):
+        """The person's keys to agy, or kept for it while a button types there."""
+        with self.hold_lock:
+            if self.holding:
+                self.held.append(keys)
+            else:
+                self.send(keys)
 
     def clear_prompt(self):
         """Empties agy's prompt whatever its lines and its cursor: each round empties a line (Ctrl+K and
-        Ctrl+U) and joins it with the one before (Backspace) and the one after (Delete)."""
+        Ctrl+U) and joins it with the one before (Backspace) and the one after (Delete). Whether it is empty:
+        not when agy leaves the text as it was for some rounds (busy, or the copy reads it wrong)."""
+        before, still = None, 0
         for _ in range(200):
-            if self.mirror.draft() in ('', None):
-                return
+            draft = self.mirror.draft()
+            if draft in ('', None):
+                return True
+            still = still + 1 if draft == before else 0
+            if still >= CLEAR_TRIES:
+                debug('clear', 'gave up on %r' % draft)
+                return False
+            before = draft
             self.type_keys(CLEAR_ROUND)
             self.wait_draft('', 0.1)
+        return False
 
     def type_keys(self, keys):
         """Keys one by one, as typed: agy drops the rest of a burst that opens its list of commands."""
@@ -1007,9 +1120,6 @@ class Host:
 
     def press(self, one):
         """A button's work, away from the thread reading the keys, so they keep coming while it waits on agy."""
-        if one.color == DIM:
-            self.flash(one.key, 'speedy: %s todavía no está en agy' % one.tip.replace(' (falta)', ''))
-            return
         self.flash(one.key)
         threading.Thread(target=self.act, args=(one.key,), daemon=True).start()
 
@@ -1028,10 +1138,11 @@ class Host:
             self.send(keys[key])
         elif key == 'paste':
             text = clipboard_text()
-            if text:
-                self.send('\x1b[200~' + text.replace('\r\n', '\n') + '\x1b[201~')
+            if text and self.prompt_ready(key):
+                self.paste(text)
         elif key == 'clear':
-            self.clear_prompt()
+            if not self.clear_prompt():
+                self.flash(key, 'speedy: agy no dejó borrar el prompt')
         elif key in ('reload', 'exit'):
             # /exit ends agy; 🔄 then starts it again on the same conversation.
             self.restart = key == 'reload'
@@ -1049,7 +1160,7 @@ class Host:
 
     def paste(self, text):
         """`text` into agy's prompt where its cursor is, as a paste: its lines stay lines, nothing is sent."""
-        self.send('\x1b[200~' + text.replace('\r\n', '\n') + '\x1b[201~')
+        self.send(bracketed(text))
 
     def sign(self):
         """What the popups sign their bottom line with: agy, this folder and its branch (read once)."""
@@ -1105,7 +1216,7 @@ class Host:
         for key in KEY.findall(text):
             menu = self.menu
             if menu is None:
-                self.send(key)
+                self.forward(key)
             elif key == '\x1b':
                 self.close_menu()
             elif key in ('\x1b[A', '\x1bOA', '\x1b[B', '\x1bOB'):
@@ -1116,10 +1227,10 @@ class Host:
                     self.menu_pick(menu.selected)
             elif key in ('\x1b[I', '\x1b[O'):
                 # The window taking or losing the focus: agy's, and the menu stays.
-                self.send(key)
+                self.forward(key)
             else:
                 self.close_menu()
-                self.send(key)
+                self.forward(key)
 
     def texts_rows(self, width):
         """The texts copied, newest first: number, when, lines, and the text on one line; 🗑 forgets them."""
@@ -1393,16 +1504,23 @@ class Host:
         if not text:
             self.say(error or 'Groq no devolvió texto')
             return
-        if self.mirror.draft() != draft:
-            self.say('cambiaste el prompt mientras lo corregía; no lo toqué')
-            return
-        self.clear_prompt()
-        self.paste(text)
+        # The person's keys wait while the prompt is swapped, so none lands between emptying it and the paste.
+        with self.holding_keys():
+            if self.mirror.draft() != draft:
+                self.say('cambiaste el prompt mientras lo corregía; no lo toqué')
+                return
+            if not self.clear_prompt():
+                self.say('agy no dejó borrar el prompt; no pegué la corrección')
+                return
+            self.paste(text)
 
     # -- Run
 
     def run(self):
         self.console.raw()
+        # Closing the window ends the host without its finally: what it started ends with it all the same.
+        tie_children()
+        self.console.on_close(self.release)
         try:
             try:
                 self.watcher = speedy.watch_clipboard()
@@ -1412,6 +1530,7 @@ class Host:
             while True:
                 self.done.clear()
                 self.restart = False
+                self.tail = ''
                 with self.lock:
                     # The host's mouse, so a click on the bar comes even while agy asks for none.
                     self.console.write('\x1b[?1000h\x1b[?1006h' + self.region())
@@ -1420,26 +1539,48 @@ class Host:
                 self.generation += 1
                 threading.Thread(target=self.pump_output, daemon=True).start()
                 threading.Thread(target=self.watch, args=(self.generation,), daemon=True).start()
-                if not getattr(self, 'reading', False):
+                if not self.reading:
                     self.reading = True
                     threading.Thread(target=self.pump_input, daemon=True).start()
                 self.done.wait()
                 if not self.restart:
                     break
-                # 🔄 starts agy again on the conversation it named as it ended.
-                argv = self.agy_argv() + (['--conversation', self.conversation] if self.conversation else [])
+                # 🔄 starts agy again on the conversation it named as it ended, or else the one its log named.
+                conversation = self.conversation or self.log.state.get('conversation')
+                argv = self.agy_argv() + (['--conversation', conversation] if conversation else [])
         finally:
-            self.narrator.stop()
-            for process in [self.copies, self.watcher] + self.previews:
-                speedy.kill(process)
+            self.closing.set()
+            self.release()
             self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
                                '\x1b[%d;1H\x1b[2K' % self.rows)
             self.console.restore()
+        return 0
+
+    def release(self):
+        """Ends what the host started (the voice, the popups, the clipboard's watcher) and removes agy's log:
+        once, as the host ends or as its window is closed."""
+        with self.hold_lock:
+            if self.cleaned:
+                return
+            self.cleaned = True
+        debug('release', 'agy alive: %s' % bool(self.pty and self.pty.isalive()))
+        self.narrator.stop()
+        for process in [self.copies, self.watcher] + self.previews:
+            speedy.kill(process)
+        # agy keeps its log open while it runs (its window closed, it is ended with the host all the same).
+        try:
+            if self.pty is not None and self.pty.isalive():
+                self.pty.kill(signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(20):
             try:
                 os.remove(self.log.path)
+                return
+            except FileNotFoundError:
+                return
             except OSError:
-                pass
-        return 0
+                time.sleep(0.1)
 
 
 def main():
