@@ -167,8 +167,22 @@ class Settings:
 
     @narrator.setter
     def narrator(self, value):
+        self.write('narrator', bool(value))
+
+    @property
+    def mic(self):
+        """The microphone dictation listens to ('' the system's default): as Claude Code's speedy picked it
+        until one is picked here."""
+        own = self.read().get('mic')
+        return own if isinstance(own, str) else str(claude_settings().get('mic') or '')
+
+    @mic.setter
+    def mic(self, value):
+        self.write('mic', value)
+
+    def write(self, key, value):
         found = self.read()
-        found['narrator'] = bool(value)
+        found[key] = value
         with open(self.path, 'w', encoding='utf-8') as file:
             json.dump(found, file)
 
@@ -583,3 +597,94 @@ class Narrator:
         lang, _ = voice_now()
         path = self.kept.get((text, lang, 'answer'), '')
         return path if path and os.path.exists(path) else ''
+
+
+# ---- Dictation ----------------------------------------------------------------------------------------
+
+LISTEN = os.path.join(HOOKS, 'listen.py')
+
+
+def list_mics():
+    """The microphones connected, as Windows names them (listen.py --list)."""
+    out = run([python(), LISTEN, '--list'], timeout=60)
+    return [line[4:].strip() for line in out.splitlines() if line.startswith('mic ')]
+
+
+def mic_name(name):
+    """`Auriculares con micrófono (2- JBL Tune 520BT)` → `JBL Tune 520BT`: the device, not its kind
+    (register.tsx: micName)."""
+    inner = re.search(r'\(([^()]*)\)\s*$', name)
+    return re.sub(r'^\d+-\s*', '', inner.group(1) if inner else name).strip()
+
+
+class Dictation:
+    """🎙 as Claude Code's speedy dictates: listen.py, a speech model on this machine, writes each phrase as it
+    is said. `changed()` when the state changes (off, loading while the model loads, on while it listens);
+    `heard(number, text)` with the words still guessed at of phrase `number` (None once they are written);
+    `said(words)` with the words written, to go into the prompt as they come; `failed(why)`."""
+
+    def __init__(self, changed, heard, said, failed):
+        self.changed, self.heard, self.said, self.failed = changed, heard, said, failed
+        self.state = 'off'
+        self.control = ''
+        self.process = None
+
+    def set(self, state):
+        if state != self.state:
+            self.state = state
+            self.changed()
+
+    def start(self, lang, mic=''):
+        if self.state != 'off':
+            return
+        os.makedirs(CONTROL_DIR, exist_ok=True)
+        self.control = os.path.join(CONTROL_DIR, 'listen-%s.txt' % uuid.uuid4())
+        with open(self.control, 'w', encoding='utf-8') as file:
+            file.write('listen')
+        self.set('loading')
+        try:
+            self.process = spawn([python(), '-u', LISTEN, lang, self.control, mic])
+        except OSError as error:
+            self.failed(str(error))
+            self.end()
+            return
+        threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
+
+    def read(self, process):
+        for line in lines_of(process):
+            said = re.match(r'(partial|text) (\d+) ?(.*)$', line)
+            if line == 'ready':
+                if self.state == 'loading':
+                    self.set('on')
+            elif said and said.group(1) == 'partial':
+                self.heard(int(said.group(2)), said.group(3))
+            elif said:
+                self.heard(int(said.group(2)), None)
+                if said.group(3).strip():
+                    self.said(said.group(3))
+            elif line.startswith('error '):
+                self.failed(line[6:])
+        process.wait()
+        self.end()
+
+    def stop(self):
+        """Ends the dictation: the phrase under way is written out first."""
+        if self.control:
+            try:
+                with open(self.control, 'w', encoding='utf-8') as file:
+                    file.write('stop')
+            except OSError:
+                kill(self.process)
+
+    def end(self):
+        if self.control:
+            try:
+                os.remove(self.control)
+            except OSError:
+                pass
+        self.control, self.process = '', None
+        self.set('off')
+
+    def close(self):
+        """As the host ends: the dictation with it, at once."""
+        kill(self.process)

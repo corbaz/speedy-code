@@ -179,3 +179,75 @@ class Narrator(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Dictation(unittest.TestCase):
+    """🎙's states and words, with a script in place of listen.py that says what it says."""
+    FAKE = '''import sys, time
+control = sys.argv[2]
+print('ready', flush=True)
+print('partial 1 hol', flush=True)
+print('text 1  hola mundo', flush=True)
+while open(control, encoding='utf-8').read() != 'stop':
+    time.sleep(0.02)
+print('text 2  fin', flush=True)
+print('done', flush=True)
+'''
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        fake = os.path.join(self.folder.name, 'listen.py')
+        with open(fake, 'w', encoding='utf-8') as file:
+            file.write(self.FAKE)
+        self.saved = (speedy.LISTEN, speedy.python, speedy.CONTROL_DIR)
+        speedy.LISTEN, speedy.python = fake, lambda: sys.executable
+        speedy.CONTROL_DIR = os.path.join(self.folder.name, 'control')
+        self.states, self.heard, self.said, self.failed = [], [], [], []
+        self.dictation = speedy.Dictation(lambda: self.states.append(self.dictation.state),
+                                          lambda number, text: self.heard.append((number, text)),
+                                          self.said.append, self.failed.append)
+
+    def tearDown(self):
+        self.dictation.close()
+        speedy.LISTEN, speedy.python, speedy.CONTROL_DIR = self.saved
+        self.folder.cleanup()
+
+    def wait(self, found, seconds=10):
+        end = time.monotonic() + seconds
+        while not found() and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def test_listens_writes_and_stops(self):
+        self.dictation.start('es', 'JBL')
+        self.wait(lambda: self.said)
+        self.assertEqual(self.states[:2], ['loading', 'on'])
+        self.assertEqual(self.heard, [(1, 'hol'), (1, None)])
+        self.assertEqual(self.said, [' hola mundo'])
+        control = self.dictation.control
+        self.dictation.stop()
+        self.wait(lambda: self.dictation.state == 'off')
+        # The phrase under way is written out before it ends, and its control file goes.
+        self.assertEqual(self.said, [' hola mundo', ' fin'])
+        self.assertEqual(self.states[-1], 'off')
+        self.assertFalse(os.path.exists(control))
+        self.assertEqual(self.failed, [])
+
+    def test_microphone_named_by_its_device(self):
+        self.assertEqual(speedy.mic_name('Auriculares con micrófono (2- JBL Tune 520BT)'), 'JBL Tune 520BT')
+        self.assertEqual(speedy.mic_name('Micrófono (G432 Gaming Headset)'), 'G432 Gaming Headset')
+        self.assertEqual(speedy.mic_name('Mezcla estéreo'), 'Mezcla estéreo')
+
+    def test_microphone_picked_in_agys_folder(self):
+        saved = speedy.claude_settings
+        speedy.claude_settings = lambda: {'mic': 'Micrófono (G432 Gaming Headset)'}
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                settings = speedy.Settings(folder)
+                # Until picked here, the one Claude Code's speedy picked.
+                self.assertEqual(settings.mic, 'Micrófono (G432 Gaming Headset)')
+                settings.narrator = False
+                settings.mic = ''
+                self.assertEqual(speedy.Settings(folder).mic, '')
+                self.assertFalse(speedy.Settings(folder).narrator)
+        finally:
+            speedy.claude_settings = saved

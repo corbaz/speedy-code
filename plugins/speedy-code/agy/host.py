@@ -7,7 +7,9 @@ button's; every other key and click goes to agy.
 
 The buttons do what Claude Code's speedy bar does, with its scripts (speedy.py): 📸 captures into the prompt,
 the ▾ menus paste a text or an image copied before, 🔊 reads each answer as it ends (agy's transcript tells
-the host), ⏵ reads it again, 📎 keeps the narrations and reads what was copied, 🖋 corrects the prompt with Groq.
+the host), ⏵ reads it again, 📎 keeps the narrations and reads what was copied, 🖋 corrects the prompt with Groq,
+🎙 dictates into the prompt with speedy's speech model on this machine (▾ picks the microphone). Under agy's
+prompt goes speedy's status line (status.py), set for the host's session only.
 The menus of texts and narrations open over agy's last rows; agy's commands go typed into an empty prompt.
 
     python host.py [agy arguments...]
@@ -319,7 +321,7 @@ MODEL_COLOR = '#8ab4f8'
 EFFORT_COLORS = {'low': '#51cf66', 'medium': '#ffd43b', 'high': '#ff922b', 'xhigh': '#ff6b6b', 'max': '#ff6b6b'}
 MODE_COLORS = {'auto': '#51cf66', 'accept-edits': '#ffd43b', 'plan': '#748ffc', 'default': GRAY}
 # Keys agy takes as the person's: a round that empties a line of the prompt (Ctrl+K, Ctrl+U, Backspace,
-# Delete), Enter, Shift+Tab, F5, its paste.
+# Delete), Enter, Shift+Tab, its paste.
 CLEAR_ROUND = '\x0b\x15\x7f\x1b[3~'
 # Rounds in a row that leave the prompt as it was before 🗑 gives up.
 CLEAR_TRIES = 5
@@ -328,7 +330,6 @@ CLEAR_TRIES = 5
 KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]|\x1b[^\x1b\[O]|.', re.S)
 ENTER = '\r'
 SHIFT_TAB = '\x1b[Z'
-F5 = '\x1b[15~'
 PASTE = '\x16'
 # The signs a paste must not carry: control characters but the newline and the tab (an ESC could end the
 # paste and type the rest as keys, Enter included), and C1 controls.
@@ -362,6 +363,12 @@ NERD_ICONS = {
     '🔄': '', '⚙': '', '×': '', '⏎': '', '☰': '', '⏵': '', '⏸': '',
     '▶': '', '⧗': '', '✦': '',
 }
+# The microphone loading and open: the same glyph, its color says which (register.tsx).
+NERD_ICONS.update({'🔵': '', '🔴': ''})
+# The microphone off, loading its model, listening (register.tsx: MIC_GLYPHS, MIC_COLORS).
+MIC_GLYPHS = {'off': '🎙️', 'loading': '🔵', 'on': '🔴'}
+MIC_COLORS = {'off': '#adb5bd', 'loading': '#748ffc', 'on': '#ff6b6b'}
+MICS_COLOR = '#ff8787'
 NERD_SIGN = re.compile('(%s)[︎️]?' % '|'.join(NERD_ICONS))
 # A glyph spills over the cell after it: a no-break space, so the terminal paints it in the glyph's color.
 GLYPH_GAP = ' '
@@ -409,6 +416,7 @@ def plain_buttons(state, live=None):
         name, effort = named.group(1), suffix
     mode = (state.get('cycle_mode') or '').lower() or 'modo'
     shooting, polishing = live.get('shooting'), live.get('polishing')
+    listen = live.get('listen', 'off')
     tools = [
         Button('shot', ' ⏳ ' if shooting else ' 📸 ', GRAY, 'capturando' if shooting else 'captura de pantalla'),
         Button('copy', ' 📋 ', GRAY, 'copiar la última respuesta'),
@@ -435,7 +443,8 @@ def plain_buttons(state, live=None):
          Button('play', ' %s ' % sign, color if live.get('playable') or speech != 'idle' else UNPLAYABLE,
                 'pausar' if speech == 'playing' else 'repetir audio'),
          Button('clip', ' 📎 ', '#ffd43b', 'historial de audios')],
-        [Button('mic', ' 🎙️ ', GRAY, 'dictar')],
+        [Button('mic', ' %s ' % MIC_GLYPHS[listen], MIC_COLORS[listen], 'dictar' if listen == 'off' else 'dejar de dictar'),
+         Button('mics', '▾ ', MIC_COLORS['off'], 'micrófono')],
         ['|', Button('polish', ' ⏳ ' if polishing else ' 🖋️ ', '#da77f2',
                      'corrigiendo…' if polishing else 'corregir prompt')],
         [Button('send', ' ⏎ ', GREEN, 'enviar prompt'), Button('sessions', ' ☰ ', '#63e6be', 'historial de chats')],
@@ -519,6 +528,7 @@ MENU_WIDTH = 100
 MUTED = '#868e96'
 TEXTS_COLOR = '#63e6be'
 CLIPS_COLOR = '#ffd43b'
+CLOSE_COLOR = '#ff6b6b'
 TRASH = ' 🗑️ Borrar Historial '
 # Signs a row's text shows nothing of: soft hyphens, joiners, selectors, skin tones.
 UNSEEN = re.compile('[­​-‏⁠︎️﻿\U0001f3fb-\U0001f3ff]')
@@ -583,8 +593,10 @@ class Menu:
         frame = hex_color(self.color)
         inner = self.width - 2
         title = ' %s ' % (nerd_text(self.title) if self.icons == 'nerd' else self.title)
-        out = ['\x1b7', '\x1b[%d;%dH\x1b[0m%s╭─%s%s╮' % (
-            self.top, self.left, frame, title, '─' * max(0, inner - 1 - cells(title)))]
+        # The frame's top: its title, then ✕ near the corner to close it, as every popup of speedy's has.
+        out = ['\x1b7', '\x1b[%d;%dH\x1b[0m%s╭─%s%s %s%s✕\x1b[0m%s ─╮' % (
+            self.top, self.left, frame, title, '─' * max(0, inner - 5 - cells(title)), '\x1b[1m',
+            hex_color(CLOSE_COLOR), frame)]
         for index, row in enumerate(self.rows):
             fill = '\x1b[48;2;52;58;64m' if index == self.selected else ''
             out.append('\x1b[%d;%dH\x1b[0m%s│\x1b[0m%s ' % (self.top + 1 + index, self.left, frame, fill))
@@ -598,9 +610,12 @@ class Menu:
         return ''.join(out)
 
     def hit(self, x, y):
-        """The row at column `x` of row `y` that does something; 'outside' away from the menu; None on the rest."""
+        """The row at column `x` of row `y` that does something; 'close' on the ✕ (or a cell beside it);
+        'outside' away from the menu; None on the rest."""
         if not (self.top <= y <= self.top + len(self.rows) + 1 and self.left <= x < self.left + self.width):
             return 'outside'
+        if y == self.top and self.left + self.width - 5 <= x <= self.left + self.width - 2:
+            return 'close'
         index = y - self.top - 1
         return index if 0 <= index < len(self.rows) and self.rows[index].action else None
 
@@ -624,14 +639,28 @@ def state_dir():
     return folder
 
 
-def agy_settings():
+def agy_settings(started=None):
     """The settings agy is started with, for this session only: the whole TUI in the alternate screen, so
-    its scrolling, its scrollbar and its mouse stay inside the rows it is given.
+    its scrolling, its scrollbar and its mouse stay inside the rows it is given; and speedy's status line
+    (status.py) under the prompt, in place of the one agy's settings name, with when the host `started`.
 
-    The bar reads the model and the mode from agy's log (see LogReader), not from a status line command:
-    agy 1.5.26 runs the first one as it starts and waits 30 s for it whatever it does (natively too), then
-    shows `⚠ Statusline Error` in the conversation."""
-    return json.dumps({'altScreenMode': 'always'})
+    The bar reads the model and the mode from agy's log (see LogReader): the status line's JSON comes only
+    once agy runs it, and agy 1.5.26 waited 30 s for the first one (1.5.27 no longer does)."""
+    status = [short_path(speedy.python()), short_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                   'status.py'))]
+    if started:
+        status.append('%d' % started)
+    return json.dumps({'altScreenMode': 'always', 'statusLine': {'type': 'command', 'command': ' '.join(status)}})
+
+
+def short_path(path):
+    """`path` with no spaces, as agy's status line command takes it (agy hands it to cmd, which a quote
+    trips): its short name on Windows when it has a space."""
+    if ' ' not in path or sys.platform != 'win32':
+        return path
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(1024)
+    return buffer.value if ctypes.windll.kernel32.GetShortPathNameW(path, buffer, 1024) else path
 
 
 # The lines of agy's log the bar reads: the model with its effort, and the permission mode.
@@ -853,6 +882,12 @@ class Host:
         self.settings = speedy.Settings(state_dir())
         self.narrator_on = self.settings.narrator
         self.narrator = speedy.Narrator(self.voice_changed, self.say)
+        # 🎙: the dictation, what it still guesses at by phrase (shown over agy's last row), and the
+        # microphones ▾ offers (None until listed).
+        self.dictation = speedy.Dictation(self.refresh, self.heard_now, self.dictated,
+                                          lambda why: self.say('el micrófono falló: %s' % why))
+        self.heard = {}
+        self.mics = None
         self.answers = speedy.Answers()
         self.menu = None
         self.shooting = self.polishing = False
@@ -872,12 +907,14 @@ class Host:
         # The end of agy's last read, for the line naming the conversation that comes cut in two reads.
         self.tail = ''
         self.cleaned = False
+        # When the session started, for the time the status line shows.
+        self.started = time.time()
 
     def agy_argv(self):
         exe = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
         if not os.path.exists(exe):
             exe = 'agy'
-        return [exe, '--settings', agy_settings(), '--log-file', self.log.path] + self.argv
+        return [exe, '--settings', agy_settings(self.started), '--log-file', self.log.path] + self.argv
 
     def spawn(self, argv):
         import winpty
@@ -898,7 +935,7 @@ class Host:
 
     def live(self):
         return {'narrator': self.narrator_on, 'speech': self.narrator.state, 'playable': bool(self.answers.last),
-                'shooting': self.shooting, 'polishing': self.polishing}
+                'shooting': self.shooting, 'polishing': self.polishing, 'listen': self.dictation.state}
 
     def refresh(self):
         with self.lock:
@@ -948,10 +985,14 @@ class Host:
             with self.lock:
                 self.console.write(out)
                 if again:
-                    self.console.write(self.region())
+                    # Setting the region puts the cursor home: saved and put back, as agy goes on drawing
+                    # from where it left it (an agy that clears below as its status line comes, mid-draw).
+                    self.console.write('\x1b7' + self.region() + '\x1b8')
                     self.redraw()
                 if self.menu is not None:
                     self.console.write(self.menu.draw())
+                elif self.heard:
+                    self.console.write(self.heard_line())
             if self.filter.answers:
                 self.send(''.join(self.filter.answers))
                 self.filter.answers = []
@@ -1023,7 +1064,7 @@ class Host:
             # Over agy while a menu is open: a click on a row does its work, a click away closes it.
             if pressed and button == 0:
                 where = self.menu.hit(x, y)
-                if where == 'outside':
+                if where in ('outside', 'close'):
                     self.close_menu()
                 elif where is not None:
                     self.menu_pick(where)
@@ -1126,10 +1167,10 @@ class Host:
     def act(self, key):
         commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort', 'sessions': '/resume',
                     'compact': '/compact', 'new': '/new', 'settings': '/config'}
-        keys = {'image': PASTE, 'mode': SHIFT_TAB, 'mic': F5, 'send': ENTER}
+        keys = {'image': PASTE, 'mode': SHIFT_TAB, 'send': ENTER}
         own = {'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
                'switch': self.press_switch, 'play': self.press_play, 'clip': lambda: self.open_menu('clip'),
-               'polish': self.polish}
+               'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics')}
         if key in own:
             own[key]()
         elif key in commands:
@@ -1181,8 +1222,13 @@ class Host:
             self.close_menu()
             return
         self.close_menu()
-        self.menu = (Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows) if key == 'texts'
-                     else Menu('clip', '📎 Historial de Audios', CLIPS_COLOR, self.clip_rows))
+        if key == 'mics':
+            self.menu = Menu('mics', '🎙️ Micrófonos', MICS_COLOR, self.mic_rows)
+            threading.Thread(target=self.load_mics, daemon=True).start()
+        elif key == 'texts':
+            self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
+        else:
+            self.menu = Menu('clip', '📎 Historial de Audios', CLIPS_COLOR, self.clip_rows)
         self.show_menu()
 
     def show_menu(self):
@@ -1250,6 +1296,70 @@ class Host:
         rows.append(Row([]))
         rows.append(Row([(TRASH, '#ff6b6b', True, True)], self.clear_texts))
         return rows
+
+    # -- 🎙 Dictation, as Claude Code's speedy dictates
+
+    def press_mic(self):
+        """🎙: starts dictating, the narration paused (the microphone would hear it); pressed again, stops."""
+        if self.dictation.state != 'off':
+            self.dictation.stop()
+            return
+        if self.narrator.state == 'playing':
+            self.narrator.pause()
+        self.dictation.start(speedy.voice_now()[0], self.settings.mic)
+
+    def dictated(self, words):
+        """Words the model wrote, into agy's prompt as they come: listen.py sets their spaces, but none is
+        put at the prompt's start or after one there."""
+        draft = self.mirror.draft()
+        self.paste(words.lstrip() if not draft or draft[-1].isspace() else words)
+
+    def heard_now(self, number, text):
+        """The words of phrase `number` still guessed at (None once written), over agy's last row."""
+        if text is None:
+            self.heard.pop(number, None)
+        else:
+            self.heard[number] = text
+        with self.lock:
+            if self.menu is not None:
+                return
+            if self.heard:
+                self.console.write(self.heard_line())
+            else:
+                row = self.rows - FOOTER_ROWS
+                self.console.write(self.mirror.paint(row, row))
+
+    def heard_line(self):
+        """Draws what dictation still guesses at on agy's last row, as Claude Code's speedy shows it above
+        the prompt."""
+        text = ' '.join(self.heard[number] for number in sorted(self.heard))
+        line = '🎙️ ' + text_line(text, max(10, self.cols - 7))
+        return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K %s\x1b[3m%s\x1b[0m\x1b8' % (
+            self.rows - FOOTER_ROWS, hex_color(MICS_COLOR), line)
+
+    def load_mics(self):
+        self.mics = speedy.list_mics()
+        if self.menu is not None and self.menu.key == 'mics':
+            self.show_menu()
+
+    def mic_rows(self, width):
+        """▾ of 🎙: the system's default, then each microphone connected; the one in use marked."""
+        if self.mics is None:
+            return [Row([('Buscando micrófonos…', MUTED, False)])]
+        picked = self.settings.mic
+        chosen = picked if picked in self.mics else ''
+        rows = []
+        for name in [''] + self.mics:
+            mark = '●' if name == chosen else '○'
+            label = speedy.mic_name(name) if name else 'Predeterminado de Windows'
+            rows.append(Row([(' %s %s ' % (mark, text_line(label, width - 4)), MICS_COLOR, name == chosen)],
+                            lambda name=name: self.pick_mic(name)))
+        return rows
+
+    def pick_mic(self, name):
+        self.settings.mic = name
+        self.close_menu()
+        self.say('dicto con %s' % (speedy.mic_name(name) if name else 'el micrófono predeterminado de Windows'))
 
     def paste_copied(self, text):
         """A text of the history into agy's prompt at its cursor, as Claude Code's menu inserts it."""
@@ -1565,6 +1675,7 @@ class Host:
             self.cleaned = True
         debug('release', 'agy alive: %s' % bool(self.pty and self.pty.isalive()))
         self.narrator.stop()
+        self.dictation.close()
         for process in [self.copies, self.watcher] + self.previews:
             speedy.kill(process)
         # agy keeps its log open while it runs (its window closed, it is ended with the host all the same).

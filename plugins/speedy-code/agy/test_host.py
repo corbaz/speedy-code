@@ -1,5 +1,6 @@
 """Tests of the agy host's parts that need no window: python -m unittest discover -s plugins/speedy-code/agy"""
 import json
+import re
 import os
 import sys
 import tempfile
@@ -178,8 +179,15 @@ class State(unittest.TestCase):
             self.assertTrue(reader.poll())
             self.assertEqual(reader.state['cycle_mode'], 'plan')
 
-    def test_settings_start_agy_in_the_alternate_screen(self):
-        self.assertEqual(json.loads(host.agy_settings()), {'altScreenMode': 'always'})
+    def test_settings_start_agy_in_the_alternate_screen_with_speedys_status_line(self):
+        settings = json.loads(host.agy_settings(1765000000))
+        self.assertEqual(settings['altScreenMode'], 'always')
+        self.assertEqual(settings['statusLine']['type'], 'command')
+        # No quote (agy hands the command to cmd) and when the host started, for the session's time.
+        command = settings['statusLine']['command']
+        self.assertNotIn('"', command)
+        self.assertTrue(command.endswith(' 1765000000'))
+        self.assertIn('status.py', command)
 
 
 class Prompt(unittest.TestCase):
@@ -268,6 +276,11 @@ class Menus(unittest.TestCase):
         self.assertTrue(all(line[menu.left - 1] in '╭│╰' for line in drawn))
         self.assertTrue(all(line[menu.left + menu.width - 2] in '╮│╯' for line in drawn))
         self.assertIn('Historial De Textos', drawn[0])
+        # ✕ closes it, on the frame's top near its corner.
+        close = drawn[0].index('✕') + 1
+        self.assertEqual(close, menu.left + menu.width - 4)
+        self.assertEqual(menu.hit(close, menu.top), 'close')
+        self.assertIsNone(menu.hit(menu.left + 5, menu.top))
 
     def test_text_on_one_line_cut_with_an_ellipsis(self):
         self.assertEqual(host.text_line('uno\ndos', 20), 'uno ⏎ dos')
@@ -513,6 +526,7 @@ class Guards(unittest.TestCase):
         one.cleaned, one.copies, one.watcher, one.previews, one.pty = False, 'copies', 'watcher', ['preview'], None
         stops, killed = [], []
         one.narrator = type('Voice', (), {'stop': lambda self: stops.append(1)})()
+        one.dictation = type('Dictation', (), {'close': lambda self: stops.append(2)})()
         one.log = type('Log', (), {'path': os.path.join(tempfile.gettempdir(), 'no-such-agy-log')})()
         saved = host.speedy.kill
         host.speedy.kill = killed.append
@@ -521,7 +535,7 @@ class Guards(unittest.TestCase):
             one.release()
         finally:
             host.speedy.kill = saved
-        self.assertEqual((stops, killed), ([1], ['copies', 'watcher', 'preview']))
+        self.assertEqual((stops, killed), ([1, 2], ['copies', 'watcher', 'preview']))
 
     @unittest.skipUnless(sys.platform == 'win32', 'a job of Windows')
     def test_what_the_host_started_ends_with_it(self):
@@ -554,6 +568,121 @@ class Guards(unittest.TestCase):
                 kernel32.CloseHandle(ctypes.c_void_p(handle))
         self.assertTrue(child_left(False))
         self.assertFalse(child_left(True))
+
+
+class Dictation(unittest.TestCase):
+    def fake(self):
+        one = object.__new__(host.Host)
+        one.sent, one.notes, one.started_with = [], [], []
+        one.paste = lambda text: one.sent.append(text)
+        one.say = one.notes.append
+        one.refresh = lambda: None
+        one.closed = []
+        one.close_menu = lambda: one.closed.append(1)
+        return one
+
+    def test_mic_button_shows_what_the_dictation_does(self):
+        def mic(listen):
+            found = {one.key: one for group in host.buttons({}, 'emoji', {'listen': listen})
+                     for one in group if one != '|'}
+            return found['mic'].label, found['mic'].color, found['mic'].tip
+        self.assertEqual(mic('off'), (' 🎙️ ', '#adb5bd', 'dictar'))
+        self.assertEqual(mic('loading'), (' 🔵 ', '#748ffc', 'dejar de dictar'))
+        self.assertEqual(mic('on'), (' 🔴 ', '#ff6b6b', 'dejar de dictar'))
+        keys = [one.key for group in host.buttons({}) for one in group if one != '|']
+        self.assertEqual(keys[keys.index('mic') + 1], 'mics')
+
+    def test_mic_starts_in_the_narrated_language_with_the_picked_microphone_and_stops(self):
+        one = self.fake()
+        calls = []
+        one.dictation = type('Dictation', (), {'state': 'off', 'start': lambda self, lang, mic: calls.append((lang, mic)),
+                                               'stop': lambda self: calls.append('stop')})()
+        one.narrator = type('Voice', (), {'state': 'playing', 'pause': lambda self: calls.append('pause')})()
+        one.settings = type('Settings', (), {'mic': 'Micrófono (JBL)'})()
+        saved = host.speedy.voice_now
+        host.speedy.voice_now = lambda: ('en', 'en-US-AvaNeural')
+        try:
+            one.act('mic')
+            one.dictation.state = 'on'
+            one.act('mic')
+        finally:
+            host.speedy.voice_now = saved
+        # The voice is paused first: the microphone would hear it.
+        self.assertEqual(calls, ['pause', ('en', 'Micrófono (JBL)'), 'stop'])
+
+    def test_words_go_into_the_prompt_with_their_spaces(self):
+        one = self.fake()
+        drafts = iter(['', 'hola', 'hola '])
+        one.mirror = type('Copy', (), {'draft': lambda self: next(drafts)})()
+        one.dictated(' hola')
+        one.dictated(' mundo')
+        one.dictated(' y')
+        self.assertEqual(one.sent, ['hola', ' mundo', 'y'])
+
+    def test_microphone_menu_marks_the_one_in_use(self):
+        one = self.fake()
+        one.settings = type('Settings', (), {'mic': 'Micrófono (G432 Gaming Headset)'})()
+        one.mics = None
+        self.assertEqual([row.parts[0][0] for row in one.mic_rows(60)], ['Buscando micrófonos…'])
+        one.mics = ['Micrófono (G432 Gaming Headset)', 'Auriculares con micrófono (2- JBL Tune 520BT)']
+        rows = one.mic_rows(60)
+        self.assertEqual([row.parts[0][0] for row in rows],
+                         [' ○ Predeterminado de Windows ', ' ● G432 Gaming Headset ', ' ○ JBL Tune 520BT '])
+        picked = []
+        one.settings = type('Settings', (), {'mic': '', '__setattr__': lambda self, k, v: picked.append(v)})()
+        rows[2].action()
+        self.assertEqual(picked, ['Auriculares con micrófono (2- JBL Tune 520BT)'])
+        self.assertEqual(one.notes, ['dicto con JBL Tune 520BT'])
+        # Picked one not connected: the default is the one marked.
+        one.settings = type('Settings', (), {'mic': 'Otro'})()
+        self.assertEqual(one.mic_rows(60)[0].parts[0][0], ' ● Predeterminado de Windows ')
+
+
+    def test_words_still_guessed_shown_over_agys_last_row_then_given_back(self):
+        one = self.fake()
+        written = []
+        one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
+        one.lock, one.menu, one.heard, one.rows, one.cols = threading.Lock(), None, {}, 30, 80
+        one.mirror = host.Mirror(29, 80)
+        one.mirror.feed('\x1b[29;1Hfila de agy')
+        one.heard_now(1, 'hola que')
+        self.assertIn('\x1b[29;1H', written[-1])
+        self.assertIn('🎙️ hola que', written[-1])
+        one.heard_now(1, None)
+        self.assertIn('fila de agy', written[-1])
+
+
+class StatusLine(unittest.TestCase):
+    DATA = {'version': '1.5.27', 'terminal_width': 140,
+            'context_window': {'total_input_tokens': 35200, 'total_output_tokens': 485,
+                               'context_window_size': 1048576, 'used_percentage': 3},
+            'quota': {'gemini-5h': {'remaining_fraction': 0.9899, 'reset_in_seconds': 3600},
+                      'gemini-weekly': {'remaining_fraction': 0.2, 'reset_in_seconds': 86400 * 3}}}
+
+    def line(self, columns, data=None):
+        import status
+        levels = {'contextYellow': 60, 'contextRed': 80, 'limitYellow': 75, 'limitRed': 90}
+        line = status.line_of(data or self.DATA, columns, levels, list(status.claude_line.DEFAULT_PRIORITY),
+                              app='v26.1209(1200)', started=1000, now=1000 + 3720)
+        return re.sub('\x1b\\[[0-9;]*m', '', line)
+
+    def test_agys_version_limits_context_tokens_and_time(self):
+        line = self.line(200)
+        self.assertTrue(line.startswith('agy:v1.5.27 » '))
+        for part in ('5hs ▱▱▱▱ 1%', 'semana ▰▰▰▱ 80% ↻', 'ctx: ▱▱▱▱ 3% 31.5k/1M', 'in 35.2k out 485',
+                     '⏱  1h 2m', 'v26.1209(1200)'):
+            self.assertIn(part, line)
+
+    def test_narrow_window_keeps_what_matters_first(self):
+        line = self.line(40)
+        self.assertTrue(line.startswith('agy:v1.5.27'))
+        self.assertNotIn('ctx:', line)
+        self.assertLessEqual(len(line), 40)
+
+    def test_no_limits_when_agy_gives_none(self):
+        line = self.line(200, {'version': '1.5.27', 'context_window': {}})
+        self.assertNotIn('5hs', line)
+        self.assertIn('ctx: ▱▱▱▱ 0%', line)
 
 
 class ModeQueries(unittest.TestCase):
