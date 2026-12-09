@@ -178,9 +178,10 @@ def main(argv):
     if len(argv) != 1 or argv[0] not in ('install', 'remove'):
         print('fail uso: agy_command.py install | remove')
         return 2
+    # agy is optional: without it the step is skipped, not failed.
     if argv[0] == 'install' and not agy_installed(os.path.expanduser('~')):
-        print('fail agy no está instalado (opcional: instalalo y corré la instalación otra vez)')
-        return 1
+        print('ok omitido: agy no está instalado (opcional: instalalo y corré la instalación otra vez)')
+        return 0
     try:
         said = (install if argv[0] == 'install' else remove)(os.path.expanduser('~'))
     except OSError as error:

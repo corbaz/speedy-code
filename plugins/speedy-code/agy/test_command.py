@@ -74,6 +74,21 @@ class Command(unittest.TestCase):
         open(os.path.join(clone, 'host.py'), 'w').close()
         self.assertEqual(command.host_path(self.home), os.path.join(clone, 'host.py'))
 
+    def test_without_agy_the_step_is_skipped_not_failed(self):
+        import contextlib
+        import io
+        saved = command.agy_installed
+        command.agy_installed = lambda home: False
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = command.main(['install'])
+        finally:
+            command.agy_installed = saved
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith('ok omitido: agy no está instalado'))
+        self.assertFalse(os.path.exists(self.bin))
+
 
 if __name__ == '__main__':
     unittest.main()
