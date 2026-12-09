@@ -921,6 +921,35 @@ class Resume(unittest.TestCase):
             host.state_dir = saved
             shutil.rmtree(folder, ignore_errors=True)
 
+    def test_retype_starts_with_the_host_its_pid_and_file_and_an_old_file_goes(self):
+        import subprocess
+        folder = tempfile.mkdtemp()
+        saved = host.state_dir, subprocess.Popen
+        started = []
+        host.state_dir = lambda: folder
+        subprocess.Popen = lambda argv, **options: started.append(argv)
+        try:
+            one = object.__new__(host.Host)
+            with open(one.resume_file(), 'w', encoding='utf-8') as file:
+                file.write('old')
+            one.start_retype()
+            self.assertFalse(os.path.exists(one.resume_file()))
+            self.assertEqual(started[0][1:], [os.path.join(os.path.dirname(os.path.abspath(host.__file__)), 'retype.py'),
+                                              str(os.getpid()), one.resume_file()])
+        finally:
+            host.state_dir, subprocess.Popen = saved
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_delayed_answers_go_only_to_the_agy_that_asked(self):
+        one = object.__new__(host.Host)
+        sent = []
+        one.send = sent.append
+        asked = one.pty = object()
+        one.answer(asked, 'a')
+        one.pty = object()
+        one.answer(asked, 'b')
+        self.assertEqual(sent, ['a'])
+
     def test_a_launcher_with_a_space_is_quoted_for_powershell(self):
         one = object.__new__(host.Host)
         one.conversation = self.ID

@@ -2586,16 +2586,21 @@ class Host:
         if not CONVERSATION_ID.fullmatch(conversation):
             return ''
         launcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'speedy-agy.cmd')
-        # A path with a space: quoted, and run with & (what PowerShell needs).
-        launcher = '& "%s"' % launcher if ' ' in launcher else launcher
+        # A path with a space or a sign a shell reads: quoted, and run with & (what PowerShell needs).
+        launcher = '& "%s"' % launcher if re.search(r'[\s&|<>^;()]', launcher) else launcher
         return '%s --conversation %s' % (launcher, conversation)
 
     def resume_file(self):
         return os.path.join(state_dir(), 'resume-%d.txt' % os.getpid())
 
     def start_retype(self):
-        """retype.py, waiting for the host to end to type what leave_resume left."""
+        """retype.py, waiting for the host to end to type what leave_resume left. A file left by an earlier
+        host with the same pid goes first: only what this host leaves is typed."""
         import subprocess
+        try:
+            os.remove(self.resume_file())
+        except OSError:
+            pass
         try:
             subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retype.py'),
                               str(os.getpid()), self.resume_file()], close_fds=True)
