@@ -1,4 +1,5 @@
 """Tests of the agy host's parts that need no window: python -m unittest discover -s plugins/speedy-code/agy"""
+import base64
 import json
 import re
 import os
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import host  # noqa: E402
@@ -868,17 +870,27 @@ class MoreMenus(unittest.TestCase):
 
 
 class ExplorerPanel(unittest.TestCase):
-    def test_folder_opens_the_panel_at_the_right_and_agy_gets_the_rest(self):
+    def fake(self):
+        """A host with a window that writes into a list, a pty that remembers its sizes and no menu."""
+        one = object.__new__(host.Host)
+        one.written, one.sizes, one.notes = [], [], []
+        one.console = type('Window', (), {'write': lambda self, text: one.written.append(text)})()
+        one.pty = type('Pty', (), {'setwinsize': lambda self, rows, cols: one.sizes.append((rows, cols))})()
+        one.lock, one.menu, one.explorer, one.rows, one.cols = threading.Lock(), None, None, 30, 160
+        one.mirror = host.Mirror(29, 160)
+        one.redraw = lambda: None
+        one.close_menu = lambda: None
+        one.say = one.notes.append
+        one.settings = type('Settings', (), {'icons': 'emoji'})()
+        patch = mock.patch.object(host.explorer_module(), 'known_hosts', return_value=[])
+        patch.start()
+        self.addCleanup(patch.stop)
+        return one
+
+    def test_folder_on_the_bar_closes_and_opens_the_panel_and_agy_gets_the_rest(self):
         folder = tempfile.mkdtemp()
         try:
-            one = object.__new__(host.Host)
-            written, sizes = [], []
-            one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
-            one.pty = type('Pty', (), {'setwinsize': lambda self, rows, cols: sizes.append((rows, cols))})()
-            one.lock, one.menu, one.explorer, one.rows, one.cols = threading.Lock(), None, None, 30, 160
-            one.mirror = host.Mirror(29, 160)
-            one.redraw = lambda: None
-            one.close_menu = lambda: None
+            one = self.fake()
             saved = os.getcwd()
             os.chdir(folder)
             try:
@@ -886,20 +898,128 @@ class ExplorerPanel(unittest.TestCase):
             finally:
                 os.chdir(saved)
             width = host.explorer_module().panel_width(160)
-            self.assertEqual(sizes[-1], (29, 160 - width))
+            self.assertEqual(one.sizes[-1], (29, 160 - width))
             self.assertEqual(one.agy_cols(), 160 - width)
-            self.assertIn('\x1b[1;%dH' % (160 - width + 1), written[-1])
-            # A click on the panel's ✕ (its title row's last cells) closes it: agy as wide as the window again.
+            self.assertIn('\x1b[1;%dH' % (160 - width + 1), one.written[-1])
+            # A press on the panel is the explorer's; the bar's folder takes it away: agy as wide as the window.
             clicked = []
-            real = one.explorer.click
-            one.explorer.click = lambda x, y, button: clicked.append((x, y, button)) or real(x, y, button)
-            one.explorer_did = lambda action: action and action[0] == 'close' and one.close_explorer()
-            one.mouse(0, 158, 1, True, '')
-            self.assertEqual(clicked, [(158, 1, 0)])
+            one.explorer.click = lambda x, y, button, ctrl=False: clicked.append((x, y, button, ctrl))
+            one.mouse(0, 158, 6, True, '')
+            self.assertEqual(clicked, [(158, 6, 0, False)])
+            one.toggle_explorer()
             self.assertIsNone(one.explorer)
-            self.assertEqual(sizes[-1], (29, 160))
+            self.assertEqual(sizes_last(one), (29, 160))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    def test_the_explorer_starts_open_and_agy_is_started_narrowed(self):
+        folder = tempfile.mkdtemp()
+        try:
+            one = self.fake()
+            saved = os.getcwd()
+            os.chdir(folder)
+            try:
+                one.open_explorer()
+            finally:
+                os.chdir(saved)
+            width = host.explorer_module().panel_width(160)
+            self.assertIsNotNone(one.explorer)
+            self.assertEqual(os.path.normcase(one.explorer.cwd), os.path.normcase(os.path.normpath(folder)))
+            self.assertEqual((one.agy_cols(), one.mirror.cols if hasattr(one.mirror, 'cols') else 160 - width),
+                             (160 - width, 160 - width))
+            # The first redraw draws the panel at the right of agy, over its whole height.
+            drawn = one.panel()
+            self.assertIn('\x1b[1;%dH' % (160 - width + 1), drawn)
+            self.assertIn('\x1b[29;%dH' % (160 - width + 1), drawn)
+            one.explorer.close()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_run_starts_it_open_before_agy(self):
+        order = []
+        one = object.__new__(host.Host)
+        one.console = type('Window', (), {'raw': lambda self: order.append('raw'), 'on_close': lambda self, f: None,
+                                           'write': lambda self, text: None, 'restore': lambda self: None})()
+        one.start_retype = lambda: order.append('retype')
+        one.watcher = None
+        one.open_explorer = lambda: order.append('explorer')
+        one.agy_argv = lambda: ['agy']
+        one.spawn = lambda argv: order.append('spawn') or (_ for _ in ()).throw(SystemExit)
+        one.done, one.lock, one.tail, one.restart = threading.Event(), threading.Lock(), '', False
+        one.region, one.redraw, one.panel = lambda: '', lambda: None, lambda: ''
+        one.closing = threading.Event()
+        one.release = lambda: None
+        one.resume_command = lambda: ''
+        one.leave_resume = lambda: None
+        saved = host.tie_children
+        host.tie_children = lambda: None
+        saved_watch = host.speedy.watch_clipboard
+        host.speedy.watch_clipboard = lambda: None
+        try:
+            with self.assertRaises(SystemExit):
+                one.run()
+        finally:
+            host.tie_children = saved
+            host.speedy.watch_clipboard = saved_watch
+        self.assertEqual(order, ['raw', 'retype', 'explorer', 'spawn'])
+
+    def test_the_pointer_and_a_ctrl_press_reach_the_explorer_and_a_move_draws_it_again(self):
+        one = self.fake()
+        seen, drawn = [], []
+        one.explorer = type('Explorer', (), {
+            'focused': False, 'menu': None,
+            'pointer': lambda self, x, y, left_down=False: seen.append(('pointer', x, y, left_down)) or x > 100,
+            'click': lambda self, x, y, button, ctrl=False: seen.append(('click', x, y, button, ctrl)),
+            'release': lambda self: seen.append('release')})()
+        one.draw_explorer = lambda: drawn.append(1)
+        one.hover = lambda x, y: None
+        one.filter = type('Filter', (), {'mouse': set()})()
+        one.explorer_did = lambda action: None
+        # A move without a button, then one with the left held, over the panel: it draws again; off it, not.
+        one.mouse(35, 150, 10, True, '')
+        one.mouse(32, 20, 10, True, '')
+        self.assertEqual(seen, [('pointer', 150, 10, False), ('pointer', 20, 10, True)])
+        self.assertEqual(drawn, [1])
+        # Ctrl is bit 16 of the button: the press is a left one with ctrl.
+        seen.clear()
+        one.mouse(16, 150, 10, True, '')
+        one.mouse(16, 150, 10, False, '')
+        self.assertEqual(seen, [('click', 150, 10, 0, True), 'release'])
+
+    def test_a_menu_item_runs_off_the_input_thread_and_what_it_says_is_done(self):
+        one = self.fake()
+        ran = []
+        one.explorer = type('Explorer', (), {
+            'run_tool': lambda self, tool, path: ran.append((tool, path)) or ('say', 'listo')})()
+        one.draw_explorer = lambda: None
+        one.explorer_tool('copy', 'C:\\x')
+        time.sleep(0.2)
+        self.assertEqual((ran, one.notes), ([('copy', 'C:\\x')], ['listo']))
+
+    def test_the_viewer_marks_the_file_it_shows_and_the_mark_goes_when_the_popup_closes(self):
+        one = self.fake()
+        marks = []
+        second = 'C:\\x\\two.txt'
+        one.explorer = type('Explorer', (), {
+            'mark_viewed': lambda self, path: marks.append(('mark', path)),
+            'unmark_viewed': lambda self, path=None: marks.append(('unmark', path))})()
+        one.draw_explorer = lambda: None
+        one.viewer = None
+        one.sign = lambda: {}
+        one.voice = ('es', 'voz')
+        saved = host.speedy.spawn, host.speedy.lines_of
+        host.speedy.spawn = lambda script, env: type('Popup', (), {'poll': lambda self: 0})()
+        host.speedy.lines_of = lambda process: iter(['shown', 'next ' + base64.b64encode(second.encode()).decode()])
+        try:
+            one.view_file('C:\\x\\one.txt')
+        finally:
+            host.speedy.spawn, host.speedy.lines_of = saved
+        self.assertEqual(marks, [('mark', 'C:\\x\\one.txt'), ('mark', second), ('unmark', second)])
+        self.assertIsNone(one.viewer)
+
+
+def sizes_last(one):
+    return one.sizes[-1]
 
 
 class Reports(unittest.TestCase):
@@ -979,6 +1099,11 @@ class Resume(unittest.TestCase):
         one.answer('\x1b[26;3R')
         self.assertEqual(sent[-1], '\x1b[26;3R')
         self.assertTrue(host.RAW_SIGNS.search('\x1b[>4m\x1b[?1049h\x1b[?5W'))
+
+    def test_answers_kept_go_in_the_order_agy_asked(self):
+        kept = ('\x1b[?61;4c\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?2026;2$y\x1b[?2027;3$y\x1b[?5u')
+        self.assertEqual(host.in_asked_order(kept), '\x1b[?61;4c\x1b[?2026;2$y\x1b[?2027;3$y'
+                         '\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?5u')
 
     def test_the_window_says_how_to_come_back(self):
         said = re.sub('\x1b\\[[0-9;]*m', '', host.goodbye('speedy-agy.cmd --conversation ' + self.ID))
@@ -1219,21 +1344,6 @@ class Attached(unittest.TestCase):
             self.assertFalse(os.path.exists(seen['env']['SPEEDY_COPIES']))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
-
-
-class PanelMenu(unittest.TestCase):
-    def test_a_menu_of_the_panel_opens_inside_it_under_its_row(self):
-        rows = lambda width: [host.Row([('fila %d' % n, '#ffffff', False)], lambda: None) for n in range(4)]
-        menu = host.Menu('tools', 'x', '#74c0fc', rows)
-        menu.panel = (77, 44, 10)
-        menu.lay_out(27, 76)
-        self.assertEqual((menu.left, menu.width, menu.top, menu.bottom), (77, 44, 11, 16))
-        self.assertEqual(menu.hit(80, 13), 1)
-        self.assertEqual(menu.hit(60, 13), 'outside')
-        # Near the bottom: over the row instead.
-        menu.panel = (77, 44, 25)
-        menu.lay_out(27, 76)
-        self.assertEqual((menu.top, menu.bottom), (22, 27))
 
 
 class Labels(unittest.TestCase):

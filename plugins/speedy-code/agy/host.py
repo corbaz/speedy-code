@@ -10,8 +10,8 @@ the ▾ menus paste a text or an image copied before, 🔊 reads each answer as 
 the host) and plays it in the player popup (view_file.ps1), ⏵ reads it again, 📎 keeps the narrations and
 reads what was copied, 🗣 picks the narrator's language and voice, 🖋 corrects the prompt with Groq, 🎙 dictates
 into the prompt with speedy's speech model on this machine (▾ picks the microphone), Redes opens a profile,
-🧹 closes every popup. The folder after × opens the explorer (explorer.py) in a panel at the right of agy,
-which is narrowed to the rest; what does not fit the bar goes to ⋯. Over the bar, as wide as the window, the
+🧹 closes every popup. The explorer (explorer.py), Claude Code's, is a panel at the right of agy, open from
+the start (agy is narrowed to the rest); the folder after × closes it and opens it again; what does not fit the bar goes to ⋯. Over the bar, as wide as the window, the
 host draws speedy's status line from the JSON agy hands status.py; under it, what a button does, long enough
 to read (⚙ shows or hides each). ⚙ is speedy's own settings; 🔧 opens agy's /config. The images attached to
 the prompt are told by name, and a click on agy's `media attached` line lists them, each shown in the viewer.
@@ -368,6 +368,19 @@ ENTER = '\r'
 REPORT = re.compile(r'\x1b\[[?>=]?[\d;]*(R|c|n|\$y|u|t)')
 # The same answers inside what the window sent, with its color and string answers (OSC, DCS), whole.
 REPORTS = re.compile(r'\x1b\[[?>=]?[\d;]*(?:R|c|n|\$y|u|t)|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)')
+
+
+def in_asked_order(text):
+    """Answers kept for agy, as a terminal gives them: in the order agy asks (the device's attributes, the modes,
+    the background's color, the rest). The window's color answer can come before the host's mode answers; so
+    sent, agy's start no longer waits for it and types it in the prompt (`]11;rgb:0c0c/...`)."""
+    def rank(answer):
+        return 0 if answer.endswith('c') else 1 if answer.endswith('$y') else 2 if answer.startswith('\x1b]11;') else 3
+    answers = REPORTS.findall(text)
+    rest = REPORTS.sub('', text)
+    return ''.join(sorted(answers, key=rank)) + rest
+
+
 SHIFT_TAB = '\x1b[Z'
 PASTE = '\x16'
 # The signs a paste must not carry: control characters but the newline and the tab (an ESC could end the
@@ -686,18 +699,12 @@ class Menu:
         self.top = self.bottom = self.left = self.width = 0
         self.selected = None
         self.icons = 'emoji'
-        # A menu of the explorer's panel: (its first column, its width, the row it opens under).
-        self.panel = None
 
     def lay_out(self, area, cols, icons='emoji'):
-        """Builds the rows again for a window `cols` wide whose agy takes `area` rows; a menu of the panel,
-        inside the panel, under the row it opened from (over it when it would not fit)."""
+        """Builds the rows again for a window `cols` wide whose agy takes `area` rows."""
         self.icons = icons
-        if self.panel is not None:
-            self.left, self.width, _ = self.panel
-        else:
-            self.width = max(20, min(cols, MENU_WIDTH))
-            self.left = 1 + max(0, (cols - self.width) // 2)
+        self.width = max(20, min(cols, MENU_WIDTH))
+        self.left = 1 + max(0, (cols - self.width) // 2)
         rows = self.build(self.width - 4)
         if icons == 'nerd':
             for row in rows:
@@ -706,10 +713,6 @@ class Menu:
         self.rows = rows[:max(1, area - 2)]
         self.bottom = area
         self.top = max(1, area - len(self.rows) - 1)
-        if self.panel is not None:
-            under = self.panel[2] + 1
-            self.top = under if under + len(self.rows) + 1 <= area else self.top
-            self.bottom = self.top + len(self.rows) + 1
         if self.selected is not None and not (0 <= self.selected < len(self.rows) and self.rows[self.selected].action):
             self.selected = None
 
@@ -1112,7 +1115,7 @@ class Host:
                 return
             self.agy_ready, early, self.early = True, self.early, []
         if early:
-            self.send(''.join(early))
+            self.send(in_asked_order(''.join(early)))
 
     def answer(self, text):
         """An answer to agy's questions: kept until agy reads its keys raw, else it goes now. Sooner, agy (which
@@ -1306,7 +1309,8 @@ class Host:
                 if kind == 'keys':
                     if self.menu is not None:
                         self.menu_keys(value)
-                    elif getattr(self, 'explorer', None) is not None and self.explorer.focused:
+                    elif getattr(self, 'explorer', None) is not None and (
+                            self.explorer.focused or self.explorer.menu is not None):
                         self.explorer_keys(value)
                     else:
                         self.forward(value)
@@ -1354,28 +1358,35 @@ class Host:
             pass
 
     def mouse(self, button, x, y, pressed, raw):
+        explorer = getattr(self, 'explorer', None)
         if button & 32:
             # The pointer moving: over the bar it names the button under it; agy gets the move only when it
-            # asked for moves (the host asks for them all, for the names).
+            # asked for moves (the host asks for them all, for the names). Over the explorer's panel it fills
+            # the row under it (and, held on its scroll bar, moves the tree).
             self.hover(x, y)
+            if explorer is not None and explorer.pointer(*((x, y) if self.menu is None else (0, 0)),
+                                                         left_down=button & 3 == 0):
+                self.draw_explorer()
             modes = self.filter.mouse
             if (y <= self.agy_rows() and x <= self.agy_cols() and self.menu is None
                     and ('1003' in modes or '1002' in modes and button & 3 != 3)):
                 self.send(raw)
             return
+        # Ctrl with a press opens a row's menu in the explorer; the modifiers are not part of the button.
+        ctrl = bool(button & 16)
+        button &= ~28
+        if not pressed and explorer is not None:
+            explorer.release()
         # A press the host took is its own with its release: agy never gets a release of no press of its.
         if not pressed and button in (0, 1, 2) and getattr(self, 'took', False):
             self.took = False
             return
         if pressed and button in (0, 1, 2):
             self.took = not (y <= self.agy_rows() and self.menu is None and x <= self.agy_cols())
-        explorer = getattr(self, 'explorer', None)
         if explorer is not None and y <= self.agy_rows() and x > self.agy_cols() and self.menu is None:
             # Over the explorer's panel: presses and the wheel are its own.
             if pressed and button in (0, 2, 64, 65):
-                # The row a menu of the panel (⋯) opens under.
-                self.panel_y = y
-                self.explorer_did(explorer.click(x, y, button))
+                self.explorer_did(explorer.click(x, y, button, ctrl))
             return
         if explorer is not None and explorer.focused and pressed and button == 0:
             # A click away from the panel gives the keys back to agy.
@@ -1645,9 +1656,6 @@ class Host:
         with self.lock:
             was = menu.top
             menu.lay_out(self.agy_rows(), self.agy_cols(), self.icons())
-            if menu.panel is not None:
-                self.console.write(self.panel())
-                return
             if was and was < menu.top:
                 self.console.write(self.mirror.paint(was, menu.top - 1))
             self.console.write(menu.draw())
@@ -1657,9 +1665,7 @@ class Host:
             self.sampler.stop()
         with self.lock:
             menu, self.menu = self.menu, None
-            if menu is not None and menu.panel is not None:
-                self.console.write(self.panel())
-            elif menu is not None and menu.top:
+            if menu is not None and menu.top:
                 self.console.write(self.mirror.paint(menu.top, menu.bottom))
 
     def menu_pick(self, index):
@@ -1793,10 +1799,21 @@ class Host:
         if explorer is None:
             return ''
         left = self.agy_cols() + 1
-        drawn = explorer.draw(left, self.agy_rows(), self.cols - left + 1)
-        menu = self.menu
-        # Its menu (⋯ of a row) stays over it.
-        return drawn + menu.draw() if menu is not None and menu.panel is not None else drawn
+        explorer.icons = self.icons()
+        settings = getattr(self, 'settings', None)
+        explorer.labels, explorer.tip_case = getattr(settings, 'labels', True), label_case
+        return explorer.draw(left, self.agy_rows(), self.cols - left + 1)
+
+    def new_explorer(self, folder):
+        """The explorer on `folder`: it draws again through the host and tells it what it says."""
+        return explorer_module().Explorer(folder, self.draw_explorer, self.say)
+
+    def open_explorer(self):
+        """The explorer is open from the session's start, as Claude Code's is: agy starts narrowed to the rest."""
+        explorer = self.new_explorer(os.getcwd())
+        with self.lock:
+            self.explorer = explorer
+            self.fit_agy()
 
     def draw_explorer(self):
         with self.lock:
@@ -1808,7 +1825,7 @@ class Host:
             self.close_explorer()
             return
         self.close_menu()
-        explorer = explorer_module().Explorer(os.getcwd(), self.draw_explorer)
+        explorer = self.new_explorer(os.getcwd())
         with self.lock:
             self.explorer = explorer
             self.fit_agy()
@@ -1841,10 +1858,16 @@ class Host:
     def explorer_keys(self, text):
         explorer = self.explorer
         for key in KEY.findall(text):
-            if explorer is None or not explorer.focused or key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key):
+            if (explorer is None or not (explorer.focused or explorer.menu is not None)
+                    or key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key)):
                 self.forward(key)
                 continue
-            self.explorer_did(explorer.key(key))
+            action = explorer.key(key)
+            if action and action[0] == 'agy':
+                # A key while a menu is open that is not Esc: agy's.
+                self.forward(key)
+            else:
+                self.explorer_did(action)
         self.draw_explorer()
 
     def explorer_did(self, action):
@@ -1852,38 +1875,16 @@ class Host:
         if action:
             debug('explorer', repr(action))
             what, args = action[0], action[1:]
-            work = {'view': self.view_file, 'tools': self.explorer_tools, 'reveal': self.reveal,
+            work = {'view': self.view_file, 'run': self.explorer_tool, 'reveal': self.reveal,
                     'close': self.close_explorer, 'mention': self.mention, 'path': self.give_path,
                     'workspace': self.change_workspace, 'info': lambda path: self.show_info(path),
-                    'say': self.say}.get(what)
+                    'insert': self.insert_text, 'say': self.say}.get(what)
             if work is not None:
                 threading.Thread(target=work, args=args, daemon=True).start()
         self.draw_explorer()
 
-    def explorer_tools(self, path):
-        """The row menu of a file or folder of the explorer: its tools, as Claude Code's explorer has them."""
-        explorer = self.explorer
-        if explorer is None:
-            return
-
-        def rows(width):
-            found = []
-            for key, sign, color, label, enabled in explorer.tool_rows(path):
-                # A narrow sign (✏, ℹ) and a space: every label starts in the same column.
-                sign += ' ' * max(0, 2 - cells(sign))
-                found.append(Row([(' %s ' % sign, color if enabled else '#495057', True, True),
-                                  (' ' + label, '#e9ecef' if enabled else '#495057', False)],
-                                 (lambda key=key: self.explorer_tool(key, path)) if enabled else None))
-            return found
-        self.close_menu()
-        menu = Menu('tools', os.path.basename(path.rstrip('\\/')) or path, '#74c0fc', rows)
-        left = self.agy_cols() + 1
-        menu.panel = (left, self.cols - left + 1, getattr(self, 'panel_y', 1))
-        self.menu = menu
-        self.show_menu()
-
     def explorer_tool(self, key, path):
-        self.close_menu()
+        """A tool of a row's menu, pressed: it is done here, off the input thread (it can wait for a dialog)."""
         explorer = self.explorer
         if explorer is not None:
             self.explorer_did(explorer.run_tool(key, path))
@@ -1893,8 +1894,18 @@ class Host:
         through the others of its kind in its folder (or those the filter found); Copiar puts text or a picture
         in agy's prompt, Info shows what is known of it."""
         speedy.kill(self.viewer)
-        env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path, SPEEDY_PYTHON=speedy.python(),
-                   SPEEDY_VOICE=self.voice[1], SPEEDY_SPEED=str(speedy.SPEED), SPEEDY_SIBLINGS='1', SPEEDY_HAS_INFO='1')
+        # A file of another machine is shown as the copy of it fetched here, among none of its folder's.
+        remote = explorer_module().is_remote(path)
+        local = path
+        if remote:
+            local = self.explorer.fetch(path) if self.explorer is not None else ''
+            if not local:
+                return
+            among = None
+        env = dict(self.sign(), SPEEDY_FILE=local, SPEEDY_IMAGE=local, SPEEDY_PYTHON=speedy.python(),
+                   SPEEDY_VOICE=self.voice[1], SPEEDY_SPEED=str(speedy.SPEED), SPEEDY_HAS_INFO='1')
+        if not remote:
+            env['SPEEDY_SIBLINGS'] = '1'
         if among:
             env['SPEEDY_AMONG'] = base64.b64encode('\n'.join(os.path.basename(one) for one in among).encode('utf-8')).decode('ascii')
         try:
@@ -1903,15 +1914,18 @@ class Host:
             self.say('no pude abrir %s: %s' % (os.path.basename(path), error))
             return
         self.viewer = process
+        showing = path
         for line in speedy.lines_of(process):
             word, _, value = line.strip().partition(' ')
             if word != '.':
                 debug('viewer', line)
             if word in ('shown', 'viewing', 'next'):
                 shown = speedy.from_base64(value) if value else path
-                if shown and self.explorer is not None:
-                    self.explorer.mark_viewed(shown)
-                    self.draw_explorer()
+                if shown and not remote:
+                    showing = shown
+                    if self.explorer is not None:
+                        self.explorer.mark_viewed(shown)
+                        self.draw_explorer()
             elif word == 'copied':
                 text = speedy.from_base64(value)
                 if text and self.prompt_ready():
@@ -1923,9 +1937,13 @@ class Host:
             elif word == 'info':
                 shown = speedy.from_base64(value)
                 if shown:
-                    threading.Thread(target=self.show_info, args=(shown,), daemon=True).start()
+                    # Another machine's file: the file there, not its copy here.
+                    threading.Thread(target=self.show_info, args=(path if remote else shown,), daemon=True).start()
         if self.viewer is process:
             self.viewer = None
+        # The popup closed: its file is no more the one looked at, and the folder it is in is the row selected.
+        if self.explorer is not None and self.viewer is None:
+            self.explorer.unmark_viewed(showing)
 
     def reveal(self, folder):
         speedy.run(speedy.script('open_folder.ps1'), {'SPEEDY_FOLDER': folder}, timeout=20)
@@ -1935,6 +1953,12 @@ class Host:
         if self.prompt_ready():
             self.paste('@%s ' % path)
             self.say('%s está en el prompt' % os.path.basename(path.rstrip('\\/')))
+
+    def insert_text(self, text, note):
+        """A text into agy's prompt, and what it says of it."""
+        if self.prompt_ready():
+            self.paste(text)
+        self.say(note)
 
     def give_path(self, path):
         copied = speedy.put_text(path)
@@ -1951,7 +1975,7 @@ class Host:
         self.fresh = True
         if self.explorer is not None:
             self.explorer.close()
-            self.explorer = explorer_module().Explorer(folder, self.draw_explorer)
+            self.explorer = self.new_explorer(folder)
         self.restart = True
         if not self.command('reload', '/exit'):
             self.restart = self.fresh = False
@@ -2509,13 +2533,17 @@ class Host:
             self.say('no pude pegar la imagen')
 
     def show_info(self, path, brief=False):
-        """ℹ: what is known of a file, in the dialog over the popups; Copiar puts it in the prompt and on the clipboard."""
-        name = os.path.basename(path)
-        rows = speedy.file_info(path, brief)
+        """ℹ: what is known of a file, in the dialog over the popups; Copiar puts it in the prompt and on the clipboard.
+        Of one on another machine, what that machine says; the explorer holds still while the dialog is up."""
+        explorer = getattr(self, 'explorer', None)
+        name = explorer_module().name_of(path)
+        rows = explorer.info_rows(path, brief) if explorer is not None else speedy.file_info(path, brief)
         if not rows:
             self.say('no pude leer la info de %s' % name)
             return
-        if speedy.info_dialog(path, rows, self.sign()) != 'copy':
+        with explorer.holding() if explorer is not None else contextlib.nullcontext():
+            answer = speedy.info_dialog(path, rows, self.sign())
+        if answer != 'copy':
             return
         text = '\n'.join('%s: %s' % row for row in rows)
         copied = speedy.put_text(text)
@@ -2628,6 +2656,8 @@ class Host:
             except OSError as error:
                 debug('watcher', repr(error))
             argv = self.agy_argv()
+            # The explorer is open from the start, as Claude Code's is: agy is started already narrowed.
+            self.open_explorer()
             while True:
                 self.done.clear()
                 self.restart = False
@@ -2636,6 +2666,7 @@ class Host:
                     # The host's mouse, so a click on the bar comes even while agy asks for none.
                     self.console.write('\x1b[?1000h\x1b[?1003h\x1b[?1006h' + self.region())
                     self.redraw()
+                    self.console.write(self.panel())
                 self.spawn(argv)
                 self.generation += 1
                 threading.Thread(target=self.pump_output, daemon=True).start()
