@@ -913,7 +913,7 @@ class ExplorerPanel(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
 
     def test_the_explorer_starts_open_and_agy_is_started_narrowed(self):
-        folder = tempfile.mkdtemp()
+        folder = os.path.realpath(tempfile.mkdtemp())
         try:
             one = self.fake()
             saved = os.getcwd()
@@ -935,6 +935,7 @@ class ExplorerPanel(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    @unittest.skipIf(sys.platform != 'win32', 'retype.py starts on Windows only')
     def test_run_starts_it_open_before_agy(self):
         order = []
         one = object.__new__(host.Host)
@@ -1098,6 +1099,7 @@ class Resume(unittest.TestCase):
     def tearDown(self):
         host.SHIM_DIR = self.saved_shims
 
+    @unittest.skipIf(sys.platform != 'win32', 'retype.py types on Windows only')
     def test_the_command_back_to_the_conversation_is_left_for_the_shell(self):
         folder = tempfile.mkdtemp()
         saved = host.state_dir
@@ -1176,6 +1178,7 @@ class Resume(unittest.TestCase):
         self.assertEqual(said, 'Para volver a esta conversación:\r\n  speedy-agy.cmd --conversation %s\r\n\r\n' % self.ID)
         self.assertEqual(host.goodbye(''), '')
 
+    @unittest.skipIf(sys.platform != 'win32', 'the launcher is a .cmd on Windows')
     def test_a_launcher_with_a_space_is_quoted_for_powershell(self):
         one = object.__new__(host.Host)
         one.conversation = self.ID

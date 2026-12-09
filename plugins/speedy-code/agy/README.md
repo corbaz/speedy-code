@@ -55,8 +55,16 @@ finds agy itself by its own path (`%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bi
 
 ## Platforms
 
-Windows (Windows Terminal, PowerShell or Git Bash in it). On macOS the host does not run yet: `agy` there
-runs agy alone, without the bar.
+- **Windows**: Windows Terminal, with PowerShell or Git Bash in it. agy runs in a ConPTY (pywinpty).
+- **macOS**: any terminal (Terminal, iTerm2, Ghostty…). agy runs in a POSIX pty (ptyprocess); the popups are
+  the Mac ones Claude Code's speedy uses (hooks/*.py, Quick Look where pywebview is missing), 📸 is macOS'
+  own capture, the clipboard is pbpaste/pbcopy, the explorer's tabs are `/` and each disk under `/Volumes`,
+  and "Abrir con Finder" shows a file in Finder. Leaving prints the way back but does not type it at the
+  prompt (Windows does). The clipboard's history (▾ menus) keeps only what the bar's buttons keep: there is
+  no watcher of the Mac's clipboard yet.
+
+To get it on the Mac after a pull (`sc claude`), run the setup once, which installs ptyprocess and the
+`agy` command: `bash ~/.claude/local-mods/plugins/speedy-code/setup/install.sh`, then open a new terminal.
 
 ## Files
 
@@ -67,11 +75,13 @@ speedy.py      what the buttons do: the voice, the histories, the capture, the p
 status.py      speedy's status line, from the JSON agy hands its status line command
 retype.py      types the command back to the conversation at the shell's prompt once the host ends
 speedy-agy.cmd the host by its whole path (Windows)
-test_*.py      the tests: python -m unittest test_host test_explorer test_speedy test_command
+test_*.py      the tests: python -m unittest test_host test_explorer test_speedy test_command test_mac
 ```
 
 Tests, from this folder, with the mod's Python:
 
 ```powershell
-& "$HOME\.claude\speedy-code\venv\Scripts\python.exe" -m unittest test_host test_explorer test_speedy test_command
+& "$HOME\.claude\speedy-code\venv\Scripts\python.exe" -m unittest test_host test_explorer test_speedy test_command test_mac
 ```
+
+On macOS: `~/.claude/speedy-code/venv/bin/python -m unittest …` with the same modules.

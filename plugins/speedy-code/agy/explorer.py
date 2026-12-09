@@ -15,6 +15,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shutil
 import threading
@@ -249,9 +250,13 @@ def splice(parts, left, width, inner, total):
 
 # ---- Paths --------------------------------------------------------------------------------------------
 #
-# A path of this machine is a Windows path (`C:\Users`); one of another machine, reached by ssh, is the
+# A path of this machine is a Windows path (`C:\Users`), or on a Mac a plain one (`/Users/ana`) under its root `/`
+# or a volume (`/Volumes/Data`); one of another machine, reached by ssh, is the
 # machine as ssh knows it and its own path (`mac:/Users/ana`), as Claude Code's explorer writes them.
 
+# The system's name for what opens a folder (register.tsx: systemTip).
+POSIX = os.name != 'nt'
+SYSTEM_NAME = 'Finder' if speedy.MAC else 'Explorer'
 REMOTE = re.compile(r'^([A-Za-z][\w.-]+):(/.*)$')
 
 
@@ -272,16 +277,29 @@ def there_of(path):
     return path
 
 
-def drives():
-    """The disks of this machine, as `C:\\`."""
+def drives(volumes=None, posix=None):
+    """The disks of this machine, as `C:\\`; on a Mac `/` and each volume mounted (the Mac's own disk is under
+    /Volumes as a link to `/`: it is `/` already)."""
+    if POSIX if posix is None else posix:
+        if volumes is None:
+            volumes = [os.path.join('/Volumes', name) for name in sorted(os.listdir('/Volumes'))
+                       if os.path.isdir(os.path.join('/Volumes', name)) and not os.path.islink(
+                           os.path.join('/Volumes', name))] if os.path.isdir('/Volumes') else []
+        return ['/'] + list(volumes)
     return [letter + ':\\' for letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' if os.path.exists(letter + ':\\')]
 
 
-def drive_of(path):
-    """The root a path lies under: `C:\\`, a share's `\\\\host\\share\\`, or `mac:/` for another machine."""
+def drive_of(path, volumes=None, posix=None):
+    """The root a path lies under: `C:\\`, a share's `\\\\host\\share\\`, or `mac:/` for another machine; on a
+    Mac the volume it lies under, else `/`."""
     remote = remote_of(path)
     if remote:
         return remote[0] + ':/'
+    if POSIX if posix is None else posix:
+        for one in sorted(drives(volumes, True)[1:], key=len, reverse=True):
+            if path == one or path.startswith(one + '/'):
+                return one
+        return '/'
     root = os.path.splitdrive(os.path.abspath(path))[0]
     return root + '\\'
 
@@ -303,7 +321,7 @@ def under(path, folder):
 def join(parent, name):
     if is_remote(parent):
         return parent + name if parent.endswith('/') else parent + '/' + name
-    return os.path.join(parent, name)
+    return posixpath.join(parent, name) if POSIX else os.path.join(parent, name)
 
 
 def folder_of(path):
@@ -329,6 +347,8 @@ def chain_of(path, drive):
     chain = [drive]
     if is_remote(path):
         names = [part for part in path[len(drive):].split('/') if part]
+    elif POSIX:
+        names = [part for part in path[len(drive):].split('/') if part]
     else:
         names = [part for part in path[len(drive):].replace('/', '\\').split('\\') if part]
     for name in names:
@@ -341,6 +361,9 @@ def drive_label(drive):
     remote = remote_of(drive)
     if remote and remote[1] == '/':
         return remote[0]
+    if drive.startswith('/'):
+        # A Mac's own disk is `/`, another volume its name (register.tsx: driveLabel).
+        return '/' if drive == '/' else drive.rstrip('/').rsplit('/', 1)[-1]
     return drive[:2].upper() if re.match(r'^[A-Za-z]:\\?$', drive) else drive.rstrip('\\')
 
 
@@ -885,8 +908,9 @@ class Explorer:
             path = text if remote else os.path.normpath(text)
             if not under(path, self.drive):
                 continue
-            names = [part for part in (path[len(self.drive):] if remote else path[len(self.drive):].replace('/', '\\'))
-                     .split('/' if remote else '\\') if part]
+            posix = remote or POSIX
+            names = [part for part in (path[len(self.drive):] if posix else path[len(self.drive):].replace('/', '\\'))
+                     .split('/' if posix else '\\') if part]
             file = None if is_dir else (names.pop() if names else None)
             if (is_dir and not names) or (not is_dir and file is None):
                 continue
@@ -1302,7 +1326,7 @@ class Explorer:
                 if kind == 'reveal':
                     shown = self.shown_path()
                     if is_remote(shown):
-                        return ('say', '%s está en otra máquina: Explorer no la abre desde acá' % shown)
+                        return ('say', '%s está en otra máquina: %s no la abre desde acá' % (shown, SYSTEM_NAME))
                     return ('reveal', shown if os.path.isdir(shown) else os.path.dirname(shown))
                 if kind == 'collapse':
                     self.flash('collapse')
@@ -1489,7 +1513,7 @@ class Explorer:
         """('tip', name, end) for the header control under cell `col` of row `y` (⚙ → Etiquetas): its name is
         shown on the path's row, ending where the control ends, as Claude Code's explorer names them."""
         if y == 1:
-            names = {'collapse': 'colapsar', 'reveal': 'Abrir con Explorer'}
+            names = {'collapse': 'colapsar', 'reveal': 'Abrir con ' + SYSTEM_NAME}
             for start, end, kind, _, _ in self.tabs(self.width):
                 if kind in names and start <= col < end:
                     return ('tip', names[kind], end)
@@ -1583,10 +1607,10 @@ class Explorer:
         if not pasted:
             return None
         absolute = re.match(r'^[A-Za-z]:/', pasted) or pasted.startswith('/') or is_remote(pasted)
-        path = pasted if absolute else os.path.join(self.cwd, pasted.replace('/', '\\'))
+        path = pasted if absolute else os.path.join(self.cwd, pasted if POSIX else pasted.replace('/', '\\'))
         if not is_remote(path):
-            path = os.path.normpath(path.replace('/', '\\'))
-            if not re.match(r'^[A-Za-z]:|^\\\\', path):
+            path = os.path.normpath(path if POSIX else path.replace('/', '\\'))
+            if not (path.startswith('/') if POSIX else re.match(r'^[A-Za-z]:|^\\\\', path)):
                 return ('say', '%s no está en ninguno de los discos del explorador' % pasted)
         return self.navigate(path)
 
@@ -1753,7 +1777,7 @@ class Explorer:
         env = dict(speedy.sign_env(self.cwd), SPEEDY_FILE=path, SPEEDY_MODE=mode, SPEEDY_KIND=kind,
                    SPEEDY_TARGET=target, SPEEDY_NAME=name, SPEEDY_ONLY=only, SPEEDY_INFO='')
         with self.holding():
-            out = speedy.run(speedy.script('dialog.ps1', sta=True), env)
+            out = speedy.dialog_said(env, sta=True)
         said = next((line.strip() for line in out.splitlines() if line.strip()), 'cancel')
         word, _, rest = said.partition(' ')
         return word, rest
@@ -1872,10 +1896,15 @@ class Explorer:
         if not file:
             return None
         env = {'SPEEDY_FILE': file}
-        script = ('Add-Type -AssemblyName System.Windows.Forms; '
-                  '$c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add($env:SPEEDY_FILE); '
-                  "[System.Windows.Forms.Clipboard]::SetFileDropList($c); 'copied'")
-        out = speedy.run([speedy.powershell(), '-NoProfile', '-NonInteractive', '-STA', '-Command', script], env)
+        if speedy.MAC:
+            # The file on the clipboard as Finder's Copy leaves it (register.tsx: MAC.copyFile).
+            out = speedy.run(['osascript', '-e', 'on run argv', '-e', 'set the clipboard to (POSIX file (item 1 of argv))',
+                              '-e', 'return "copied"', '-e', 'end run', file], env)
+        else:
+            script = ('Add-Type -AssemblyName System.Windows.Forms; '
+                      '$c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add($env:SPEEDY_FILE); '
+                      "[System.Windows.Forms.Clipboard]::SetFileDropList($c); 'copied'")
+            out = speedy.run([speedy.powershell(), '-NoProfile', '-NonInteractive', '-STA', '-Command', script], env)
         self.clip = (path, kind)
         if remote:
             # Its copy here goes to the clipboard, and its path there into the prompt.
@@ -2003,12 +2032,18 @@ class Explorer:
             if remote_said('trash', path) != 'trashed':
                 return ('say', 'no pude borrar %s' % name)
         else:
-            call = 'DeleteDirectory' if is_dir else 'DeleteFile'
-            script = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
-                      "[Microsoft.VisualBasic.FileIO.FileSystem]::%s($env:SPEEDY_FILE,'OnlyErrorDialogs',"
-                      "'SendToRecycleBin')" % call)
-            speedy.run([speedy.powershell(), '-NoProfile', '-NonInteractive', '-Command', script],
-                       {'SPEEDY_FILE': path})
+            if speedy.MAC:
+                # Finder's trash, where Put Back brings it again (register.tsx: MAC.trash).
+                speedy.run(['osascript', '-e', 'on run argv', '-e',
+                            'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)', '-e',
+                            'return "deleted"', '-e', 'end run', path], {'SPEEDY_FILE': path})
+            else:
+                call = 'DeleteDirectory' if is_dir else 'DeleteFile'
+                script = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+                          "[Microsoft.VisualBasic.FileIO.FileSystem]::%s($env:SPEEDY_FILE,'OnlyErrorDialogs',"
+                          "'SendToRecycleBin')" % call)
+                speedy.run([speedy.powershell(), '-NoProfile', '-NonInteractive', '-Command', script],
+                           {'SPEEDY_FILE': path})
             if os.path.exists(path):
                 return ('say', 'no pude borrar %s' % name)
         folder = folder_of(path)

@@ -56,7 +56,7 @@ todo** runs the same setup again at any time.
 With agy installed, the installer's last step makes `agy` open agy with speedy's bar, explorer and status
 line, as `claude` opens Claude Code with its footer: open a new terminal and type `agy`. Subcommands,
 `-p` and pipes go to agy alone. See [plugins/speedy-code/agy/README.md](plugins/speedy-code/agy/README.md).
-Windows only for now: on macOS `agy` stays agy alone.
+Windows and macOS.
 
 ### Update
 

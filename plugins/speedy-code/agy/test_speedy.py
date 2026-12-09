@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import speedy  # noqa: E402
@@ -282,6 +283,7 @@ class Networks(unittest.TestCase):
 
 
 class Place(unittest.TestCase):
+    @unittest.mock.patch.object(speedy, 'MAC', False)
     def test_folder_under_home_and_cut_from_the_left(self):
         self.assertEqual(speedy.folder_label('C:\\Users\\Ana\\code', 'C:\\Users\\Ana'), '~\\code')
         self.assertEqual(speedy.folder_label('D:/www/rocola-mp3', 'C:\\Users\\Ana'), 'D:\\www\\rocola-mp3')

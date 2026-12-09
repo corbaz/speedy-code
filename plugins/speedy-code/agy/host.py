@@ -810,6 +810,10 @@ def agy_settings(started=None, status_file=None):
         status.append('%d' % started)
         if status_file:
             status.append(short_path(status_file))
+    if sys.platform != 'win32':
+        # agy hands it to a shell: a space in a path is quoted there.
+        import shlex
+        status = [shlex.quote(one) for one in status]
     return json.dumps({'altScreenMode': 'always', 'statusLine': {'type': 'command', 'command': ' '.join(status)}})
 
 
@@ -986,9 +990,105 @@ class WindowsConsole:
         return size.lines, size.columns
 
 
+class PosixConsole:
+    """The terminal the host runs in on macOS, as WindowsConsole is the console on Windows: raw keys as VT
+    sequences in, VT sequences out."""
+
+    def __init__(self, input_fd=0, output_fd=1):
+        import codecs
+        self.input, self.output = input_fd, output_fd
+        # A key's UTF-8 may come in two reads: the decoder keeps the half of it.
+        self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
+        self.saved = None
+
+    def raw(self):
+        # No line editing, no echo, Ctrl+C and Ctrl+Z as keys, no output processing: what the window gets is
+        # what the host writes.
+        if os.isatty(self.input):
+            import termios
+            import tty
+            self.saved = termios.tcgetattr(self.input)
+            tty.setraw(self.input, termios.TCSANOW)
+
+    def restore(self):
+        if self.saved is not None:
+            import termios
+            termios.tcsetattr(self.input, termios.TCSANOW, self.saved)
+            self.saved = None
+
+    def on_close(self, release):
+        """`release` runs when the terminal is closed (SIGHUP) or the host is asked to end (SIGTERM), then the
+        host ends: no finally runs then."""
+        def handler(number, frame):
+            release()
+            try:
+                self.restore()
+            finally:
+                os._exit(128 + number)
+        for number in (signal.SIGHUP, signal.SIGTERM):
+            signal.signal(number, handler)
+
+    def read(self):
+        try:
+            data = os.read(self.input, 4096)
+        except InterruptedError:
+            return ''
+        except OSError:
+            # The terminal is gone: nothing more will come, and the host is ending.
+            time.sleep(0.2)
+            return ''
+        return self.decoder.decode(data, final=not data)
+
+    def write(self, text):
+        data = text.encode('utf-8')
+        while data:
+            data = data[os.write(self.output, data):]
+
+    def size(self):
+        size = os.get_terminal_size(self.output)
+        return size.lines, size.columns
+
+
+class PosixPty:
+    """agy's pty on macOS (ptyprocess) with the interface winpty's has: the end of agy is an EOFError from
+    read, whichever way the pty says it."""
+
+    def __init__(self, process):
+        self.process = process
+
+    @classmethod
+    def spawn(cls, argv, dimensions, cwd):
+        import ptyprocess
+        env = dict(os.environ)
+        if env.get('TERM', 'dumb') == 'dumb':
+            env['TERM'] = 'xterm-256color'
+        return cls(ptyprocess.PtyProcessUnicode.spawn(argv, cwd=cwd, env=env, dimensions=dimensions))
+
+    def read(self, size=1024):
+        try:
+            return self.process.read(size)
+        except OSError as error:
+            raise EOFError(str(error))
+
+    def write(self, text):
+        return self.process.write(text)
+
+    def isalive(self):
+        return self.process.isalive()
+
+    def setwinsize(self, rows, cols):
+        self.process.setwinsize(rows, cols)
+
+    def kill(self, sig):
+        self.process.kill(sig)
+
+
 def tie_children():
     """Puts the host in a job of its own that Windows ends with it: agy, the voice, the popups and the
     clipboard's watcher end when the host does, however it ends (its window closed, the host killed)."""
+    if sys.platform != 'win32':
+        # macOS has no job: release() ends what the host started (speedy.spawn leads a process group of its own).
+        return None
     import ctypes
     from ctypes import wintypes
 
@@ -1025,7 +1125,9 @@ def tie_children():
 
 def clipboard_text():
     """The clipboard's text, read in this process (PowerShell's Get-Clipboard takes about 3 s to start);
-    '' when it holds none or another program has it open."""
+    '' when it holds none or another program has it open; macOS's pbpaste."""
+    if sys.platform == 'darwin':
+        return speedy.run(['/usr/bin/pbpaste'], {'LC_CTYPE': 'UTF-8'}, timeout=5)
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.WinDLL('user32', use_last_error=True)
@@ -1079,7 +1181,7 @@ def debug(kind, text):
 class Host:
     def __init__(self, argv):
         self.argv = argv
-        self.console = WindowsConsole()
+        self.console = WindowsConsole() if sys.platform == 'win32' else PosixConsole()
         self.lock = threading.Lock()
         self.filter = OutputFilter()
         self.splitter = InputSplitter()
@@ -1158,12 +1260,15 @@ class Host:
         return [real_agy(), '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path] + self.argv
 
     def spawn(self, argv):
-        import winpty
         self.filter = OutputFilter()
         self.mirror = Mirror(self.agy_rows(), self.agy_cols())
         with self.hold_lock:
             self.agy_ready, self.early = False, []
-        self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.agy_rows(), self.agy_cols()), cwd=os.getcwd())
+        if sys.platform == 'win32':
+            import winpty
+            self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.agy_rows(), self.agy_cols()), cwd=os.getcwd())
+        else:
+            self.pty = PosixPty.spawn(argv, (self.agy_rows(), self.agy_cols()), os.getcwd())
         # Should agy never say it took its keys raw, its answers go all the same.
         timer = threading.Timer(READY_WAIT, self.ready_up, args=(self.pty,))
         timer.daemon = True
@@ -2706,8 +2811,10 @@ class Host:
 
     def run(self):
         self.console.raw()
-        # Before the job: retype.py must outlive the host to type the command back at the shell.
-        self.start_retype()
+        # Before the job: retype.py must outlive the host to type the command back at the shell (on Windows:
+        # the goodbye says the command on a Mac).
+        if sys.platform == 'win32':
+            self.start_retype()
         # Closing the window ends the host without its finally: what it started ends with it all the same.
         tie_children()
         self.console.on_close(self.release)
@@ -2751,7 +2858,8 @@ class Host:
             # Then how to come back, written for the person, before the shell takes the window again.
             self.console.write(goodbye(self.resume_command()))
             self.console.restore()
-            self.leave_resume()
+            if sys.platform == 'win32':
+                self.leave_resume()
         return 0
 
     def resume_command(self):
@@ -2762,6 +2870,10 @@ class Host:
             return ''
         if os.path.isfile(os.path.join(SHIM_DIR, SHIM_NAME)):
             return 'agy --conversation %s' % conversation
+        if sys.platform != 'win32':
+            import shlex
+            return '%s %s --conversation %s' % (shlex.quote(speedy.python()), shlex.quote(os.path.abspath(__file__)),
+                                                 conversation)
         launcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'speedy-agy.cmd')
         # A path with a space or a sign a shell reads: quoted, and run with & (what PowerShell needs).
         launcher = '& "%s"' % launcher if re.search(r'[\s&|<>^;()]', launcher) else launcher
@@ -2834,8 +2946,8 @@ class Host:
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    # agy's subcommands, prints and pipes, and agy where the host does not run yet: agy alone.
-    if sys.platform != 'win32' or not screen_wanted(argv):
+    # agy's subcommands, prints and pipes, and agy where the host does not run (Linux): agy alone.
+    if sys.platform not in ('win32', 'darwin') or not screen_wanted(argv):
         return run_plain(argv)
     # A thread's failure goes to the debug file: on the window it would be drawn over agy's screen.
     threading.excepthook = lambda found: debug('thread', ''.join(

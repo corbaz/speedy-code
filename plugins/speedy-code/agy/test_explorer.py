@@ -43,11 +43,11 @@ class Fake:
 
 class ExplorerTest(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix='explorer-test-')
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix='explorer-test-'))
         self.cwd = os.path.join(self.root, 'proj')
-        for folder in ('proj', 'proj\\sub', 'proj\\empty', 'other'):
+        for folder in ('proj', 'proj/sub', 'proj/empty', 'other'):
             os.makedirs(os.path.join(self.root, folder))
-        for name in ('proj\\readme.md', 'proj\\sub\\a.txt', 'proj\\sub\\b.pdf', 'other\\c.txt'):
+        for name in ('proj/readme.md', 'proj/sub/a.txt', 'proj/sub/b.pdf', 'other/c.txt'):
             with open(os.path.join(self.root, name), 'w', encoding='utf-8') as file:
                 file.write(name)
         self.changed = mock.Mock()
@@ -64,7 +64,9 @@ class ExplorerTest(unittest.TestCase):
             way = down[len(here):].split(os.sep)[0]
             entries = [one for one in entries if os.path.normcase(one[0]) == way]
             return entries, left, error
-        self.patches = [mock.patch.object(speedy, 'sign_env', return_value={}),
+        # What these tests pin is Windows' dialogs and scripts; macOS's are in test_mac.
+        self.patches = [mock.patch.object(speedy, 'MAC', False),
+                        mock.patch.object(speedy, 'sign_env', return_value={}),
                         mock.patch.object(explorer, 'known_hosts', return_value=[]),
                         mock.patch.object(explorer, 'read_folder', read_folder)]
         for patch in self.patches:
@@ -724,11 +726,11 @@ class ExplorerTest(unittest.TestCase):
         sub = self.path('proj', 'sub')
         self.press(readme, col=12)
         drawn = self.ex.draw(LEFT, HEIGHT, WIDTH)
-        self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;255;212;59m' + '                  readme.md', drawn)
+        self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;255;212;59m' + ' ' * (2 * self.row_of(readme)[0]['depth']) + '  readme.md', drawn)
         self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;255;212;59m ⋯ ', drawn)
         self.press(sub, col=12)
         drawn = self.ex.draw(LEFT, HEIGHT, WIDTH)
-        self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;116;192;252m                ▸ sub', drawn)
+        self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;116;192;252m' + ' ' * (2 * self.row_of(sub)[0]['depth']) + '▸ sub', drawn)
         self.assertNotIn('48;2;255;212;59', drawn)
 
     def test_the_pointer_fills_the_row_under_it_and_underlines_a_crumb(self):
@@ -737,7 +739,7 @@ class ExplorerTest(unittest.TestCase):
         self.assertTrue(self.ex.pointer(LEFT + 12, y))
         self.assertFalse(self.ex.pointer(LEFT + 13, y))
         drawn = self.ex.draw(LEFT, HEIGHT, WIDTH)
-        self.assertIn('\x1b[0;38;2;26;26;26;48;2;116;192;252m                ▸ sub', drawn)
+        self.assertIn('\x1b[0;38;2;26;26;26;48;2;116;192;252m' + ' ' * (2 * self.row_of(sub)[0]['depth']) + '▸ sub', drawn)
         # Away from the panel the fill goes; on a crumb the folder is underlined in blue.
         self.assertTrue(self.ex.pointer(1, 1))
         self.assertNotIn('48;2;116;192;252', self.ex.draw(LEFT, HEIGHT, WIDTH))
@@ -1009,7 +1011,7 @@ class FakeMachine:
 
 class MacTest(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix='explorer-mac-')
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix='explorer-mac-'))
         self.fake = FakeMachine()
         self.changed = mock.Mock()
         self.said = []

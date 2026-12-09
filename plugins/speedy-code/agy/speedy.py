@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -13,7 +14,9 @@ import uuid
 
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hooks')
 # speedy's own folders, as Claude Code's speedy keeps them; SPEEDY_AGY_DATA puts them elsewhere (a test's scratch).
+MAC = sys.platform == 'darwin'
 LOCAL = os.environ.get('SPEEDY_AGY_DATA') or os.path.join(
+    os.path.join(os.path.expanduser('~'), 'Library', 'Application Support') if MAC else
     os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), '.cache'), 'speedy-code')
 # The folders Claude Code's speedy keeps them in (register.tsx: CLIPBOARD_DIR, HISTORY_DIR, the captures').
 CLIPBOARD_DIR = os.path.join(LOCAL, 'clipboard')
@@ -70,9 +73,10 @@ NARRATION_SYSTEM = ('You turn an assistant reply into text a speech synthesizer 
 # ---- Processes ----------------------------------------------------------------------------------------
 
 
-def python():
+def python(mac=None):
     """The mod's Python, the one every script of hooks/ runs in."""
-    venv = os.path.join(os.path.expanduser('~'), '.claude', 'speedy-code', 'venv', 'Scripts', 'python.exe')
+    inside = ('bin', 'python') if (MAC if mac is None else mac) else ('Scripts', 'python.exe')
+    venv = os.path.join(os.path.expanduser('~'), '.claude', 'speedy-code', 'venv', *inside)
     return venv if os.path.exists(venv) else sys.executable
 
 
@@ -83,17 +87,51 @@ def powershell():
     return own if os.path.exists(own) else 'powershell'
 
 
-def script(name, sta=False):
-    return [powershell(), '-NoProfile', '-NonInteractive'] + (['-STA'] if sta else []) + [
-        '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HOOKS, name)]
+# What register.tsx's MAC.popup runs where the viewer's popup is view_file.py or view.py: the mod's Python on the
+# popup (arguments 1 and 2), and Quick Look on the file (SPEEDY_IMAGE) where the popup does not come up.
+MAC_POPUP = '\n'.join([
+    '"$1" "$2" & viewer=$!',
+    "trap 'kill $viewer 2>/dev/null' EXIT",
+    "trap 'exit 0' HUP INT TERM PIPE",
+    'wait $viewer && exit 0',
+    'qlmanage -p "$SPEEDY_IMAGE" >/dev/null 2>&1 & viewer=$!',
+    'while kill -0 $viewer 2>/dev/null; do echo .; sleep 0.1; done'])
+# register.tsx's MAC.shot, but for its last paste (Ctrl+V into the front program): the host pastes with its own key.
+MAC_SHOT = '\n'.join([
+    'mkdir -p "$(dirname "$SPEEDY_SHOT")"; rm -f "$SPEEDY_SHOT"; find "$(dirname "$SPEEDY_SHOT")" -name "captura_*.png" -mtime +1 -delete 2>/dev/null',
+    'screencapture -i -x "$SPEEDY_SHOT" 2>/dev/null',
+    '[ -s "$SPEEDY_SHOT" ] || { echo none; exit 0; }',
+    'osascript -e \'on run argv\' -e \'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\' -e \'end run\' "$SPEEDY_SHOT" >/dev/null 2>&1 || { echo "error no pude copiarla al portapapeles"; exit 0; }',
+    'size=$(sips -g pixelWidth -g pixelHeight "$SPEEDY_SHOT" 2>/dev/null | awk \'/pixelWidth/ { w = $2 } /pixelHeight/ { h = $2 } END { if (w && h) print w "x" h }\')',
+    'echo "shot $size"'])
+# Where Windows runs a .ps1, macOS runs its twin of hooks/ with the mod's Python (the same environment goes in).
+MAC_TWINS = {'speak.ps1': 'speak.py', 'copies.ps1': 'copies.py', 'dialog.ps1': 'dialog.py', 'play.ps1': 'play.py'}
+
+
+def script(name, sta=False, mac=None):
+    """The argv that runs hooks/`name`: PowerShell on Windows, on macOS its twin (see MAC_TWINS) with the mod's Python."""
+    if not (MAC if mac is None else mac):
+        return [powershell(), '-NoProfile', '-NonInteractive'] + (['-STA'] if sta else []) + [
+            '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HOOKS, name)]
+    if name in MAC_TWINS:
+        return [python(True), os.path.join(HOOKS, MAC_TWINS[name])]
+    if name in ('view_file.ps1', 'view.ps1'):
+        return ['/bin/sh', '-c', MAC_POPUP, 'sh', python(True), os.path.join(HOOKS, name[:-4] + '.py')]
+    if name == 'open_folder.ps1':
+        return ['/bin/sh', '-c', 'open "$SPEEDY_FOLDER"']
+    if name == 'shot.ps1':
+        return ['/bin/sh', '-c', MAC_SHOT]
+    raise ValueError('no macOS twin for %s' % name)
 
 
 def spawn(argv, env=None, stdin=False):
     full = dict(os.environ)
     full.update(env or {})
     full.setdefault('PYTHONIOENCODING', 'utf-8')
+    # A popup's children end with it where a process group is ended (kill); Windows ends them by their tree.
+    where = {'start_new_session': True} if os.name != 'nt' else {'creationflags': NO_WINDOW}
     return subprocess.Popen(argv, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env=full, creationflags=NO_WINDOW)
+                            stderr=subprocess.DEVNULL, env=full, **where)
 
 
 def lines_of(process):
@@ -122,6 +160,13 @@ def run(argv, env=None, data=None, timeout=None):
 def kill(process):
     """Ends a script and what it started (the voice's player, a popup's window)."""
     if process is not None and process.poll() is None:
+        if os.name != 'nt':
+            # spawn() made it the leader of a group of its own: the group ends, a popup's children with it.
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            return
         subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True,
                        creationflags=NO_WINDOW)
 
@@ -410,12 +455,19 @@ def keep_text(text):
 
 def watch_clipboard():
     """clipboard.py watching Windows' clipboard while this host lives, as Claude Code's session starts it:
-    every text and image copied goes to the history the ▾ menus show."""
+    every text and image copied goes to the history the ▾ menus show. macOS keeps no watcher (its endpoint security
+    ends one): None there, as register.tsx has it."""
+    if MAC:
+        return None
     return spawn([python(), '-u', os.path.join(HOOKS, 'clipboard.py'), 'watch', CLIPBOARD_DIR])
 
 
 def put_image(path):
     """The image at `path` on the clipboard, marked so the history does not keep it again; whether it is."""
+    if MAC:
+        # clipboard.js puts it marked as not for the histories, as register.tsx's MAC.repasteImage does.
+        return 'set' in run(['osascript', '-l', 'JavaScript', os.path.join(HOOKS, 'clipboard.js'), 'put', path],
+                            timeout=20)
     command = '; '.join([
         'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
         '$picture = [System.Drawing.Image]::FromFile($env:SPEEDY_IMAGE)',
@@ -431,6 +483,9 @@ def put_image(path):
 
 def put_text(text):
     """`text` on the clipboard; whether it is."""
+    if MAC:
+        return run(['/bin/sh', '-c', 'pbcopy && echo put'], {'LC_CTYPE': 'UTF-8'}, data=text.encode('utf-8'),
+                   timeout=20).strip() == 'put'
     command = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Set-Clipboard -Value $env:SPEEDY_TEXT; "put"'
     return run([powershell(), '-NoProfile', '-NonInteractive', '-STA', '-Command', command],
                env={'SPEEDY_TEXT': text}, timeout=20).strip() == 'put'
@@ -448,11 +503,68 @@ def file_info(path, brief=False):
             (row for row in rows if isinstance(row, list) and len(row) == 2)]
 
 
+def osascript(*lines):
+    """An AppleScript run with its arguments after the lines (register.tsx's MAC dialogs): `on run argv` ... `end run`."""
+    return lambda *args: ['osascript'] + [part for line in ('on run argv',) + lines + ('end run',) for part in ('-e', line)] \
+        + list(args)
+
+
+def mac_dialog(env, mac=None):
+    """macOS's own dialog for what dialog.py asks (register.tsx's MAC.dialog, .pasteDialog and .info), where it
+    comes up with nothing (no pywebview): the argv, with the words dialog.ps1 says as what it prints."""
+    mode, name = env.get('SPEEDY_MODE', ''), env.get('SPEEDY_NAME') or os.path.basename(env.get('SPEEDY_FILE', '')
+                                                                                         .rstrip('/'))
+    if mode == 'info':
+        return osascript('try', 'if button returned of (display dialog (item 1 of argv) with title "Info" buttons '
+                         '{"Copiar", "Cerrar"} default button "Cerrar" cancel button "Cerrar") is "Copiar" then '
+                         'return "copy"', 'return "cancel"', 'on error', 'return "cancel"', 'end try')(
+            from_base64(env.get('SPEEDY_INFO', '')).replace('\t', ': '))
+    if mode == 'paste':
+        return osascript(
+            'try', 'set verb to button returned of (display dialog ("¿Copiar o mover " & (item 1 of argv) & " a " & '
+            '(item 2 of argv) & "?") with title "Pegar" buttons {"Cancelar", "Mover", "Copiar"} default button '
+            '"Copiar" cancel button "Cancelar")', 'display dialog ("¿Seguro? " & verb & " " & (item 1 of argv) & " a " '
+            '& (item 2 of argv)) with title "Pegar" buttons {"No", "Sí"} default button "No" cancel button "No"',
+            'if verb is "Mover" then return "move"', 'return "copy"', 'on error', 'return "cancel"', 'end try')(
+            name, env.get('SPEEDY_TARGET', ''))
+    if mode == 'mkdir':
+        return osascript(
+            'try', 'set answer to text returned of (display dialog ("Nombre de la carpeta nueva, en " & (item 1 of '
+            'argv) & ":") default answer "Nueva carpeta" with title "Nueva carpeta" buttons {"Cancelar", "Crear"} '
+            'default button "Crear" cancel button "Cancelar")', 'return "name " & answer', 'on error',
+            'return "cancel"', 'end try')(name)
+    if mode == 'rename':
+        return osascript(
+            'try', 'set answer to text returned of (display dialog "Nombre nuevo:" default answer (item 1 of argv) '
+            'with title "Renombrar" buttons {"Cancelar", "Aceptar"} default button "Aceptar" cancel button '
+            '"Cancelar")', 'return "name " & answer', 'on error', 'return "cancel"', 'end try')(name)
+    return osascript(
+        'try', 'display dialog ("¿Mandar " & (item 1 of argv) & " a la papelera?") with title "Borrar" buttons '
+        '{"No", "Sí, borrar"} default button "No" cancel button "No"', 'return "delete"', 'on error',
+        'return "cancel"', 'end try')(name)
+
+
+def dialog_said(env, sta=False, mac=None):
+    """What the explorer's dialog answers (dialog.ps1's words) for the environment `env`: on Windows PowerShell's,
+    on macOS dialog.py's popup, and macOS's own dialog where the popup says nothing."""
+    if not (MAC if mac is None else mac):
+        return run(script('dialog.ps1', sta=sta), env)
+    out = run(script('dialog.ps1', mac=True), env)
+    if out.strip():
+        return out
+    out = run(mac_dialog(env), env)
+    # AppleScript's `name <text>` answers rename and mkdir, which dialog.py says in Base64: the same word.
+    word, _, rest = out.strip().partition(' ')
+    if word == 'name':
+        word, rest = env.get('SPEEDY_MODE', ''), base64.b64encode(rest.encode('utf-8')).decode('ascii')
+    return ('%s %s' % (word, rest)).strip() + '\n'
+
+
 def info_dialog(path, rows, sign):
     """ℹ's dialog over the popups: 'copy' when Copiar was pressed."""
     info = base64.b64encode('\n'.join('%s\t%s' % row for row in rows).encode('utf-8')).decode('ascii')
-    out = run(script('dialog.ps1'), env=dict(sign, SPEEDY_FILE=path, SPEEDY_MODE='info', SPEEDY_KIND='file',
-                                               SPEEDY_TARGET='', SPEEDY_NAME='', SPEEDY_ONLY='', SPEEDY_INFO=info))
+    out = dialog_said(dict(sign, SPEEDY_FILE=path, SPEEDY_MODE='info', SPEEDY_KIND='file',
+                           SPEEDY_TARGET='', SPEEDY_NAME='', SPEEDY_ONLY='', SPEEDY_INFO=info))
     return next((line.strip() for line in out.splitlines() if line.strip()), 'cancel')
 
 
@@ -889,15 +1001,19 @@ def linked_accounts(users):
 
 def open_link(link):
     """A link in the default browser (one social_link built: letters, digits, `.`, `-`, `_` alone)."""
+    if MAC:
+        run(['open', link], timeout=20)
+        return
     run([powershell(), '-NoProfile', '-NonInteractive', '-Command', "Start-Process '%s'" % link], timeout=20)
 
 
 def folder_label(cwd, home=os.path.expanduser('~'), most=40):
     """The folder as the bar shows it after ✕: under the home as `~`, cut from the left to `most` cells
     (register.tsx: folderLabel)."""
-    plain = cwd.replace('/', '\\')
-    home = home.replace('/', '\\').rstrip('\\')
-    if home and (plain.lower() == home.lower() or plain.lower().startswith(home.lower() + '\\')):
+    sep = '/' if MAC else '\\'
+    plain = cwd.replace('/', sep)
+    home = home.replace('/', sep).rstrip(sep)
+    if home and (plain.lower() == home.lower() or plain.lower().startswith(home.lower() + sep)):
         plain = '~' + plain[len(home):]
     return plain if len(plain) <= most else '…' + plain[len(plain) - most + 1:]
 
