@@ -83,8 +83,10 @@ ALT_SCREENS = {'47', '1047', '1049'}
 # them: synchronized output can be set and reset (2), grapheme clusters are always on (3). Passed on, the
 # answers came back one read apart, and agy, done waiting after the first, took the second for typed keys.
 ANSWERED_MODES = {'2026': 2, '2027': 3}
-# Seconds the host waits before giving agy those answers.
-ANSWER_DELAY = 0.12
+# What agy writes as it takes its keys raw (its screen, its paste mode): answers go to agy only after it.
+RAW_SIGNS = re.compile(r'\x1b\[\?(?:1049|2004)h')
+# Seconds the answers wait for that at most.
+READY_WAIT = 1.0
 MODE_QUERY = re.compile(r'\x1b\[\?(\d+)\$p')
 
 
@@ -238,6 +240,12 @@ class Mirror:
                 if found:
                     return int(found.group(1)), y + 1, found.start() + 1, found.end()
         return None
+
+    def cursor_at(self):
+        """The text that puts the window's cursor where agy's is."""
+        with self.lock:
+            cursor = self.screen.cursor
+            return '\x1b[%d;%dH%s' % (cursor.y + 1, cursor.x + 1, '' if cursor.hidden else '\x1b[?25h')
 
     def paint(self, first, last):
         """The text that draws agy's rows `first` to `last` (1-based) again as agy left them, with their
@@ -612,6 +620,14 @@ def label_line(one, row, cols):
                                                             hex_color(LABEL_TEXT), text)
 
 
+def goodbye(command):
+    """What the window says as the host ends: the command back to the conversation ('' with none)."""
+    if not command:
+        return ''
+    return '%sPara volver a esta conversación:\x1b[0m\r\n  %s%s\x1b[0m\r\n\r\n' % (
+        hex_color(GRAY), hex_color('#ffd43b'), command)
+
+
 def hit(placed, column):
     for one in placed:
         if one.start <= column < one.start + one.width:
@@ -670,12 +686,18 @@ class Menu:
         self.top = self.bottom = self.left = self.width = 0
         self.selected = None
         self.icons = 'emoji'
+        # A menu of the explorer's panel: (its first column, its width, the row it opens under).
+        self.panel = None
 
     def lay_out(self, area, cols, icons='emoji'):
-        """Builds the rows again for a window `cols` wide whose agy takes `area` rows."""
+        """Builds the rows again for a window `cols` wide whose agy takes `area` rows; a menu of the panel,
+        inside the panel, under the row it opened from (over it when it would not fit)."""
         self.icons = icons
-        self.width = max(20, min(cols, MENU_WIDTH))
-        self.left = 1 + max(0, (cols - self.width) // 2)
+        if self.panel is not None:
+            self.left, self.width, _ = self.panel
+        else:
+            self.width = max(20, min(cols, MENU_WIDTH))
+            self.left = 1 + max(0, (cols - self.width) // 2)
         rows = self.build(self.width - 4)
         if icons == 'nerd':
             for row in rows:
@@ -684,6 +706,10 @@ class Menu:
         self.rows = rows[:max(1, area - 2)]
         self.bottom = area
         self.top = max(1, area - len(self.rows) - 1)
+        if self.panel is not None:
+            under = self.panel[2] + 1
+            self.top = under if under + len(self.rows) + 1 <= area else self.top
+            self.bottom = self.top + len(self.rows) + 1
         if self.selected is not None and not (0 <= self.selected < len(self.rows) and self.rows[self.selected].action):
             self.selected = None
 
@@ -1071,7 +1097,31 @@ class Host:
         import winpty
         self.filter = OutputFilter()
         self.mirror = Mirror(self.agy_rows(), self.agy_cols())
+        with self.hold_lock:
+            self.agy_ready, self.early = False, []
         self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.agy_rows(), self.agy_cols()), cwd=os.getcwd())
+        # Should agy never say it took its keys raw, its answers go all the same.
+        timer = threading.Timer(READY_WAIT, self.ready_up, args=(self.pty,))
+        timer.daemon = True
+        timer.start()
+
+    def ready_up(self, pty=None):
+        """agy has taken its keys raw (or waited long enough): the answers kept for it go, in their order."""
+        with self.hold_lock:
+            if self.agy_ready or pty is not None and pty is not self.pty:
+                return
+            self.agy_ready, early, self.early = True, self.early, []
+        if early:
+            self.send(''.join(early))
+
+    def answer(self, text):
+        """An answer to agy's questions: kept until agy reads its keys raw, else it goes now. Sooner, agy (which
+        asks before it turns raw) would write it in its prompt as typed (`26;2$y`, `rgb:0c0c/...`)."""
+        with self.hold_lock:
+            if not getattr(self, 'agy_ready', True):
+                self.early.append(text)
+                return
+        self.send(text)
 
     # -- Drawing
 
@@ -1220,6 +1270,11 @@ class Host:
                 self.conversation = named
             self.tail = text[-120:]
             out, again = self.filter.feed(text)
+            if getattr(self, 'frozen', False):
+                # 🗑 emptying the prompt: agy's line-by-line redraw is kept off the window; thaw() draws the
+                # end of it at once.
+                self.mirror.feed(out)
+                continue
             with self.lock:
                 self.console.write(out)
                 if again:
@@ -1233,12 +1288,10 @@ class Host:
                     self.console.write(self.heard_line())
                 # agy's clearing of a line or of the screen takes the panel's columns too: it is drawn again.
                 self.console.write(self.panel())
+            if not getattr(self, 'agy_ready', True) and RAW_SIGNS.search(text):
+                self.ready_up()
             if self.filter.answers:
-                # A moment later, as a terminal answers: agy asks as it starts and turns its keys raw right
-                # after; an answer there first was read as typed (`26;2$y` in the prompt).
-                timer = threading.Timer(ANSWER_DELAY, self.answer, args=(self.pty, ''.join(self.filter.answers)))
-                timer.daemon = True
-                timer.start()
+                self.answer(''.join(self.filter.answers))
                 self.filter.answers = []
             # After the window has it: the copy is only read when a button is pressed.
             self.mirror.feed(out)
@@ -1293,11 +1346,6 @@ class Host:
 
     # -- Input
 
-    def answer(self, pty, text):
-        """The host's answers to the agy that asked: none to an agy started since (🔄)."""
-        if self.pty is pty:
-            self.send(text)
-
     def send(self, text):
         debug('to-agy', text)
         try:
@@ -1325,6 +1373,8 @@ class Host:
         if explorer is not None and y <= self.agy_rows() and x > self.agy_cols() and self.menu is None:
             # Over the explorer's panel: presses and the wheel are its own.
             if pressed and button in (0, 2, 64, 65):
+                # The row a menu of the panel (⋯) opens under.
+                self.panel_y = y
                 self.explorer_did(explorer.click(x, y, button))
             return
         if explorer is not None and explorer.focused and pressed and button == 0:
@@ -1446,33 +1496,51 @@ class Host:
         """The person's keys to agy, or kept for it while a button types there. The window's answers to agy's
         questions go at once: held, they would come after agy stopped waiting for them, and agy would write
         them in its prompt as typed (`6;30;9t`)."""
+        answers = REPORTS.findall(keys)
+        for answer in answers:
+            self.answer(answer)
+        rest = REPORTS.sub('', keys) if answers else keys
+        if not rest:
+            return
         with self.hold_lock:
-            if not self.holding:
-                self.send(keys)
-                return
-            for answer in REPORTS.findall(keys):
-                self.send(answer)
-            rest = REPORTS.sub('', keys)
-            if rest:
+            if self.holding:
                 self.held.append(rest)
+            else:
+                self.send(rest)
 
     def clear_prompt(self):
         """Empties agy's prompt whatever its lines and its cursor: each round empties a line (Ctrl+K and
         Ctrl+U) and joins it with the one before (Backspace) and the one after (Delete). Whether it is empty:
         not when agy leaves the text as it was for some rounds (busy, or the copy reads it wrong)."""
         before, still = None, 0
-        for _ in range(200):
-            draft = self.mirror.draft()
-            if draft in ('', None):
-                return True
-            still = still + 1 if draft == before else 0
-            if still >= CLEAR_TRIES:
-                debug('clear', 'gave up on %r' % draft)
-                return False
-            before = draft
-            self.type_keys(CLEAR_ROUND)
-            self.wait_draft('', 0.1)
-        return False
+        self.frozen = True
+        try:
+            for _ in range(200):
+                draft = self.mirror.draft()
+                if draft in ('', None):
+                    return True
+                still = still + 1 if draft == before else 0
+                if still >= CLEAR_TRIES:
+                    debug('clear', 'gave up on %r' % draft)
+                    return False
+                before = draft
+                # A round for each line it shows, in one go: the window sees none of them (frozen).
+                self.send(CLEAR_ROUND * (draft.count('\n') + 1 + cells(draft) // max(20, self.agy_cols())))
+                self.wait_draft('', 0.15)
+            return False
+        finally:
+            self.thaw()
+
+    def thaw(self):
+        """agy's rows drawn again as the copy has them, its cursor where agy left it, after a freeze."""
+        time.sleep(0.05)
+        with self.lock:
+            self.frozen = False
+            self.console.write(self.mirror.paint(1, self.agy_rows()))
+            self.console.write(self.mirror.cursor_at())
+            if self.menu is not None:
+                self.console.write(self.menu.draw())
+            self.console.write(self.panel())
 
     def type_keys(self, keys):
         """Keys one by one, as typed: agy drops the rest of a burst that opens its list of commands."""
@@ -1577,6 +1645,9 @@ class Host:
         with self.lock:
             was = menu.top
             menu.lay_out(self.agy_rows(), self.agy_cols(), self.icons())
+            if menu.panel is not None:
+                self.console.write(self.panel())
+                return
             if was and was < menu.top:
                 self.console.write(self.mirror.paint(was, menu.top - 1))
             self.console.write(menu.draw())
@@ -1586,7 +1657,9 @@ class Host:
             self.sampler.stop()
         with self.lock:
             menu, self.menu = self.menu, None
-            if menu is not None and menu.top:
+            if menu is not None and menu.panel is not None:
+                self.console.write(self.panel())
+            elif menu is not None and menu.top:
                 self.console.write(self.mirror.paint(menu.top, menu.bottom))
 
     def menu_pick(self, index):
@@ -1720,7 +1793,10 @@ class Host:
         if explorer is None:
             return ''
         left = self.agy_cols() + 1
-        return explorer.draw(left, self.agy_rows(), self.cols - left + 1)
+        drawn = explorer.draw(left, self.agy_rows(), self.cols - left + 1)
+        menu = self.menu
+        # Its menu (⋯ of a row) stays over it.
+        return drawn + menu.draw() if menu is not None and menu.panel is not None else drawn
 
     def draw_explorer(self):
         with self.lock:
@@ -1793,12 +1869,17 @@ class Host:
         def rows(width):
             found = []
             for key, sign, color, label, enabled in explorer.tool_rows(path):
+                # A narrow sign (✏, ℹ) and a space: every label starts in the same column.
+                sign += ' ' * max(0, 2 - cells(sign))
                 found.append(Row([(' %s ' % sign, color if enabled else '#495057', True, True),
                                   (' ' + label, '#e9ecef' if enabled else '#495057', False)],
                                  (lambda key=key: self.explorer_tool(key, path)) if enabled else None))
             return found
         self.close_menu()
-        self.menu = Menu('tools', os.path.basename(path.rstrip('\\/')) or path, '#74c0fc', rows)
+        menu = Menu('tools', os.path.basename(path.rstrip('\\/')) or path, '#74c0fc', rows)
+        left = self.agy_cols() + 1
+        menu.panel = (left, self.cols - left + 1, getattr(self, 'panel_y', 1))
+        self.menu = menu
         self.show_menu()
 
     def explorer_tool(self, key, path):
@@ -2575,6 +2656,8 @@ class Host:
             # agy's last screen cleared; the shell's history above stays.
             self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
                                '\x1b[2J\x1b[H')
+            # Then how to come back, written for the person, before the shell takes the window again.
+            self.console.write(goodbye(self.resume_command()))
             self.console.restore()
             self.leave_resume()
         return 0

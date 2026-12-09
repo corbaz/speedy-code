@@ -508,8 +508,28 @@ class Guards(unittest.TestCase):
         self.assertEqual((kept, one.sent), (['mi texto'], []))
         self.assertIn('historial de textos', one.notes[0])
 
+    def test_clear_empties_many_lines_at_once_with_the_window_frozen(self):
+        one = self.fake()
+        one.rows, one.cols, one.explorer, one.menu = 30, 120, None, None
+        one.lock = threading.Lock()
+        written, frozen = [], []
+        one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
+        drafts = iter(['uno\ndos\ntres\ncuatro', ''])
+        one.mirror = type('Copy', (), {'draft': lambda self: (frozen.append(one.frozen), next(drafts))[1],
+                                       'paint': lambda self, first, last: '[rows %d-%d]' % (first, last),
+                                       'cursor_at': lambda self: '[cursor]'})()
+        one.wait_draft = lambda wanted, seconds: True
+        self.assertTrue(one.clear_prompt())
+        # Four lines, four rounds in a single write; frozen all along, then drawn once, as agy left it.
+        self.assertEqual(one.sent, [host.CLEAR_ROUND * 4])
+        self.assertEqual(frozen, [True, True])
+        self.assertFalse(one.frozen)
+        self.assertEqual(written, ['[rows 1-29]', '[cursor]', ''])
+
     def test_clear_gives_up_on_a_prompt_that_stays(self):
         one = self.fake()
+        one.thaw = lambda: None
+        one.cols, one.explorer = 120, None
         one.type_keys = lambda keys: None
         one.wait_draft = lambda wanted, seconds: False
         one.mirror = type('Copy', (), {'draft': lambda self: 'texto'})()
@@ -940,15 +960,30 @@ class Resume(unittest.TestCase):
             host.state_dir, subprocess.Popen = saved
             shutil.rmtree(folder, ignore_errors=True)
 
-    def test_delayed_answers_go_only_to_the_agy_that_asked(self):
+    def test_answers_wait_until_agy_takes_its_keys_raw(self):
         one = object.__new__(host.Host)
         sent = []
         one.send = sent.append
-        asked = one.pty = object()
-        one.answer(asked, 'a')
+        one.hold_lock, one.holding, one.held = threading.Lock(), 0, []
         one.pty = object()
-        one.answer(asked, 'b')
+        one.agy_ready, one.early = False, []
+        # The host's answer and the window's, before agy is raw: kept, in their order; a key goes.
+        one.answer('\x1b[?2026;2$y')
+        one.forward('\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\')
+        one.forward('a')
         self.assertEqual(sent, ['a'])
+        one.ready_up(object())
+        self.assertEqual(sent, ['a'])
+        one.ready_up(one.pty)
+        self.assertEqual(sent, ['a', '\x1b[?2026;2$y\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\'])
+        one.answer('\x1b[26;3R')
+        self.assertEqual(sent[-1], '\x1b[26;3R')
+        self.assertTrue(host.RAW_SIGNS.search('\x1b[>4m\x1b[?1049h\x1b[?5W'))
+
+    def test_the_window_says_how_to_come_back(self):
+        said = re.sub('\x1b\\[[0-9;]*m', '', host.goodbye('speedy-agy.cmd --conversation ' + self.ID))
+        self.assertEqual(said, 'Para volver a esta conversación:\r\n  speedy-agy.cmd --conversation %s\r\n\r\n' % self.ID)
+        self.assertEqual(host.goodbye(''), '')
 
     def test_a_launcher_with_a_space_is_quoted_for_powershell(self):
         one = object.__new__(host.Host)
@@ -1184,6 +1219,21 @@ class Attached(unittest.TestCase):
             self.assertFalse(os.path.exists(seen['env']['SPEEDY_COPIES']))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+class PanelMenu(unittest.TestCase):
+    def test_a_menu_of_the_panel_opens_inside_it_under_its_row(self):
+        rows = lambda width: [host.Row([('fila %d' % n, '#ffffff', False)], lambda: None) for n in range(4)]
+        menu = host.Menu('tools', 'x', '#74c0fc', rows)
+        menu.panel = (77, 44, 10)
+        menu.lay_out(27, 76)
+        self.assertEqual((menu.left, menu.width, menu.top, menu.bottom), (77, 44, 11, 16))
+        self.assertEqual(menu.hit(80, 13), 1)
+        self.assertEqual(menu.hit(60, 13), 'outside')
+        # Near the bottom: over the row instead.
+        menu.panel = (77, 44, 25)
+        menu.lay_out(27, 76)
+        self.assertEqual((menu.top, menu.bottom), (22, 27))
 
 
 class Labels(unittest.TestCase):
