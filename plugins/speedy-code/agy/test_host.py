@@ -896,35 +896,71 @@ class Reports(unittest.TestCase):
 
 
 class Resume(unittest.TestCase):
-    def test_the_command_back_to_the_conversation_is_left_at_the_shell(self):
-        import subprocess
-        one = object.__new__(host.Host)
-        one.conversation = None
-        one.log = type('Log', (), {'state': {'conversation': '6e1e864d-966f-413b-9eba-bf975d1f3321'}})()
-        launcher = os.path.join(os.path.dirname(os.path.abspath(host.__file__)), 'speedy-agy.cmd')
-        self.assertEqual(one.resume_command(), launcher + ' --conversation 6e1e864d-966f-413b-9eba-bf975d1f3321')
-        started = []
-        saved = subprocess.Popen
-        subprocess.Popen = lambda argv, **options: started.append((argv, options))
+    ID = '6e1e864d-966f-413b-9eba-bf975d1f3321'
+
+    def test_the_command_back_to_the_conversation_is_left_for_the_shell(self):
+        folder = tempfile.mkdtemp()
+        saved = host.state_dir
+        host.state_dir = lambda: folder
         try:
+            one = object.__new__(host.Host)
+            one.conversation = None
+            one.log = type('Log', (), {'state': {'conversation': self.ID}})()
+            command = one.resume_command()
+            self.assertTrue(command.endswith('speedy-agy.cmd --conversation ' + self.ID))
             one.leave_resume()
-            one.log.state = {}
-            one.leave_resume()
+            with open(one.resume_file(), encoding='utf-8') as file:
+                self.assertEqual(file.read(), command)
+            os.remove(one.resume_file())
+            # No id, or one that is not an id: nothing is left to type.
+            for state in ({}, {'conversation': self.ID + '\r& calc'}):
+                one.log.state = state
+                one.leave_resume()
+                self.assertFalse(os.path.exists(one.resume_file()))
         finally:
-            subprocess.Popen = saved
-        self.assertEqual(len(started), 1)
-        argv, options = started[0]
-        self.assertTrue(argv[1].endswith('retype.py'))
-        self.assertEqual(argv[2:], [str(os.getpid()), launcher + ' --conversation 6e1e864d-966f-413b-9eba-bf975d1f3321'])
-        self.assertEqual(options['creationflags'], 0x01000000)
+            host.state_dir = saved
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_a_launcher_with_a_space_is_quoted_for_powershell(self):
+        one = object.__new__(host.Host)
+        one.conversation = self.ID
+        saved = os.path.abspath
+        os.path.abspath = lambda path: 'C:\\Mis cosas\\agy\\host.py' if path == host.__file__ else saved(path)
+        try:
+            self.assertEqual(one.resume_command(), '& "C:\\Mis cosas\\agy\\speedy-agy.cmd" --conversation ' + self.ID)
+        finally:
+            os.path.abspath = saved
+
+    def retype(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('retype', os.path.join(os.path.dirname(host.__file__), 'retype.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_retype_types_only_a_command_back_and_once(self):
+        retype = self.retype()
+        folder = tempfile.mkdtemp()
+        try:
+            path = os.path.join(folder, 'resume.txt')
+            for text, typed in (('C:\\x\\speedy-agy.cmd --conversation ' + self.ID, True),
+                                ('& "C:\\a b\\speedy-agy.cmd" --conversation ' + self.ID, True),
+                                ('calc.exe\r', False), ('x --conversation ' + self.ID + ' & calc', False)):
+                with open(path, 'w', encoding='utf-8') as file:
+                    file.write(text)
+                self.assertEqual(bool(retype.read_command(path)), typed, text)
+                self.assertFalse(os.path.exists(path))
+            self.assertEqual(retype.read_command(path), '')
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_retype_makes_a_key_down_and_up_for_each_sign(self):
-        sys.path.insert(0, os.path.dirname(host.__file__))
-        import retype
-        made = retype.records('aB')
-        self.assertEqual([(one.Event.KeyEvent.bKeyDown, one.Event.KeyEvent.UnicodeChar) for one in made],
-                         [(True, 'a'), (False, 'a'), (True, 'B'), (False, 'B')])
-        self.assertEqual(made[2].Event.KeyEvent.wVirtualKeyCode, ord('B'))
+        made = self.retype().records('aB', scan_of=lambda code: {ord('a'): 0x41, ord('B'): 0x142}[code])
+        self.assertEqual([(one.Event.KeyEvent.bKeyDown, one.Event.KeyEvent.UnicodeChar,
+                           one.Event.KeyEvent.wVirtualKeyCode, one.Event.KeyEvent.dwControlKeyState) for one in made],
+                         [(True, 'a', 0x41, 0), (False, 'a', 0x41, 0), (True, 'B', 0x42, 0x10), (False, 'B', 0x42, 0x10)])
+        unknown = self.retype().records('ñ', scan_of=lambda code: -1)
+        self.assertEqual((unknown[0].Event.KeyEvent.wVirtualKeyCode, unknown[0].Event.KeyEvent.UnicodeChar), (0, 'ñ'))
 
 
 class HeldAnswers(unittest.TestCase):

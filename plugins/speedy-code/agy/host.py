@@ -303,6 +303,7 @@ def cell_style(sign):
 
 MOUSE = re.compile(r'\x1b\[<(\d+);(\d+);(\d+)([Mm])')
 # What agy prints as it ends: `agy --conversation=<id>` to resume it.
+CONVERSATION_ID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 RESUME_LINE = re.compile(r'--conversation=([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})')
 
 
@@ -918,8 +919,7 @@ def tie_children():
     job = kernel32.CreateJobObjectW(None, None)
     limits = Extended()
     # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: the job's last handle, the host's, closes as the host ends.
-    # JOB_OBJECT_LIMIT_BREAKAWAY_OK: only what asks to leave it (retype.py, which outlives the host) may.
-    limits.BasicLimitInformation.LimitFlags = 0x2000 | 0x0800
+    limits.BasicLimitInformation.LimitFlags = 0x2000
     # 9: JobObjectExtendedLimitInformation.
     if not (job and kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
             and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
@@ -1236,7 +1236,9 @@ class Host:
             if self.filter.answers:
                 # A moment later, as a terminal answers: agy asks as it starts and turns its keys raw right
                 # after; an answer there first was read as typed (`26;2$y` in the prompt).
-                threading.Timer(ANSWER_DELAY, self.send, args=(''.join(self.filter.answers),)).start()
+                timer = threading.Timer(ANSWER_DELAY, self.answer, args=(self.pty, ''.join(self.filter.answers)))
+                timer.daemon = True
+                timer.start()
                 self.filter.answers = []
             # After the window has it: the copy is only read when a button is pressed.
             self.mirror.feed(out)
@@ -1290,6 +1292,11 @@ class Host:
             self.refresh()
 
     # -- Input
+
+    def answer(self, pty, text):
+        """The host's answers to the agy that asked: none to an agy started since (🔄)."""
+        if self.pty is pty:
+            self.send(text)
 
     def send(self, text):
         debug('to-agy', text)
@@ -2529,6 +2536,8 @@ class Host:
 
     def run(self):
         self.console.raw()
+        # Before the job: retype.py must outlive the host to type the command back at the shell.
+        self.start_retype()
         # Closing the window ends the host without its finally: what it started ends with it all the same.
         tie_children()
         self.console.on_close(self.release)
@@ -2563,35 +2572,45 @@ class Host:
         finally:
             self.closing.set()
             self.release()
-            # The window as clean as the shell left it: agy's last screen cleared, and its scrollback.
+            # agy's last screen cleared; the shell's history above stays.
             self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
-                               '\x1b[2J\x1b[3J\x1b[H')
+                               '\x1b[2J\x1b[H')
             self.console.restore()
             self.leave_resume()
         return 0
 
     def resume_command(self):
         """What runs this conversation again with the bar: speedy-agy.cmd by its whole path (it is on no PATH),
-        `--conversation <id>`; '' with none."""
-        conversation = self.conversation or self.log.state.get('conversation')
-        if not conversation:
+        `--conversation <id>`; '' with none, or with an id that is not one."""
+        conversation = self.conversation or self.log.state.get('conversation') or ''
+        if not CONVERSATION_ID.fullmatch(conversation):
             return ''
         launcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'speedy-agy.cmd')
-        # A path with a space: quoted, and run with & (what PowerShell needs; cmd takes it as well with "").
+        # A path with a space: quoted, and run with & (what PowerShell needs).
         launcher = '& "%s"' % launcher if ' ' in launcher else launcher
         return '%s --conversation %s' % (launcher, conversation)
 
+    def resume_file(self):
+        return os.path.join(state_dir(), 'resume-%d.txt' % os.getpid())
+
+    def start_retype(self):
+        """retype.py, waiting for the host to end to type what leave_resume left."""
+        import subprocess
+        try:
+            subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retype.py'),
+                              str(os.getpid()), self.resume_file()], close_fds=True)
+        except OSError as error:
+            debug('retype', repr(error))
+
     def leave_resume(self):
-        """The command that comes back to this conversation, typed at the shell's prompt once the host ended
-        (retype.py waits for it), for Enter to run it."""
+        """The command that comes back to this conversation, left for retype.py to type at the shell's prompt
+        once the host ended, for Enter to run it."""
         command = self.resume_command()
         if not command:
             return
-        import subprocess
         try:
-            # CREATE_BREAKAWAY_FROM_JOB: it outlives the host's job; the same console, to type in it.
-            subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retype.py'),
-                              str(os.getpid()), command], creationflags=0x01000000, close_fds=True)
+            with open(self.resume_file(), 'w', encoding='utf-8') as file:
+                file.write(command)
         except OSError as error:
             debug('retype', repr(error))
 
