@@ -182,6 +182,40 @@ class Settings:
     def mic(self, value):
         self.write('mic', value)
 
+    def switch(self, key, default=True):
+        own = self.read().get(key)
+        return own if isinstance(own, bool) else default
+
+    @property
+    def status(self):
+        """Whether speedy's status line is drawn over the bar (⚙ → Barra de Estado)."""
+        return self.switch('status')
+
+    @status.setter
+    def status(self, value):
+        self.write('status', bool(value))
+
+    @property
+    def notices(self):
+        """Whether what a button does is told on a row under the bar (⚙ → Barra de Estado → Avisos)."""
+        return self.switch('notices')
+
+    @notices.setter
+    def notices(self, value):
+        self.write('notices', bool(value))
+
+    @property
+    def icons(self):
+        """'nerd' or 'emoji': as picked in ⚙, else as Claude Code's bar has them."""
+        own = self.read().get('icons')
+        if own in ('nerd', 'emoji'):
+            return own
+        return 'nerd' if claude_settings().get('icons') == 'nerd' else 'emoji'
+
+    @icons.setter
+    def icons(self, value):
+        self.write('icons', value)
+
     @property
     def picks(self):
         """The voice of each language and the one narrated in (`active`): as Claude Code's speedy picked them

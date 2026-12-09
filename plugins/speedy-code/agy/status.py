@@ -6,7 +6,8 @@ model, the context window, and the Gemini limits of 5 hours and of the week (`qu
 fraction left and when it starts again. It prints one line, in the colors, levels and order of
 Claude Code's speedy status line (statusline.py, ⚙️ → Barra de estado), under agy's prompt.
 
-Usage: status.py [STARTED]   STARTED is when the host started, in seconds since 1970: the session's time.
+Usage: status.py [STARTED [FILE]]   STARTED is when the host started, in seconds since 1970: the session's time.
+With FILE, agy's JSON is left in it for the host, which draws the line on a row of its own, and nothing is printed.
 """
 
 import json
@@ -129,11 +130,27 @@ def line_of(data, columns, levels, priority, icons='emoji', app='', update=False
     return bar.join(shown)
 
 
+def centered(data, columns, started=None, icons=None, now=None):
+    """The status line for `data` in `columns` cells, centered with spaces, as the host draws it on its row."""
+    home = os.path.expanduser('~')
+    levels, priority, own_icons, app, update = claude_line.load_levels(
+        os.path.join(home, '.claude', 'speedy-code', 'levels.json'))
+    line = line_of(data, columns, levels, priority, icons or own_icons, app, update, started, now)
+    return ' ' * max(0, (columns - 1 - width_of(line)) // 2) + line
+
+
 def main():
     raw = sys.stdin.buffer.read().decode('utf-8', errors='replace')
     if not raw.strip():
         return
     data = json.loads(raw)
+    if len(sys.argv) > 2:
+        # For the host: agy's JSON left where it reads it, nothing printed (agy then gives the line no row).
+        target = sys.argv[2]
+        with open(target + '.tmp', 'w', encoding='utf-8') as file:
+            json.dump(data, file)
+        os.replace(target + '.tmp', target)
+        return
     home = os.path.expanduser('~')
     levels, priority, icons, app, update = claude_line.load_levels(
         os.path.join(home, '.claude', 'speedy-code', 'levels.json'))

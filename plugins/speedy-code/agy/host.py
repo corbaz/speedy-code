@@ -11,8 +11,10 @@ the host) and plays it in the player popup (view_file.ps1), ⏵ reads it again, 
 reads what was copied, 🗣 picks the narrator's language and voice, 🖋 corrects the prompt with Groq, 🎙 dictates
 into the prompt with speedy's speech model on this machine (▾ picks the microphone), Redes opens a profile,
 🧹 closes every popup. The folder after × opens the explorer (explorer.py) in a panel at the right of agy,
-which is narrowed to the rest; what does not fit the bar goes to ⋯. Under agy's prompt goes speedy's status
-line (status.py), set for the host's session only.
+which is narrowed to the rest; what does not fit the bar goes to ⋯. Over the bar, as wide as the window, the
+host draws speedy's status line from the JSON agy hands status.py; under it, what a button does, long enough
+to read (⚙ shows or hides each). ⚙ is speedy's own settings; 🔧 opens agy's /config. The images attached to
+the prompt are told by name, and a click on agy's `media attached` line lists them, each shown in the viewer.
 The menus open over agy's last rows; agy's commands go typed into an empty prompt.
 
     python host.py [agy arguments...]
@@ -31,7 +33,9 @@ import unicodedata
 
 import speedy
 
-FOOTER_ROWS = 1
+# How long a notice stays on its row at least, and per character, so it is read whole.
+NOTICE_SECONDS = 6
+NOTICE_PER_CHAR = 0.08
 
 # ---- Widths -------------------------------------------------------------------------------------------
 
@@ -163,6 +167,8 @@ HINT_COLOR = '9aa0a6'
 # The keys hint agy's lists and panels show.
 PANEL_MARK = '↑/↓ Navigate'
 RULE = '─'
+# agy's line of the images attached to the prompt.
+ATTACHED = re.compile(r'(\d+) media attached')
 
 
 class Mirror:
@@ -217,6 +223,18 @@ class Mirror:
                 lines.append(''.join(' ' if line[x].fg == HINT_COLOR else line[x].data
                                      for x in range(len(PROMPT_MARK), cols)).rstrip())
             return unwrap(lines, cols - len(PROMPT_MARK)).strip()
+
+    def attached(self):
+        """agy's line of the images attached to the prompt (`🖼 2 media attached`): their count and where the
+        line's words are, (count, row, first column, last column), 1-based; None when there is none."""
+        with self.lock:
+            buffer, cols = self.screen.buffer, self.screen.columns
+            for y in range(self.screen.lines):
+                row = ''.join(buffer[y][x].data or '' for x in range(cols))
+                found = ATTACHED.search(row)
+                if found:
+                    return int(found.group(1)), y + 1, found.start() + 1, found.end()
+        return None
 
     def paint(self, first, last):
         """The text that draws agy's rows `first` to `last` (1-based) again as agy left them, with their
@@ -333,6 +351,9 @@ CLEAR_TRIES = 5
 # single sign.
 KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]|\x1b[^\x1b\[O]|.', re.S)
 ENTER = '\r'
+# The window's answers to agy's questions (where the cursor is, what the terminal is, a mode's state, its
+# keyboard's flags): never a key of the person's.
+REPORT = re.compile(r'\x1b\[[?>=]?[\d;]*(R|c|n|\$y|u)')
 SHIFT_TAB = '\x1b[Z'
 PASTE = '\x16'
 # The signs a paste must not carry: control characters but the newline and the tab (an ESC could end the
@@ -370,7 +391,7 @@ NERD_ICONS = {
 # The microphone loading and open: the same glyph, its color says which (register.tsx).
 NERD_ICONS.update({'🔵': '', '🔴': ''})
 # The voice, 🧹 and the branch (register.tsx: NERD_ICONS, the branch's sign).
-NERD_ICONS.update({'🗣': '\uf075', '🧹': '\uede4', '⎇': '\uf126'})
+NERD_ICONS.update({'🗣': '\uf075', '🧹': '\uede4', '⎇': '\uf126', '🔧': '\uf0ad'})
 # The microphone off, loading its model, listening (register.tsx: MIC_GLYPHS, MIC_COLORS).
 MIC_GLYPHS = {'off': '🎙️', 'loading': '🔵', 'on': '🔴'}
 MIC_COLORS = {'off': '#adb5bd', 'loading': '#748ffc', 'on': '#ff6b6b'}
@@ -465,7 +486,8 @@ def plain_buttons(state, live=None):
         [Button('compact', ' 🗜️ ', '#ff6b6b', 'compactar chat')],
         [Button('new', ' + ', GREEN, 'nuevo chat')],
         ['|', Button('reload', ' 🔄 ', GRAY, 'reiniciar agy')],
-        [Button('settings', ' ⚙️ ', GRAY, 'configuración')],
+        [Button('settings', ' ⚙️ ', GRAY, 'configuración de speedy'),
+         Button('agyconfig', ' 🔧 ', GRAY, 'configuración de agy')],
         [Button('closeall', ' 🧹 ', CLOSE_ALL_COLOR, 'cerrar ventanas')],
         [Button('exit', ' × ', '#ff6b6b', 'salir', True)],
     ]
@@ -546,6 +568,13 @@ def draw(placed, bars, row, flashed=None, note=''):
                                                    hex_color(color), one.label))
     out.append('\x1b8')
     return ''.join(out)
+
+
+def notice_line(note, row, cols):
+    """The text that draws a notice on `row`, centered in yellow; the row empty with none."""
+    shown = text_line(note, max(10, cols - 2)) if note else ''
+    column = 1 + max(0, (cols - cells(shown)) // 2)
+    return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K\x1b[%dG%s%s\x1b[0m\x1b8' % (row, column, hex_color('#ffd43b'), shown)
 
 
 def hit(placed, column):
@@ -683,10 +712,12 @@ def state_dir():
     return folder
 
 
-def agy_settings(started=None):
+def agy_settings(started=None, status_file=None):
     """The settings agy is started with, for this session only: the whole TUI in the alternate screen, so
     its scrolling, its scrollbar and its mouse stay inside the rows it is given; and speedy's status line
-    (status.py) under the prompt, in place of the one agy's settings name, with when the host `started`.
+    (status.py) in place of the one agy's settings name, with when the host `started`: given `status_file`,
+    status.py leaves agy's JSON there and prints nothing, and the host draws the line on a row of its own,
+    as wide as the window, whatever the explorer takes of agy's.
 
     The bar reads the model and the mode from agy's log (see LogReader): the status line's JSON comes only
     once agy runs it, and agy 1.5.26 waited 30 s for the first one (1.5.27 no longer does)."""
@@ -694,6 +725,8 @@ def agy_settings(started=None):
                                                                    'status.py'))]
     if started:
         status.append('%d' % started)
+        if status_file:
+            status.append(short_path(status_file))
     return json.dumps({'altScreenMode': 'always', 'statusLine': {'type': 'command', 'command': ' '.join(status)}})
 
 
@@ -895,6 +928,12 @@ def clipboard_text():
         user32.CloseClipboard()
 
 
+def status_module():
+    """status.py, which draws the status line from agy's JSON."""
+    import status
+    return status
+
+
 def explorer_module():
     """The explorer's module, read when its panel first opens."""
     import explorer
@@ -928,13 +967,15 @@ class Host:
         self.done = threading.Event()
         self.rows, self.cols = self.console.size()
         self.pty = None
-        self.mirror = Mirror(self.rows - FOOTER_ROWS, self.cols)
+        self.settings = speedy.Settings(state_dir())
+        self.status_on = self.settings.status
+        self.notices_on = self.settings.notices
+        self.mirror = Mirror(self.agy_rows(), self.cols)
         # The explorer's panel (None while closed), at the right of agy, and the viewer popup of a file it opened.
         self.explorer = None
         self.viewer = None
         # Each agy started (🔄 starts another) has its own loops: one of an agy gone ends.
         self.generation = 0
-        self.settings = speedy.Settings(state_dir())
         self.narrator_on = self.settings.narrator
         self.narrator = speedy.Narrator(self.voice_changed, self.say, self.sign)
         # 🎙: the dictation, what it still guesses at by phrase (shown over agy's last row), and the
@@ -954,6 +995,10 @@ class Host:
         self.socials = speedy.linked_accounts(speedy.claude_settings().get('socials') or {})
         # The bar's ⋯: what did not fit.
         self.dropped = []
+        # The images attached to agy's prompt, as the host knows them (agy only counts them), and the files
+        # of those the host is pasting, which agy has not counted yet.
+        self.attached = []
+        self.attaching = []
         self.answers = speedy.Answers()
         self.menu = None
         self.shooting = self.polishing = False
@@ -975,30 +1020,76 @@ class Host:
         self.cleaned = False
         # When the session started, for the time the status line shows.
         self.started = time.time()
+        # speedy's status line, drawn by the host over the bar from the JSON agy hands status.py (left in
+        # status_file); and the notices' row under the bar. Each as ⚙ has it.
+        self.status_file = os.path.join(state_dir(), 'status-%d.json' % os.getpid())
+        self.status_stamp, self.status_data = None, None
+        self.noted = 0
 
     def agy_argv(self):
         exe = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
         if not os.path.exists(exe):
             exe = 'agy'
-        return [exe, '--settings', agy_settings(self.started), '--log-file', self.log.path] + self.argv
+        return [exe, '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path] + self.argv
 
     def spawn(self, argv):
         import winpty
         self.filter = OutputFilter()
-        self.mirror = Mirror(self.rows - FOOTER_ROWS, self.agy_cols())
-        self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.rows - FOOTER_ROWS, self.agy_cols()), cwd=os.getcwd())
+        self.mirror = Mirror(self.agy_rows(), self.agy_cols())
+        self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.agy_rows(), self.agy_cols()), cwd=os.getcwd())
 
     # -- Drawing
 
     def region(self):
-        return '\x1b[1;%dr' % (self.rows - FOOTER_ROWS)
+        return '\x1b[1;%dr' % (self.agy_rows())
+
+    def footer(self):
+        """The rows under agy: the bar, the status line above it and the notices under it, each when on."""
+        return 1 + bool(getattr(self, 'status_on', False)) + bool(getattr(self, 'notices_on', False))
+
+    def agy_rows(self):
+        return self.rows - self.footer()
+
+    def bar_row(self):
+        return self.rows - bool(getattr(self, 'notices_on', False))
 
     def redraw(self):
-        """Draws the bar again; called with the lock held."""
-        self.placed, self.bars = lay_out(buttons(self.log.state, icon_set(), self.live()), self.cols)
+        """Draws the footer again: the status line, the bar and the notice; called with the lock held."""
+        self.placed, self.bars = lay_out(buttons(self.log.state, self.icons(), self.live()), self.cols)
         self.dropped = next((one.dropped for one in self.placed if one.key == 'more'), [])
-        debug('bar', 'row:%d ' % self.rows + ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
-        self.console.write(draw(self.placed, self.bars, self.rows, self.flashed, self.note))
+        debug('bar', 'row:%d ' % self.bar_row() + ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
+        notices = getattr(self, 'notices_on', False)
+        self.console.write(draw(self.placed, self.bars, self.bar_row(), self.flashed, '' if notices else self.note))
+        if getattr(self, 'status_on', False):
+            self.console.write(self.status_line())
+        if notices:
+            self.console.write(notice_line(self.note, self.rows, self.cols))
+
+    def icons(self):
+        """'nerd' or 'emoji': as picked in ⚙, else as Claude Code's bar has them."""
+        settings = getattr(self, 'settings', None)
+        return settings.icons if settings is not None else icon_set()
+
+    def status_line(self):
+        """The text that draws speedy's status line on its row, centered in the whole window, from the JSON agy
+        last gave status.py ('' until it gave one)."""
+        row = self.bar_row() - 1
+        data = self.status_data
+        text = status_module().centered(data, self.cols, self.started, self.icons()) if data else ''
+        return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b8' % (row, text)
+
+    def read_status(self):
+        """agy's newest JSON for the status line, when status.py left a new one; whether it changed."""
+        try:
+            stamp = os.stat(self.status_file).st_mtime
+            if stamp == self.status_stamp:
+                return False
+            with open(self.status_file, encoding='utf-8') as file:
+                data = json.load(file)
+        except (OSError, ValueError):
+            return False
+        self.status_stamp, self.status_data = stamp, data
+        return True
 
     def live(self):
         return {'narrator': self.narrator_on, 'speech': self.narrator.state, 'playable': bool(self.answers.last),
@@ -1016,15 +1107,33 @@ class Host:
         self.flash(None, 'speedy: %s' % note)
 
     def flash(self, key, note=''):
-        self.flashed, self.note = key, note
+        """A button lit green for a moment; `note`, what is being done, on the notices' row (or over the bar
+        with the notices' row off: there for a moment only), long enough to read it."""
+        notices = getattr(self, 'notices_on', False)
+        if not notices and note and getattr(self, 'settings', None) is not None:
+            # Notices off in ⚙: none shown; the button still lights up.
+            note = ''
+        self.flashed = key
+        if note:
+            self.note = note
+            self.noted = getattr(self, 'noted', 0) + 1
         self.refresh()
+        mine = getattr(self, 'noted', 0)
 
-        def back():
-            time.sleep(max(1.5, len(note) / 30) if note else 1.0)
+        def unlight():
+            time.sleep(1.0)
             if self.flashed == key:
-                self.flashed, self.note = None, ''
+                self.flashed = None
                 self.refresh()
-        threading.Thread(target=back, daemon=True).start()
+
+        def forget():
+            time.sleep(max(NOTICE_SECONDS, len(note) * NOTICE_PER_CHAR) if notices else max(1.5, len(note) / 30))
+            if self.noted == mine:
+                self.note = ''
+                self.refresh()
+        threading.Thread(target=unlight, daemon=True).start()
+        if note:
+            threading.Thread(target=forget, daemon=True).start()
 
     # -- Loops
 
@@ -1094,15 +1203,16 @@ class Host:
                 with self.lock:
                     self.rows, self.cols = rows, cols
                     self.console.write('\x1b[r' + self.region())
-                    self.pty.setwinsize(rows - FOOTER_ROWS, self.agy_cols())
-                    self.mirror.resize(rows - FOOTER_ROWS, self.agy_cols())
+                    self.pty.setwinsize(self.agy_rows(), self.agy_cols())
+                    self.mirror.resize(self.agy_rows(), self.agy_cols())
                     self.redraw()
                     self.console.write(self.panel())
                 if self.menu is not None:
                     self.show_menu()
-            if self.log.poll():
+            if self.log.poll() or getattr(self, 'status_on', False) and self.read_status():
                 self.refresh()
             self.follow_answers()
+            self.follow_attached()
             time.sleep(0.15)
 
     def follow_answers(self):
@@ -1132,9 +1242,9 @@ class Host:
             self.took = False
             return
         if pressed and button in (0, 1, 2):
-            self.took = not (y <= self.rows - FOOTER_ROWS and self.menu is None and x <= self.agy_cols())
+            self.took = not (y <= self.agy_rows() and self.menu is None and x <= self.agy_cols())
         explorer = getattr(self, 'explorer', None)
-        if explorer is not None and y <= self.rows - FOOTER_ROWS and x > self.agy_cols() and self.menu is None:
+        if explorer is not None and y <= self.agy_rows() and x > self.agy_cols() and self.menu is None:
             # Over the explorer's panel: presses and the wheel are its own.
             if pressed and button in (0, 2, 64, 65):
                 self.explorer_did(explorer.click(x, y, button))
@@ -1143,7 +1253,10 @@ class Host:
             # A click away from the panel gives the keys back to agy.
             explorer.focused = False
             self.draw_explorer()
-        if y > self.rows - FOOTER_ROWS:
+        if y > self.agy_rows():
+            if y != self.bar_row():
+                # The status line and the notices' row: nothing to press there.
+                return
             # Only a left press is a click; moves and wheels over the bar go nowhere.
             if pressed and button == 0:
                 one = hit(self.placed, x)
@@ -1161,6 +1274,13 @@ class Host:
                 elif where is not None:
                     self.menu_pick(where)
             return
+        if pressed and button == 0 and self.attached:
+            found = self.mirror.attached()
+            if found and y == found[1] and found[2] - 3 <= x <= found[3]:
+                # agy's `🖼 2 media attached`: the images it holds, in a menu, each shown in the viewer.
+                self.took = True
+                threading.Thread(target=self.open_menu, args=('attached',), daemon=True).start()
+                return
         if self.filter.wants_mouse():
             self.send(raw)
 
@@ -1258,14 +1378,14 @@ class Host:
 
     def act(self, key):
         commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort', 'sessions': '/resume',
-                    'compact': '/compact', 'new': '/new', 'settings': '/config'}
+                    'compact': '/compact', 'new': '/new', 'agyconfig': '/config'}
         keys = {'image': PASTE, 'mode': SHIFT_TAB, 'send': ENTER}
         own = {'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
                'switch': self.press_switch, 'play': self.press_play, 'clip': lambda: self.open_menu('clip'),
                'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics'),
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
                'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
-               'branch': lambda: None}
+               'branch': lambda: None, 'settings': lambda: self.open_menu('settings')}
         if key in own:
             own[key]()
         elif key in commands:
@@ -1331,6 +1451,10 @@ class Host:
                 threading.Thread(target=self.load_voices, daemon=True).start()
         elif key == 'more':
             self.menu = Menu('more', 'Más', GRAY, self.more_rows)
+        elif key == 'attached':
+            self.menu = Menu('attached', '🖼️ Imágenes adjuntas', '#b197fc', self.attached_rows)
+        elif key == 'settings':
+            self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows)
         elif key == 'texts':
             self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
         else:
@@ -1345,7 +1469,7 @@ class Host:
             return
         with self.lock:
             was = menu.top
-            menu.lay_out(self.rows - FOOTER_ROWS, self.agy_cols(), icon_set())
+            menu.lay_out(self.agy_rows(), self.agy_cols(), self.icons())
             if was and was < menu.top:
                 self.console.write(self.mirror.paint(was, menu.top - 1))
             self.console.write(menu.draw())
@@ -1380,8 +1504,9 @@ class Host:
             elif key == '\r':
                 if menu.selected is not None:
                     self.menu_pick(menu.selected)
-            elif key in ('\x1b[I', '\x1b[O'):
-                # The window taking or losing the focus: agy's, and the menu stays.
+            elif key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key):
+                # The window taking or losing the focus, or answering agy (where its cursor is, after a
+                # resize): agy's, and the menu stays.
                 self.forward(key)
             else:
                 self.close_menu()
@@ -1435,7 +1560,7 @@ class Host:
             if self.heard:
                 self.console.write(self.heard_line())
             else:
-                row = self.rows - FOOTER_ROWS
+                row = self.agy_rows()
                 self.console.write(self.mirror.paint(row, row))
 
     def heard_line(self):
@@ -1444,7 +1569,7 @@ class Host:
         text = ' '.join(self.heard[number] for number in sorted(self.heard))
         line = '🎙️ ' + text_line(text, max(10, self.agy_cols() - 7))
         return '\x1b7\x1b[%d;1H\x1b[0m%s %s\x1b[3m%s\x1b[0m\x1b8' % (
-            self.rows - FOOTER_ROWS, ' ' * self.agy_cols() + '\x1b[%d;1H' % (self.rows - FOOTER_ROWS),
+            self.agy_rows(), ' ' * self.agy_cols() + '\x1b[%d;1H' % (self.agy_rows()),
             hex_color(MICS_COLOR), line)
 
     def load_mics(self):
@@ -1488,7 +1613,7 @@ class Host:
         if explorer is None:
             return ''
         left = self.agy_cols() + 1
-        return explorer.draw(left, self.rows - FOOTER_ROWS, self.cols - left + 1)
+        return explorer.draw(left, self.agy_rows(), self.cols - left + 1)
 
     def draw_explorer(self):
         with self.lock:
@@ -1517,7 +1642,7 @@ class Host:
             self.explorer = None
             # The panel's cells cleared; agy, as wide as the window again, draws itself over them.
             self.console.write('\x1b7\x1b[0m' + ''.join('\x1b[%d;%dH\x1b[K' % (row, left)
-                                                         for row in range(1, self.rows - FOOTER_ROWS + 1)) + '\x1b8')
+                                                         for row in range(1, self.agy_rows() + 1)) + '\x1b8')
             self.fit_agy()
             self.redraw()
 
@@ -1525,15 +1650,15 @@ class Host:
         """agy's screen and its copy to the columns it has now; called with the lock held."""
         if self.pty is not None:
             try:
-                self.pty.setwinsize(self.rows - FOOTER_ROWS, self.agy_cols())
+                self.pty.setwinsize(self.agy_rows(), self.agy_cols())
             except (OSError, EOFError):
                 pass
-        self.mirror.resize(self.rows - FOOTER_ROWS, self.agy_cols())
+        self.mirror.resize(self.agy_rows(), self.agy_cols())
 
     def explorer_keys(self, text):
         explorer = self.explorer
         for key in KEY.findall(text):
-            if explorer is None or not explorer.focused:
+            if explorer is None or not explorer.focused or key in ('\x1b[I', '\x1b[O') or REPORT.fullmatch(key):
                 self.forward(key)
                 continue
             self.explorer_did(explorer.key(key))
@@ -1785,6 +1910,184 @@ class Host:
         self.say('el narrador ahora habla en %s, con %s · %s' % (self.language_name(voice['lang']), voice['name'],
                                                                  voice['country']))
 
+    # -- The images attached to agy's prompt
+
+    def follow_attached(self):
+        """Keeps the list of images attached as agy counts them: one more counted is the file the host pasted,
+        else the image last copied (what a paste of the clipboard took); fewer, the last ones go; none, all
+        (the prompt was sent or emptied). Each new one is told, by its name."""
+        found = self.mirror.attached()
+        count = found[0] if found else 0
+        if count < len(self.attached):
+            self.attached = self.attached[:count]
+            if not count:
+                self.attaching = []
+            return
+        while len(self.attached) < count:
+            path = self.attaching.pop(0) if self.attaching else self.newest_image()
+            if not path:
+                break
+            self.attached.append(path)
+            self.say('adjunté la imagen %d: %s · un clic en «media attached» las muestra' % (
+                len(self.attached), self.image_name(path)))
+
+    @staticmethod
+    def newest_image():
+        """The file of the image last copied, the one a paste of the clipboard attaches."""
+        images = speedy.read_history()['images']
+        if not images:
+            return ''
+        path = os.path.normpath(os.path.join(speedy.CLIPBOARD_DIR, images[0].get('file', '')))
+        return path if os.path.exists(path) else ''
+
+    @staticmethod
+    def image_name(path):
+        """How an image attached is named: a capture by its file, an image copied by its size and when."""
+        for one in speedy.read_history()['images']:
+            if os.path.normpath(os.path.join(speedy.CLIPBOARD_DIR, one.get('file', ''))) == os.path.normpath(path):
+                return 'imagen copiada a las %s · %s×%s' % (one.get('at', '')[11:16], one.get('width', '?'),
+                                                          one.get('height', '?'))
+        return os.path.basename(path)
+
+    def attached_rows(self, width):
+        """Each image attached: its number, its name; a click shows it in the viewer."""
+        rows = []
+        for number, path in enumerate(self.attached, 1):
+            rows.append(Row([(' 🖼️ %d ' % number, '#b197fc', True, True),
+                             (' ' + text_line(self.image_name(path), width - 10), '#e9ecef', False)],
+                            lambda path=path: self.show_attached(path)))
+        return rows or [Row([('No hay imágenes adjuntas.', MUTED, False)])]
+
+    def show_attached(self, path):
+        self.close_menu()
+        self.view_file(path)
+
+    # -- ⚙ speedy's own settings, as Claude Code's ⚙ has them
+
+    SETTINGS_TABS = [('bar', 'Barra de Estado', '#4dabf7'), ('socials', 'Redes Sociales', '#f783ac'),
+                     ('agy', 'agy', MODEL_COLOR)]
+    LEVELS = [('contextYellow', 'Contexto usado · amarillo desde', ''), ('contextRed', 'Contexto usado · rojo desde',
+                                                                         '⚠  compactar, y el aviso'),
+              ('limitYellow', 'Límite usado · amarillo desde', ''), ('limitRed', 'Límite usado · rojo desde',
+                                                                     '⚠  y el aviso')]
+
+    def settings_rows(self, width):
+        """The tabs, then the open one: the bar (status line, icons, notices, colors), the networks, agy's own."""
+        open_tab = getattr(self, 'settings_tab', 'bar')
+        tabs = Row([], actions={})
+        for key, label, color in self.SETTINGS_TABS:
+            tabs.actions[len(tabs.parts)] = lambda key=key: self.settings_view(key)
+            tabs.parts.append((' %s ' % label, '#000000' if key == open_tab else color, True, False,
+                               color if key == open_tab else None))
+            tabs.parts.append((' ', None, False))
+        rows = [tabs, Row([])]
+        if open_tab == 'bar':
+            nerd = self.settings.icons == 'nerd'
+            for label, color, state, on, button, work in (
+                    (' ▤  Barra de estado ', '#4dabf7', '● sobre la barra' if self.status_on else '○ oculta',
+                     self.status_on, ' Ocultar ' if self.status_on else ' Mostrar ', self.switch_status),
+                    (' ◈  Iconos ', '#b197fc', '● Nerd Fonts' if nerd else '○ emojis', nerd,
+                     ' Volver a los emojis ' if nerd else ' Usar Nerd Fonts ', self.switch_icons),
+                    (' 💬 Avisos ', '#ffd43b', '● debajo de la barra' if self.notices_on else '○ apagados',
+                     self.notices_on, ' Apagar ' if self.notices_on else ' Encender ', self.switch_notices)):
+                row = Row([(label + ' ' * (22 - cells(label)), color, True), (state.ljust(22), GREEN if on else MUTED, on)],
+                          actions={})
+                row.actions[len(row.parts)] = work
+                row.parts.append((button, '#000000', True, False, '#868e96' if on else color))
+                rows.append(row)
+            rows.append(Row([]))
+            rows.append(Row([('COLORES', MUTED, True)]))
+            levels = self.levels()
+            for key, label, hint in self.LEVELS:
+                row = Row([(' ' + label.ljust(34), '#e9ecef', False)], actions={})
+                row.actions[len(row.parts)] = lambda key=key: self.step_level(key, -5)
+                row.parts.append((' − ', '#000000', True, False, '#ff8787'))
+                row.parts.append((' %3d%% ' % levels[key], '#ffd43b' if 'Yellow' in key else '#ff6b6b', True))
+                row.actions[len(row.parts)] = lambda key=key: self.step_level(key, 5)
+                row.parts.append((' + ', '#000000', True, False, GREEN))
+                row.parts.append(('  ' + hint, MUTED, False))
+                rows.append(row)
+            rows.append(Row([(text_line('  Los colores son los de Claude Code: cambiarlos aquí los cambia allá.', width),
+                              MUTED, False)]))
+        elif open_tab == 'socials':
+            accounts = self.socials
+            for label, network, color, who, link in accounts:
+                rows.append(Row([(' %s' % label.ljust(5), color, True), (network.ljust(11), color, True),
+                                 (fit(who, 26), '#e9ecef', False), (text_line(link, max(10, width - 44)), MUTED, False)]))
+            if not accounts:
+                rows.append(Row([('Todavía no hay redes.', MUTED, False)]))
+            rows.append(Row([]))
+            rows.append(Row([(text_line('  Se cargan en Claude Code, ⚙️ → Redes Sociales: las dos las comparten.',
+                                        width), MUTED, False)]))
+        else:
+            row = Row([(' 🔧 Configuración de agy ', '#000000', True, True, MODEL_COLOR)], actions={})
+            row.actions[0] = self.open_agy_config
+            rows.append(row)
+            rows.append(Row([(text_line('  Abre /config de agy: sus propias opciones. También con 🔧 en la barra.',
+                                        width), MUTED, False)]))
+        return rows
+
+    def settings_view(self, tab):
+        self.settings_tab = tab
+        self.show_menu('settings')
+
+    def open_agy_config(self):
+        self.close_menu()
+        self.command('agyconfig', '/config')
+
+    def relayout(self):
+        """The footer's rows changed (the status line or the notices switched): agy gets the rows left."""
+        with self.lock:
+            self.console.write('\x1b7\x1b[r\x1b[0m' + ''.join('\x1b[%d;1H\x1b[2K' % row for row in
+                                                                range(self.rows - 2, self.rows + 1)) + '\x1b8')
+            self.console.write('\x1b7' + self.region() + '\x1b8')
+            self.fit_agy()
+            self.redraw()
+            self.console.write(self.panel())
+
+    def switch_status(self):
+        self.status_on = self.settings.status = not self.status_on
+        self.relayout()
+        self.show_menu('settings')
+
+    def switch_notices(self):
+        self.notices_on = self.settings.notices = not self.notices_on
+        self.relayout()
+        self.show_menu('settings')
+
+    def switch_icons(self):
+        self.settings.icons = 'emoji' if self.settings.icons == 'nerd' else 'nerd'
+        self.refresh()
+        self.show_menu('settings')
+
+    @staticmethod
+    def levels_path():
+        return os.path.join(os.path.expanduser('~'), '.claude', 'speedy-code', 'levels.json')
+
+    def levels(self):
+        return status_module().claude_line.load_levels(self.levels_path())[0]
+
+    def step_level(self, key, step):
+        """A color's level, 5 points up or down: yellow stays under red, both within 5 and 100."""
+        path = self.levels_path()
+        try:
+            with open(path, encoding='utf-8-sig') as file:
+                saved = json.load(file)
+        except (OSError, ValueError):
+            saved = {}
+        levels = self.levels()
+        value = min(100, max(5, levels[key] + step))
+        pair = key.replace('Yellow', 'Red') if 'Yellow' in key else key.replace('Red', 'Yellow')
+        if 'Yellow' in key and value >= levels[pair] or 'Red' in key and value <= levels[pair]:
+            self.say('el amarillo va antes que el rojo')
+            return
+        saved[key] = value
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as file:
+            json.dump(saved, file, indent=2)
+        self.refresh()
+        self.show_menu('settings')
+
     # -- ⋯ and 🧹
 
     def more_rows(self, width):
@@ -1966,6 +2269,7 @@ class Host:
         if not self.prompt_ready('images'):
             return
         if speedy.put_image(path):
+            self.attaching.append(path)
             self.send(PASTE)
         else:
             self.say('no pude pegar la imagen')
@@ -2011,6 +2315,7 @@ class Host:
             self.say('no pude tomar la captura%s' % (': ' + said if said else ''))
             return
         if self.mirror.draft() is not None and not self.mirror.panel_open():
+            self.attaching.append(path)
             self.send(PASTE)
             self.say('captura (%s) copiada al portapapeles y adjunta al prompt' % said)
         else:
@@ -2136,6 +2441,10 @@ class Host:
         try:
             if self.pty is not None and self.pty.isalive():
                 self.pty.kill(signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            os.remove(getattr(self, 'status_file', ''))
         except OSError:
             pass
         for _ in range(20):

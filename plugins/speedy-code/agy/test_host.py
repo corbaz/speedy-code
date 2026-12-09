@@ -346,6 +346,7 @@ for line in said:
 
     def host(self):
         one = object.__new__(host.Host)
+        one.attaching = []
         one.sent, one.notes = [], []
         one.send = one.sent.append
         one.say = one.notes.append
@@ -811,6 +812,155 @@ class ExplorerPanel(unittest.TestCase):
             self.assertEqual(sizes[-1], (29, 160))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+class Reports(unittest.TestCase):
+    def test_the_windows_answers_go_to_agy_and_leave_the_menu_open(self):
+        one = object.__new__(host.Host)
+        sent, closed = [], []
+        one.menu = host.Menu('settings', 'x', '#ffffff', lambda width: [])
+        one.forward = sent.append
+        one.close_menu = lambda: closed.append(1)
+        one.menu_keys('\x1b[26;3R\x1b[?1;2c')
+        self.assertEqual((sent, closed), (['\x1b[26;3R', '\x1b[?1;2c'], []))
+        one.menu_keys('a')
+        self.assertEqual((sent[-1], closed), ('a', [1]))
+
+
+class Footer(unittest.TestCase):
+    """The status line over the bar and the notices under it, each as ⚙ has it."""
+
+    def fake(self, status_on, notices_on):
+        one = object.__new__(host.Host)
+        written = []
+        one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
+        one.lock, one.rows, one.cols = threading.Lock(), 30, 120
+        one.status_on, one.notices_on = status_on, notices_on
+        one.log = type('Log', (), {'state': {}})()
+        one.settings = type('Settings', (), {'icons': 'emoji'})()
+        one.live = lambda: {}
+        one.flashed, one.note, one.noted, one.started = None, '', 0, 1000
+        one.status_data = StatusLine.DATA
+        return one, written
+
+    def test_rows_status_line_over_the_bar_notice_under_it(self):
+        one, written = self.fake(True, True)
+        self.assertEqual((one.footer(), one.agy_rows(), one.bar_row()), (3, 27, 29))
+        one.flash(None, 'speedy: algo pasó')
+        text = ''.join(written)
+        self.assertIn('\x1b[29;1H', text)
+        self.assertIn('\x1b[28;1H', text)
+        status_row = text[text.index('\x1b[28;1H'):]
+        self.assertIn('agy:v1.5.27', re.sub('\x1b\\[[0-9;]*m', '', status_row))
+        notice = text[text.index('\x1b[30;1H'):]
+        self.assertIn('speedy: algo pasó', notice)
+        # Centered: as many cells before it as after.
+        column = int(re.search('\x1b\\[(\\d+)G', notice).group(1))
+        self.assertLessEqual(abs((column - 1) - (120 - (column - 1) - host.cells('speedy: algo pasó'))), 1)
+
+    def test_notices_off_tell_nothing_and_the_bar_ends_the_window(self):
+        one, written = self.fake(False, False)
+        self.assertEqual((one.footer(), one.bar_row()), (1, 30))
+        one.flash('copy', 'speedy: algo pasó')
+        self.assertNotIn('algo pasó', ''.join(written))
+        self.assertEqual(one.flashed, 'copy')
+
+    def test_settings_switch_notices_and_status_line(self):
+        folder = tempfile.mkdtemp()
+        try:
+            one, _ = self.fake(True, True)
+            one.settings = host.speedy.Settings(folder)
+            laid, shown = [], []
+            one.relayout = lambda: laid.append(one.footer())
+            one.show_menu = lambda key=None: shown.append(key)
+            one.switch_notices()
+            one.switch_status()
+            self.assertEqual(laid, [2, 1])
+            self.assertEqual((host.speedy.Settings(folder).notices, host.speedy.Settings(folder).status), (False, False))
+            one.settings_tab = 'bar'
+            labels = [''.join(part[0] for part in row.parts) for row in one.settings_rows(96)]
+            self.assertTrue(any('○ apagados' in label and ' Encender ' in label for label in labels))
+            self.assertTrue(any('○ oculta' in label and ' Mostrar ' in label for label in labels))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_colors_step_and_keep_yellow_under_red(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'levels.json')
+        with open(path, 'w', encoding='utf-8') as file:
+            json.dump({'contextYellow': 40, 'contextRed': 45, 'version': 'v1'}, file)
+        one, _ = self.fake(True, True)
+        notes = []
+        one.say = notes.append
+        one.refresh = lambda: None
+        one.show_menu = lambda key=None: None
+        saved = host.Host.__dict__['levels_path']
+        host.Host.levels_path = staticmethod(lambda: path)
+        try:
+            one.step_level('contextRed', 5)
+            one.step_level('contextYellow', 5)
+            one.step_level('contextYellow', 5)
+        finally:
+            host.Host.levels_path = saved
+        with open(path, encoding='utf-8') as file:
+            found = json.load(file)
+        self.assertEqual((found['contextYellow'], found['contextRed'], found['version']), (45, 50, 'v1'))
+        self.assertEqual(notes, ['el amarillo va antes que el rojo'])
+        shutil.rmtree(folder, ignore_errors=True)
+
+    def test_agy_hands_the_json_to_the_host_and_prints_nothing(self):
+        import subprocess
+        folder = tempfile.mkdtemp()
+        try:
+            target = os.path.join(folder, 'status.json')
+            settings = json.loads(host.agy_settings(1765000000, target))
+            self.assertTrue(settings['statusLine']['command'].endswith(' 1765000000 ' + host.short_path(target)))
+            out = subprocess.run([sys.executable, os.path.join(os.path.dirname(host.__file__), 'status.py'), '1', target],
+                                 input=json.dumps(StatusLine.DATA).encode(), capture_output=True, timeout=30)
+            self.assertEqual(out.stdout, b'')
+            with open(target, encoding='utf-8') as file:
+                self.assertEqual(json.load(file)['version'], '1.5.27')
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class Attached(unittest.TestCase):
+    def test_agys_count_followed_with_the_files_pasted_then_the_last_copied(self):
+        one = object.__new__(host.Host)
+        counts = iter([(1, 5, 5, 20), (2, 5, 5, 20), (2, 5, 5, 20), None])
+        one.mirror = type('Copy', (), {'attached': lambda self: next(counts)})()
+        one.attached, one.attaching, notes = [], ['C:/x/captura_1.png'], []
+        one.say = notes.append
+        one.newest_image = lambda: 'C:/clip/images/7.png'
+        one.image_name = lambda path: os.path.basename(path)
+        one.follow_attached()
+        one.follow_attached()
+        one.follow_attached()
+        self.assertEqual(one.attached, ['C:/x/captura_1.png', 'C:/clip/images/7.png'])
+        self.assertEqual(notes[0], 'adjunté la imagen 1: captura_1.png · un clic en «media attached» las muestra')
+        # Sent: agy's line is gone, and the list with it.
+        one.follow_attached()
+        self.assertEqual(one.attached, [])
+
+    def test_agys_line_read_from_the_screen(self):
+        mirror = host.Mirror(10, 60)
+        mirror.feed('\x1b[4;3H\u25b8 2 media attached  (ctrl+o to expand)')
+        self.assertEqual(mirror.attached(), (2, 4, 5, 20))
+        self.assertIsNone(host.Mirror(10, 60).attached())
+
+    def test_a_click_on_agys_line_opens_the_list(self):
+        one = object.__new__(host.Host)
+        one.rows, one.cols, one.menu, one.explorer, one.attached = 30, 120, None, None, ['a.png']
+        one.mirror = type('Copy', (), {'attached': lambda self: (1, 25, 5, 20)})()
+        opened = []
+        one.open_menu = opened.append
+        one.filter = type('Filter', (), {'wants_mouse': lambda self: True})()
+        one.send = lambda text: opened.append('agy')
+        one.mouse(0, 10, 25, True, 'press')
+        time.sleep(0.2)
+        self.assertEqual(opened, ['attached'])
+        one.mouse(0, 10, 25, False, 'release')
+        self.assertEqual(opened, ['attached'])
 
 
 class StatusLine(unittest.TestCase):
