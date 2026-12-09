@@ -641,6 +641,20 @@ def goodbye(command):
         hex_color(GRAY), hex_color('#ffd43b'), command)
 
 
+def moves_merged(events):
+    """What the window sent, with a run of pointer moves cut to its last: a pointer swept over the explorer
+    sends one a cell, and drawing each after the pointer has gone on left the fill lagging behind it."""
+    events = list(events)
+    out = []
+    for index, (kind, value) in enumerate(events):
+        if kind == 'mouse' and value[0] & 32 and index + 1 < len(events):
+            following = events[index + 1]
+            if following[0] == 'mouse' and following[1][0] & 32 and following[1][0] & 3 == value[0] & 3:
+                continue
+        out.append((kind, value))
+    return out
+
+
 def hit(placed, column):
     for one in placed:
         if one.start <= column < one.start + one.width:
@@ -1305,7 +1319,7 @@ class Host:
             if not text:
                 continue
             debug('window', text)
-            for kind, value in self.splitter.feed(text):
+            for kind, value in moves_merged(self.splitter.feed(text)):
                 if kind == 'keys':
                     if self.menu is not None:
                         self.menu_keys(value)

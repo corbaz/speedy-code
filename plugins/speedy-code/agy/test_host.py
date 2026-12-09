@@ -1100,6 +1100,12 @@ class Resume(unittest.TestCase):
         self.assertEqual(sent[-1], '\x1b[26;3R')
         self.assertTrue(host.RAW_SIGNS.search('\x1b[>4m\x1b[?1049h\x1b[?5W'))
 
+    def test_a_run_of_pointer_moves_is_cut_to_its_last(self):
+        move = lambda x: ('mouse', (35, x, 5, True, ''))  # noqa: E731
+        press = ('mouse', (0, 9, 5, True, ''))
+        self.assertEqual(host.moves_merged([move(1), move(2), move(3), ('keys', 'a'), move(4), press, move(5)]),
+                         [move(3), ('keys', 'a'), move(4), press, move(5)])
+
     def test_answers_kept_go_in_the_order_agy_asked(self):
         kept = ('\x1b[?61;4c\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?2026;2$y\x1b[?2027;3$y\x1b[?5u')
         self.assertEqual(host.in_asked_order(kept), '\x1b[?61;4c\x1b[?2026;2$y\x1b[?2027;3$y'

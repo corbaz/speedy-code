@@ -745,6 +745,25 @@ class ExplorerTest(unittest.TestCase):
         self.assertTrue(self.ex.pointer(LEFT + piece['at'] + 1, 2))
         self.assertIn('\x1b[0;4;38;2;116;192;252mproj', self.ex.draw(LEFT, HEIGHT, WIDTH))
 
+    def test_the_rows_are_made_again_only_when_what_they_show_changed(self):
+        rows = self.ex.rows()
+        self.assertIs(self.ex.rows(), rows)
+        self.ex.pointer(LEFT + 12, 8)
+        self.assertIs(self.ex.rows(), rows)
+        # A folder read again, a folder opened: new rows.
+        self.ex.forget(self.path('proj'))
+        changed = self.ex.rows()
+        self.assertIsNot(changed, rows)
+        self.ex.expanded.add(explorer.key_of(self.path('proj', 'sub')))
+        self.assertIn('a.txt', [row['name'] for row in self.ex.rows()])
+
+    def test_widths_of_plain_and_wide_text(self):
+        self.assertEqual(explorer.cells('readme.md'), 9)
+        self.assertEqual(explorer.clip('readme.md', 4), ('read', 4))
+        self.assertEqual(explorer.cells('ℹ\ufe0f a'), 4)
+        self.assertEqual(explorer.clip('📂 docs', 3), ('📂 ', 3))
+        self.assertEqual(explorer.clip('a📂b', 2), ('a', 1))
+
     def test_a_header_control_under_the_pointer_is_named_on_the_path_row(self):
         collapse = next(one for one in self.ex.tabs(WIDTH) if one[2] == 'collapse')
         self.assertTrue(self.ex.pointer(LEFT + collapse[0] + 1, 1))

@@ -76,6 +76,23 @@ DISK_SAID = 'un disco no se copia, no se renombra ni se borra'
 FILE_NAME_BAD = re.compile(r'[\\/:*?"<>|]')
 
 
+class Listings(dict):
+    """The folders read, by key: `version` counts its changes, so the rows made from them are made again."""
+    version = 0
+
+    def __setitem__(self, key, value):
+        self.version += 1
+        super().__setitem__(key, value)
+
+    def pop(self, *args):
+        self.version += 1
+        return super().pop(*args)
+
+    def clear(self):
+        self.version += 1
+        super().clear()
+
+
 def panel_width(cols):
     """How many columns the host gives the panel."""
     return max(44, cols * 30 // 100)
@@ -92,6 +109,8 @@ def cell(sign):
 
 def cells(text):
     """How many cells a terminal gives `text`: a wide sign or an emoji two, a joiner or a selector none."""
+    if text.isascii():
+        return len(text)
     total = 0
     for index, sign in enumerate(text):
         code = ord(sign)
@@ -107,9 +126,14 @@ def cells(text):
 
 def clip(text, room):
     """The start of `text` that fits `room` cells, and the cells it takes."""
+    if text.isascii():
+        shown = text[:max(0, room)]
+        return shown, len(shown)
     used = 0
     for index in range(len(text)):
-        step = cells(text[:index + 1]) - used
+        # What this sign adds: a selector's width hangs on the sign before it only.
+        before = text[max(0, index - 1):index]
+        step = cells(before + text[index]) - cells(before)
         if used + step > room:
             return text[:index], used
         used += step
@@ -645,7 +669,8 @@ class Explorer:
         if self.drive not in self.drives:
             self.drives.append(self.drive)
         self.expanded = set()
-        self.cache = {}
+        self.cache = Listings()
+        self.rows_kept = (None, [])
         self.loading = set()
         # The row selected (the path's row shows it), the path found by the field, the file the viewer shows.
         self.selected = None
@@ -783,9 +808,22 @@ class Explorer:
         self.changed()
 
     def rows(self):
-        if self.filter is None:
-            return self.tree_rows()
-        return self.filter_rows()
+        """The rows of the tree, made again only when what they are made of changed: the pointer, the panel's
+        drawing after each of agy's outputs and a press all ask for them, and a filter's tree of thousands of
+        paths takes a fifth of a second to make."""
+        flt = self.filter
+        if flt is None:
+            made_of = (None, self.drive, self.cwd, frozenset(self.expanded), self.found, self.cache.version)
+        else:
+            with self.lock:
+                made_of = (id(flt), self.drive, self.cwd, flt['pattern'], len(flt['paths']), flt['done'],
+                           flt['paused'], flt['cut'], frozenset(flt['closed']), frozenset(flt['opened']),
+                           self.cache.version)
+        kept, rows = self.rows_kept
+        if kept != made_of:
+            rows = self.tree_rows() if flt is None else self.filter_rows()
+            self.rows_kept = (made_of, rows)
+        return rows
 
     def tree_rows(self):
         """The tree of the disk shown, flat: the disk, then what each open folder holds under it."""
@@ -1587,7 +1625,7 @@ class Explorer:
         self.thread.start()
 
     def read_search(self, generation, process, flt):
-        last = 0.0
+        last, every = 0.0, CHANGED_EVERY
         for line in speedy.lines_of(process):
             try:
                 said = json.loads(line)
@@ -1602,14 +1640,25 @@ class Explorer:
                 flt['seen'] = max(flt['seen'], said.get('seen', 0) if isinstance(said.get('seen'), int) else 0)
                 if said.get('done'):
                     flt['done'], flt['cut'] = True, bool(said.get('cut'))
-            if said.get('done') or time.monotonic() - last >= CHANGED_EVERY:
+            if said.get('done') or time.monotonic() - last >= every:
+                every = self.rows_ready(generation)
                 last = time.monotonic()
                 self.changed()
         with self.lock:
             if generation != self.generation:
                 return
             flt['done'] = True
+        self.rows_ready(generation)
         self.changed()
+
+    def rows_ready(self, generation):
+        """The filter's rows made here, in the search's thread, before the panel is drawn with them (the host
+        draws holding its lock, and keys and the pointer wait on it); how long to wait before the next: thrice
+        what making them took, so a search of thousands leaves the pointer and ‖ their time."""
+        start = time.monotonic()
+        if generation == self.generation:
+            self.rows()
+        return max(CHANGED_EVERY, 3 * (time.monotonic() - start))
 
     def pause(self):
         """‖ beside the filter's ×: the search waits where it is, and the tree keeps what was found; pressed
