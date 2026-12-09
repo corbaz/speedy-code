@@ -83,6 +83,8 @@ ALT_SCREENS = {'47', '1047', '1049'}
 # them: synchronized output can be set and reset (2), grapheme clusters are always on (3). Passed on, the
 # answers came back one read apart, and agy, done waiting after the first, took the second for typed keys.
 ANSWERED_MODES = {'2026': 2, '2027': 3}
+# Seconds the host waits before giving agy those answers.
+ANSWER_DELAY = 0.12
 MODE_QUERY = re.compile(r'\x1b\[\?(\d+)\$p')
 
 
@@ -916,7 +918,8 @@ def tie_children():
     job = kernel32.CreateJobObjectW(None, None)
     limits = Extended()
     # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: the job's last handle, the host's, closes as the host ends.
-    limits.BasicLimitInformation.LimitFlags = 0x2000
+    # JOB_OBJECT_LIMIT_BREAKAWAY_OK: only what asks to leave it (retype.py, which outlives the host) may.
+    limits.BasicLimitInformation.LimitFlags = 0x2000 | 0x0800
     # 9: JobObjectExtendedLimitInformation.
     if not (job and kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
             and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
@@ -1231,7 +1234,9 @@ class Host:
                 # agy's clearing of a line or of the screen takes the panel's columns too: it is drawn again.
                 self.console.write(self.panel())
             if self.filter.answers:
-                self.send(''.join(self.filter.answers))
+                # A moment later, as a terminal answers: agy asks as it starts and turns its keys raw right
+                # after; an answer there first was read as typed (`26;2$y` in the prompt).
+                threading.Timer(ANSWER_DELAY, self.send, args=(''.join(self.filter.answers),)).start()
                 self.filter.answers = []
             # After the window has it: the copy is only read when a button is pressed.
             self.mirror.feed(out)
@@ -1407,7 +1412,6 @@ class Host:
                 still += 1
                 if still >= 3:
                     self.paste(kept)
-                    self.say('volví a poner tu texto en el prompt')
                     return
                 continue
             still = 0
@@ -2559,10 +2563,37 @@ class Host:
         finally:
             self.closing.set()
             self.release()
+            # The window as clean as the shell left it: agy's last screen cleared, and its scrollback.
             self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
-                               '\x1b[%d;1H\x1b[2K' % self.rows)
+                               '\x1b[2J\x1b[3J\x1b[H')
             self.console.restore()
+            self.leave_resume()
         return 0
+
+    def resume_command(self):
+        """What runs this conversation again with the bar: speedy-agy.cmd by its whole path (it is on no PATH),
+        `--conversation <id>`; '' with none."""
+        conversation = self.conversation or self.log.state.get('conversation')
+        if not conversation:
+            return ''
+        launcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'speedy-agy.cmd')
+        # A path with a space: quoted, and run with & (what PowerShell needs; cmd takes it as well with "").
+        launcher = '& "%s"' % launcher if ' ' in launcher else launcher
+        return '%s --conversation %s' % (launcher, conversation)
+
+    def leave_resume(self):
+        """The command that comes back to this conversation, typed at the shell's prompt once the host ended
+        (retype.py waits for it), for Enter to run it."""
+        command = self.resume_command()
+        if not command:
+            return
+        import subprocess
+        try:
+            # CREATE_BREAKAWAY_FROM_JOB: it outlives the host's job; the same console, to type in it.
+            subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retype.py'),
+                              str(os.getpid()), command], creationflags=0x01000000, close_fds=True)
+        except OSError as error:
+            debug('retype', repr(error))
 
     def release(self):
         """Ends what the host started (the voice, the popups, the clipboard's watcher) and removes agy's log:

@@ -462,7 +462,8 @@ class Guards(unittest.TestCase):
         # agy's panel up (no prompt), then the prompt back empty: the text goes back.
         one.put_back('mi texto', '/config', seconds=5, pause=0)
         self.assertEqual(one.sent[-1], ('paste', 'mi texto'))
-        self.assertEqual(one.notes, ['volví a poner tu texto en el prompt'])
+        # Put back without a word: the text in its place says it.
+        self.assertEqual(one.notes, [])
 
     def test_text_kept_through_a_restart_goes_to_the_agy_that_starts(self):
         one = self.fake()
@@ -892,6 +893,38 @@ class Reports(unittest.TestCase):
         self.assertEqual((sent, closed), (['\x1b[26;3R', '\x1b[?1;2c'], []))
         one.menu_keys('a')
         self.assertEqual((sent[-1], closed), ('a', [1]))
+
+
+class Resume(unittest.TestCase):
+    def test_the_command_back_to_the_conversation_is_left_at_the_shell(self):
+        import subprocess
+        one = object.__new__(host.Host)
+        one.conversation = None
+        one.log = type('Log', (), {'state': {'conversation': '6e1e864d-966f-413b-9eba-bf975d1f3321'}})()
+        launcher = os.path.join(os.path.dirname(os.path.abspath(host.__file__)), 'speedy-agy.cmd')
+        self.assertEqual(one.resume_command(), launcher + ' --conversation 6e1e864d-966f-413b-9eba-bf975d1f3321')
+        started = []
+        saved = subprocess.Popen
+        subprocess.Popen = lambda argv, **options: started.append((argv, options))
+        try:
+            one.leave_resume()
+            one.log.state = {}
+            one.leave_resume()
+        finally:
+            subprocess.Popen = saved
+        self.assertEqual(len(started), 1)
+        argv, options = started[0]
+        self.assertTrue(argv[1].endswith('retype.py'))
+        self.assertEqual(argv[2:], [str(os.getpid()), launcher + ' --conversation 6e1e864d-966f-413b-9eba-bf975d1f3321'])
+        self.assertEqual(options['creationflags'], 0x01000000)
+
+    def test_retype_makes_a_key_down_and_up_for_each_sign(self):
+        sys.path.insert(0, os.path.dirname(host.__file__))
+        import retype
+        made = retype.records('aB')
+        self.assertEqual([(one.Event.KeyEvent.bKeyDown, one.Event.KeyEvent.UnicodeChar) for one in made],
+                         [(True, 'a'), (False, 'a'), (True, 'B'), (False, 'B')])
+        self.assertEqual(made[2].Event.KeyEvent.wVirtualKeyCode, ord('B'))
 
 
 class HeldAnswers(unittest.TestCase):
