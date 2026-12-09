@@ -19,10 +19,12 @@ LOCAL = os.environ.get('SPEEDY_AGY_DATA') or os.path.join(
 CLIPBOARD_DIR = os.path.join(LOCAL, 'clipboard')
 AUDIO_DIR = os.path.join(LOCAL, 'audio')
 SHOTS_DIR = os.path.join(LOCAL, 'shots')
-# Where a narration's pause word is left for speak.ps1 and play.ps1 (register.tsx: CONTROL_DIR).
+# Where a narration's pause word is left for speak.ps1 and the player popup (register.tsx: CONTROL_DIR).
 CONTROL_DIR = os.path.join(os.path.expanduser('~'), '.claude', 'speedy-code')
 CLAUDE_STORE = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'store')
 # The conversations agy keeps: each one's steps, as agy writes them, in its transcript.
+# The host's own state: its settings and agy's log.
+AGY_STATE = os.path.join(LOCAL, 'agy')
 AGY_BRAIN = os.path.join(os.path.expanduser('~'), '.gemini', 'antigravity-cli', 'brain')
 
 APP_NAME = 'Antigravity'
@@ -139,10 +141,10 @@ def claude_settings():
 
 
 def voice_now():
-    """The language narrated in and its voice, as Claude Code's voice menu left them."""
-    picks = claude_settings().get('picks') or DEFAULT_PICKS
+    """The language narrated in and its voice: as picked in agy's voice menu, else as Claude Code's left them."""
+    picks = Settings(AGY_STATE).picks
     lang = picks.get('active') or DEFAULT_LANG
-    return lang, picks.get(lang) or DEFAULT_PICKS[DEFAULT_LANG]
+    return lang, picks.get(lang) or DEFAULT_PICKS.get(lang) or DEFAULT_PICKS[DEFAULT_LANG]
 
 
 class Settings:
@@ -179,6 +181,20 @@ class Settings:
     @mic.setter
     def mic(self, value):
         self.write('mic', value)
+
+    @property
+    def picks(self):
+        """The voice of each language and the one narrated in (`active`): as Claude Code's speedy picked them
+        until one is picked here."""
+        own = self.read().get('picks')
+        if isinstance(own, dict) and own:
+            return own
+        found = claude_settings().get('picks')
+        return found if isinstance(found, dict) and found else dict(DEFAULT_PICKS)
+
+    @picks.setter
+    def picks(self, value):
+        self.write('picks', value)
 
     def write(self, key, value):
         found = self.read()
@@ -474,13 +490,17 @@ class Answers:
 
 
 class Narrator:
-    """The voice: reads a text (speak.ps1) or plays a narration kept (play.ps1), and pauses and goes on by the
-    word left in its control file. `state` is idle, thinking (the text being made and its audio), playing or
-    paused; `source` what it reads: 'answer', a 📎 row's name ('clipboard', 'summary') or a kept file's path."""
+    """The voice, as Claude Code's speedy plays it on Windows: speak.ps1 makes the narration (kept in the 📎
+    history) and view_file.ps1 plays it in its player popup, whose bar pauses, seeks and sets the speed; a
+    narration kept plays there too. It pauses and goes on by the word left in its control file, and follows
+    the popup's own button. `state` is idle, thinking (the text being made and its audio), playing or paused
+    (its end too, the popup still up); `source` what it reads: 'answer', a 📎 row's name ('clipboard',
+    'summary') or a kept file's path. `sign` gives what the popup signs its bottom line with."""
 
-    def __init__(self, changed, said):
+    def __init__(self, changed, said, sign=dict):
         self.changed = changed
         self.said = said
+        self.sign = sign
         self.lock = threading.Lock()
         self.state, self.source = 'idle', ''
         self.process = None
@@ -502,7 +522,7 @@ class Narrator:
         return True
 
     def start(self):
-        """A new narration's number: one started after it ends it."""
+        """A new narration's number: one started after it ends it (and closes its popup)."""
         with self.lock:
             self.serial += 1
             process, self.process = self.process, None
@@ -511,15 +531,25 @@ class Narrator:
 
     def stop(self):
         self.start()
+        self.forget_control()
         self.set('idle', '')
 
     def new_control(self):
+        self.forget_control()
         os.makedirs(CONTROL_DIR, exist_ok=True)
-        path = os.path.join(CONTROL_DIR, 'control-%s.txt' % uuid.uuid4())
+        path = os.path.join(CONTROL_DIR, 'popup-%s.txt' % uuid.uuid4())
         with open(path, 'w', encoding='utf-8') as file:
             file.write('play')
         self.control = path
         return path
+
+    def forget_control(self):
+        """The control file of the narration before, gone: each narration leaves its own."""
+        if self.control:
+            try:
+                os.remove(self.control)
+            except OSError:
+                pass
 
     def word(self, word):
         try:
@@ -557,46 +587,270 @@ class Narrator:
         os.makedirs(AUDIO_DIR, exist_ok=True)
         save_as = os.path.join(AUDIO_DIR, history_name(spoken, datetime.datetime.now()))
         env = {'NARRATOR_TEXT': spoken, 'NARRATOR_VOICE': voice, 'NARRATOR_SPEED': str(SPEED),
-               'NARRATOR_CONTROL': self.new_control(), 'NARRATOR_PYTHON': python(), 'NARRATOR_SAVE_AS': save_as}
-        self._play(script('speak.ps1'), env, serial, voice_line=True)
-        if os.path.exists(save_as):
-            self.kept = {key: save_as}
-
-    def play_clip(self, path, source=None):
-        """Plays a narration kept, from its start."""
-        serial = self.start()
-        self.set('playing', path if source is None else source)
-        env = {'SPEEDY_CLIP': path, 'SPEEDY_CONTROL': self.new_control()}
-        threading.Thread(target=self._play, args=(script('play.ps1'), env, serial, False), daemon=True).start()
-
-    def _play(self, argv, env, serial, voice_line):
-        try:
-            process = spawn(argv, env)
-        except OSError as error:
-            self.said('no pude leer: %s' % error)
-            self.set('idle', '', serial)
+               'NARRATOR_CONTROL': self.new_control(), 'NARRATOR_PYTHON': python(), 'NARRATOR_SAVE_AS': save_as,
+               'NARRATOR_ONLY_MAKE': '1'}
+        if not self._make(env, serial):
             return
-        with self.lock:
-            if serial != self.serial:
-                kill(process)
-                return
-            self.process = process
+        self.kept = {key: save_as}
+        self._view(save_as, serial)
+
+    def _make(self, env, serial):
+        """speak.ps1 making the narration's file whole; whether it did, for this narration still."""
+        process = self._spawn(script('speak.ps1'), env, serial)
+        if process is None:
+            return False
+        made = False
         for line in lines_of(process):
-            if voice_line and line.startswith('voice '):
-                self.set('playing', serial=serial)
+            if line.strip() == 'made':
+                made = True
             elif line.startswith('error'):
                 self.said('no pude leer: %s' % line[len('error'):].strip())
+        process.wait()
+        if made and os.path.exists(env['NARRATOR_SAVE_AS']) and serial == self.serial:
+            return True
+        self.set('idle', '', serial)
+        return False
+
+    def play_clip(self, path, source=None):
+        """Plays a narration kept, from its start, in the player popup."""
+        serial = self.start()
+        self.set('playing', path if source is None else source)
+        threading.Thread(target=self._view, args=(path, serial), daemon=True).start()
+
+    def _view(self, path, serial):
+        """The player popup playing `path`, followed until it is closed: its play, pause and end."""
+        env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path, SPEEDY_CONTROL=self.new_control(),
+                   SPEEDY_PYTHON=python(), SPEEDY_VOICE=voice_now()[1], SPEEDY_SPEED=str(SPEED))
+        process = self._spawn(script('view_file.ps1'), env, serial)
+        if process is None:
+            return
+        for line in lines_of(process):
+            said = line.strip()
+            if said in ('shown', 'media playing'):
+                if said != 'shown':
+                    self.word('play')
+                self.set('playing', serial=serial)
+            elif said in ('media paused', 'media ended'):
+                self.word('pause')
+                self.set('paused', serial=serial)
         process.wait()
         with self.lock:
             if self.process is process:
                 self.process = None
         self.set('idle', '', serial)
 
+    def _spawn(self, argv, env, serial):
+        """A script of this narration's, kept as the one `start` ends; None when it could not start or another
+        narration came meanwhile."""
+        try:
+            process = spawn(argv, env)
+        except OSError as error:
+            self.said('no pude leer: %s' % error)
+            self.set('idle', '', serial)
+            return None
+        with self.lock:
+            if serial != self.serial:
+                kill(process)
+                return None
+            self.process = process
+        return process
+
     def kept_for(self, text):
         """The file the narration of `text` was kept in, when it is still there."""
         lang, _ = voice_now()
         path = self.kept.get((text, lang, 'answer'), '')
         return path if path and os.path.exists(path) else ''
+
+
+# ---- The voice menu -----------------------------------------------------------------------------------
+
+# The languages the narrator speaks, as Claude Code's voice menu offers them (register.tsx: LANGUAGES): code,
+# name and color.
+VOICE_LANGUAGES = [('es', 'Español', '#ff6b6b'), ('en', 'Inglés', '#4dabf7'), ('fr', 'Francés', '#748ffc'),
+                   ('it', 'Italiano', '#f06595'), ('pt', 'Portugués', '#51cf66'), ('ru', 'Ruso', '#da77f2'),
+                   ('zh', 'Chino', '#ffa94d'), ('ar', 'Árabe', '#20c997'), ('hi', 'Hindi', '#ff922b'),
+                   ('bn', 'Bengalí', '#94d82d'), ('ur', 'Urdu', '#38d9a9')]
+# The countries edge-tts has voices of, in those languages, named as Claude Code's menu names them (Intl's
+# Spanish names, a few shortened: register.tsx SHORT_COUNTRIES).
+COUNTRIES = {
+    'AE': 'Emiratos', 'AR': 'Argentina', 'AU': 'Australia', 'BD': 'Bangladés', 'BE': 'Bélgica', 'BH': 'Baréin',
+    'BO': 'Bolivia', 'BR': 'Brasil', 'CA': 'Canadá', 'CH': 'Suiza', 'CL': 'Chile', 'CN': 'China',
+    'CO': 'Colombia', 'CR': 'Costa Rica', 'CU': 'Cuba', 'DO': 'R. Dominicana', 'DZ': 'Argelia', 'EC': 'Ecuador',
+    'EG': 'Egipto', 'ES': 'España', 'FR': 'Francia', 'GB': 'Reino Unido', 'GQ': 'Guinea Ecuat.', 'GT': 'Guatemala',
+    'HK': 'Hong Kong', 'HN': 'Honduras', 'IE': 'Irlanda', 'IN': 'India', 'IQ': 'Irak', 'IT': 'Italia',
+    'JO': 'Jordania', 'KE': 'Kenia', 'KW': 'Kuwait', 'LB': 'Líbano', 'LY': 'Libia', 'MA': 'Marruecos',
+    'MX': 'México', 'NG': 'Nigeria', 'NI': 'Nicaragua', 'NZ': 'Nueva Zelanda', 'OM': 'Omán', 'PA': 'Panamá',
+    'PE': 'Perú', 'PH': 'Filipinas', 'PK': 'Pakistán', 'PR': 'Puerto Rico', 'PT': 'Portugal', 'PY': 'Paraguay',
+    'QA': 'Catar', 'RU': 'Rusia', 'SA': 'Arabia Saudí', 'SG': 'Singapur', 'SV': 'El Salvador', 'SY': 'Siria',
+    'TN': 'Túnez', 'TW': 'Taiwán', 'TZ': 'Tanzania', 'US': 'EE. UU.', 'UY': 'Uruguay', 'VE': 'Venezuela',
+    'YE': 'Yemen', 'ZA': 'Sudáfrica'}
+# What a voice says from its ▶, in its language, as the narrator it will be (register.tsx: VOICE_SAMPLES).
+VOICE_SAMPLES = {
+    'es': ('Hola, soy la voz de {} y seré tu narradora.', 'Hola, soy la voz de {} y seré tu narrador.'),
+    'en': ("Hello, I'm the voice of {}, and I'll be your narrator.", "Hello, I'm the voice of {}, and I'll be your narrator."),
+    'fr': ('Bonjour, je suis la voix de {} et je serai ta narratrice.', 'Bonjour, je suis la voix de {} et je serai ton narrateur.'),
+    'it': ('Ciao, sono la voce di {} e sarò la tua narratrice.', 'Ciao, sono la voce di {} e sarò il tuo narratore.'),
+    'pt': ('Olá, eu sou a voz de {} e serei a sua narradora.', 'Olá, eu sou a voz de {} e serei o seu narrador.'),
+    'ru': ('Привет, я голос {}, и я буду твоей рассказчицей.', 'Привет, я голос {}, и я буду твоим рассказчиком.'),
+    'zh': ('你好，我是{}的声音，我将是你的旁白。', '你好，我是{}的声音，我将是你的旁白。'),
+    'ar': ('مرحبا، أنا صوت {} وسأكون راويتك.', 'مرحبا، أنا صوت {} وسأكون راويك.'),
+    'hi': ('नमस्ते, मैं {} की आवाज़ हूँ और मैं आपकी कथावाचिका बनूँगी।', 'नमस्ते, मैं {} की आवाज़ हूँ और मैं आपका कथावाचक बनूँगा।'),
+    'bn': ('নমস্কার, আমি {}-এর কণ্ঠ, আর আমি হব তোমার কথক।', 'নমস্কার, আমি {}-এর কণ্ঠ, আর আমি হব তোমার কথক।'),
+    'ur': ('ہیلو، میں {} کی آواز ہوں اور میں آپ کی راویہ بنوں گی۔', 'ہیلو، میں {} کی آواز ہوں اور میں آپ کا راوی بنوں گا۔'),
+}
+# Where each voice's sample is kept once made (register.tsx: VOICES_DIR).
+VOICES_DIR = os.path.join(LOCAL, 'voices')
+
+
+def voice_of(ident, gender):
+    """A voice of edge-tts as the menu shows it, from its id (`es-AR-ElenaNeural`): its language, name, tag
+    (✦ multi, ✦ expresiva), country and gender; None for one that is not a Neural voice of the menu's languages."""
+    parts = ident.split('-')
+    if len(parts) < 3 or not ident.endswith('Neural') or gender not in ('Female', 'Male'):
+        return None
+    if parts[0] not in dict((code, name) for code, name, _ in VOICE_LANGUAGES):
+        return None
+    name, tags = parts[-1][:-len('Neural')], []
+    if len(parts) > 3:
+        tags.append('-'.join(parts[2:-1]).capitalize())
+    for ending, tag in (('Multilingual', '✦ multi'), ('Expressive', '✦ expresiva')):
+        if name.endswith(ending):
+            name = name[:-len(ending)]
+            tags.append(tag)
+    return {'value': ident, 'lang': parts[0], 'name': name, 'tag': ' '.join(tags),
+            'country': COUNTRIES.get(parts[1], parts[1]), 'gender': gender}
+
+
+def voices_of(listing, picked=()):
+    """The voices of `edge_tts --list-voices`, by country then name; one per name, country and gender (the
+    multilingual `Andrew` and the plain one sound the same), the one picked kept, else the multilingual one."""
+    found = []
+    for line in listing.splitlines():
+        words = line.split()
+        voice = voice_of(words[0], words[1]) if len(words) >= 2 else None
+        if voice:
+            found.append(voice)
+    chosen = {}
+    for voice in found:
+        key = (voice['lang'], voice['name'], voice['country'], voice['gender'], 'expresiva' in voice['tag'])
+        had = chosen.get(key)
+        if had is None or had['value'] not in picked and (voice['value'] in picked or 'multi' in voice['tag']):
+            chosen[key] = voice
+    return sorted(chosen.values(), key=lambda voice: (voice['country'].lower(), voice['name'].lower()))
+
+
+def load_voices(picked=()):
+    """The voices edge-tts has, read from Microsoft by the mod's Python; [] when they could not be read."""
+    return voices_of(run([python(), '-m', 'edge_tts', '--list-voices'], timeout=60), picked)
+
+
+def voice_sample(voice):
+    female, male = VOICE_SAMPLES.get(voice['lang'], VOICE_SAMPLES['es'])
+    return (male if voice['gender'] == 'Male' else female).format(voice['name'])
+
+
+class Sampler:
+    """The ▶ of a voice in the menu: its sample, made once and kept (speak.ps1, as Claude Code's speedy says
+    it), said again from there; pressed while it sounds, it stops. `voice` is the one sounding ('' none)."""
+
+    def __init__(self, changed):
+        self.changed = changed
+        self.voice = ''
+        self.process = None
+        self.lock = threading.Lock()
+
+    def press(self, voice):
+        with self.lock:
+            sounding, process, self.process = self.voice, self.process, None
+            self.voice = '' if sounding == voice['value'] else voice['value']
+        kill(process)
+        self.changed()
+        if sounding != voice['value']:
+            threading.Thread(target=self._say, args=(voice,), daemon=True).start()
+
+    def _say(self, voice):
+        env = {'NARRATOR_TEXT': voice_sample(voice), 'NARRATOR_VOICE': voice['value'], 'NARRATOR_SPEED': str(SPEED),
+               'NARRATOR_PYTHON': python(), 'NARRATOR_KEEP_IN': VOICES_DIR}
+        try:
+            process = spawn(script('speak.ps1'), env)
+        except OSError:
+            process = None
+        with self.lock:
+            if self.voice != voice['value']:
+                kill(process)
+                return
+            self.process = process
+        if process is not None:
+            for _ in lines_of(process):
+                pass
+            process.wait()
+        with self.lock:
+            if self.process is process:
+                self.process, self.voice = None, ''
+        self.changed()
+
+    def stop(self):
+        with self.lock:
+            process, self.process, self.voice = self.process, None, ''
+        kill(process)
+
+
+# ---- The networks -------------------------------------------------------------------------------------
+
+# Each network, as Claude Code's Redes menu has it (register.tsx: SOCIALS): key, name, badge, color, link.
+SOCIALS = [
+    ('github', 'GitHub', 'GH', '#e6edf3', 'https://github.com/{u}'),
+    ('linkedin', 'LinkedIn', 'in', '#4dabf7', 'https://www.linkedin.com/in/{u}'),
+    ('x', 'X', 'X', '#e6edf3', 'https://x.com/{u}'),
+    ('youtube', 'YouTube', 'YT', '#ff4d4d', 'https://www.youtube.com/@{u}'),
+    ('instagram', 'Instagram', 'IG', '#f06595', 'https://www.instagram.com/{u}'),
+    ('tiktok', 'TikTok', 'TT', '#3bc9db', 'https://www.tiktok.com/@{u}'),
+    ('facebook', 'Facebook', 'FB', '#748ffc', 'https://www.facebook.com/{u}'),
+    ('twitch', 'Twitch', 'TW', '#9775fa', 'https://www.twitch.tv/{u}'),
+    ('threads', 'Threads', 'TH', '#e6edf3', 'https://www.threads.com/@{u}'),
+    ('reddit', 'Reddit', 'RD', '#ff8c42', 'https://www.reddit.com/user/{u}'),
+    ('gmail', 'Gmail', 'GM', '#fa5252', 'https://mail.google.com/mail/u/?authuser={u}@gmail.com'),
+    ('discord', 'Discord', 'DC', '#91a7ff', 'https://discord.com/users/{u}'),
+]
+SOCIAL_NAME = re.compile(r'[\w.-]{1,100}', re.A)
+
+
+def social_link(network, user):
+    """The link of an account; '' when its name is not one a link can carry (register.tsx: socialLink)."""
+    name = re.sub(r'@gmail\.com$', '', re.sub(r'^@', '', user.strip()), flags=re.I)
+    template = next((one[4] for one in SOCIALS if one[0] == network), '')
+    return template.replace('{u}', name) if template and SOCIAL_NAME.fullmatch(name) else ''
+
+
+def linked_accounts(users):
+    """The accounts kept in Claude Code's ⚙ → Redes Sociales that make a link, in the networks' order: a
+    second account of a network is kept as `github#2` and badged `GH2`. Each: badge, name, color, user, link."""
+    found = []
+    for network, name, badge, color, _ in SOCIALS:
+        more = sorted((key for key in users if key.startswith(network + '#')), key=lambda key: int(key.split('#')[1])
+                      if key.split('#')[1].isdigit() else 0)
+        for key in [network] + more:
+            user = str(users.get(key) or '')
+            link = social_link(network, user)
+            if link:
+                number = key.split('#')[1] if '#' in key else ''
+                found.append((badge + number, name, color, user.strip(), link))
+    return found
+
+
+def open_link(link):
+    """A link in the default browser (one social_link built: letters, digits, `.`, `-`, `_` alone)."""
+    run([powershell(), '-NoProfile', '-NonInteractive', '-Command', "Start-Process '%s'" % link], timeout=20)
+
+
+def folder_label(cwd, home=os.path.expanduser('~'), most=40):
+    """The folder as the bar shows it after ✕: under the home as `~`, cut from the left to `most` cells
+    (register.tsx: folderLabel)."""
+    plain = cwd.replace('/', '\\')
+    home = home.replace('/', '\\').rstrip('\\')
+    if home and (plain.lower() == home.lower() or plain.lower().startswith(home.lower() + '\\')):
+        plain = '~' + plain[len(home):]
+    return plain if len(plain) <= most else '…' + plain[len(plain) - most + 1:]
 
 
 # ---- Dictation ----------------------------------------------------------------------------------------

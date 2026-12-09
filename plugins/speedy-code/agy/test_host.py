@@ -2,6 +2,7 @@
 import json
 import re
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -111,15 +112,21 @@ class Bar(unittest.TestCase):
         self.assertLessEqual(max(one.start + one.width for one in placed), 60)
 
     def test_groups_are_dropped_by_name(self):
-        groups = host.buttons({})
+        live = {'socials': True, 'place': '~', 'branch': 'main'}
+        groups = host.buttons({}, 'emoji', live)
         # Each name dropped is a group's first button.
         self.assertTrue(set(host.DROP_ORDER) <= {host.group_key(group) for group in groups})
-        # A window one cell short of the whole bar loses 🔄 only.
+        # A window one cell short of the whole bar moves the voice only, to ⋯ (set before 🧹), as Claude Code's bar.
         whole = sum(1 if one == '|' else one.width for group in groups for one in group)
-        placed, _ = host.lay_out(host.buttons({}), whole)
-        keys = {one.key for one in placed}
-        self.assertNotIn('reload', keys)
-        self.assertTrue({'switch', 'polish', 'shot', 'send'} <= keys)
+        placed, _ = host.lay_out(host.buttons({}, 'emoji', live), whole)
+        keys = [one.key for one in placed]
+        self.assertNotIn('voice', keys)
+        self.assertTrue({'switch', 'polish', 'shot', 'send', 'reload'} <= set(keys))
+        more = placed[keys.index('more')]
+        self.assertEqual(keys[keys.index('more') + 1], 'closeall')
+        self.assertEqual([one.key for one in more.dropped], ['voice'])
+        # The whole bar fits: no ⋯.
+        self.assertNotIn('more', [one.key for one in host.lay_out(host.buttons({}, 'emoji', live), whole + 1)[0]])
 
     def test_model_effort_and_mode_from_state(self):
         state = {'model': {'display_name': 'Gemini 4 Neon (Medium)', 'effort': 'medium'}, 'cycle_mode': 'auto'}
@@ -524,7 +531,9 @@ class Guards(unittest.TestCase):
     def test_release_runs_once(self):
         one = self.fake()
         one.cleaned, one.copies, one.watcher, one.previews, one.pty = False, 'copies', 'watcher', ['preview'], None
+        one.viewer, one.explorer = 'viewer', type('Explorer', (), {'close': lambda self: stops.append(4)})()
         stops, killed = [], []
+        one.sampler = type('Sampler', (), {'stop': lambda self: stops.append(3)})()
         one.narrator = type('Voice', (), {'stop': lambda self: stops.append(1)})()
         one.dictation = type('Dictation', (), {'close': lambda self: stops.append(2)})()
         one.log = type('Log', (), {'path': os.path.join(tempfile.gettempdir(), 'no-such-agy-log')})()
@@ -535,7 +544,7 @@ class Guards(unittest.TestCase):
             one.release()
         finally:
             host.speedy.kill = saved
-        self.assertEqual((stops, killed), ([1, 2], ['copies', 'watcher', 'preview']))
+        self.assertEqual((stops, killed), ([1, 2, 3, 4], ['copies', 'watcher', 'viewer', 'preview']))
 
     @unittest.skipUnless(sys.platform == 'win32', 'a job of Windows')
     def test_what_the_host_started_ends_with_it(self):
@@ -650,6 +659,158 @@ class Dictation(unittest.TestCase):
         self.assertIn('🎙️ hola que', written[-1])
         one.heard_now(1, None)
         self.assertIn('fila de agy', written[-1])
+
+
+class Places(unittest.TestCase):
+    LIVE = {'socials': True, 'voice': ('es', 'es-AR-TomasNeural'), 'place': '~\\cli', 'branch': 'main'}
+
+    def test_redes_voice_closer_and_the_place_as_claude_codes_bar_has_them(self):
+        groups = host.buttons({}, 'emoji', self.LIVE)
+        keys = [one.key for group in groups for one in group if one != '|']
+        found = {one.key: one for group in groups for one in group if one != '|'}
+        self.assertEqual(keys[0], 'socials')
+        self.assertEqual((found['socials'].label, found['socials'].color), (' Redes ▾ ', '#f783ac'))
+        self.assertEqual((found['voice'].label, found['voice'].color, found['voice'].tip),
+                         (' 🗣  Tomas · ES ▾ ', '#ff6b6b', 'voz del narrador'))
+        self.assertEqual(keys[-4:], ['closeall', 'exit', 'place', 'branch'])
+        self.assertEqual((found['closeall'].label, found['closeall'].color, found['closeall'].tip),
+                         (' 🧹 ', '#ffa94d', 'cerrar ventanas'))
+        self.assertEqual((found['place'].label, found['place'].color), (' ~\\cli', '#5fd7ff'))
+        self.assertEqual((found['branch'].label, found['branch'].color), (' ⎇ main ', '#d787ff'))
+        # No accounts: no Redes; no branch: the folder ends the bar with a space.
+        bare = {one.key: one for group in host.buttons({}, 'emoji', dict(self.LIVE, socials=False, branch=''))
+                for one in group if one != '|'}
+        self.assertNotIn('socials', bare)
+        self.assertNotIn('branch', bare)
+        self.assertEqual(bare['place'].label, ' ~\\cli ')
+
+    def test_nerd_glyphs_for_the_voice_closer_and_branch(self):
+        found = {one.key: one.label for group in host.buttons({}, 'nerd', self.LIVE) for one in group if one != '|'}
+        self.assertTrue(found['voice'].startswith(' \uf075'))
+        self.assertTrue(found['closeall'].startswith(' \uede4'))
+        self.assertTrue(found['branch'].startswith(' \uf126'))
+
+
+class MoreMenus(unittest.TestCase):
+    def fake(self):
+        one = object.__new__(host.Host)
+        one.notes, one.acted, one.closed = [], [], []
+        one.say = one.notes.append
+        one.close_menu = lambda: one.closed.append(1)
+        one.act = one.acted.append
+        return one
+
+    def test_more_lists_what_did_not_fit_and_presses_it(self):
+        one = self.fake()
+        one.dropped = [host.Button('voice', ' 🗣  Tomas · ES ▾ ', '#ff6b6b', 'voz del narrador', True)]
+        rows = one.more_rows(80)
+        self.assertEqual([part[0] for part in rows[0].parts], [' 🗣  Tomas · ES ▾', '  voz del narrador'])
+        rows[0].action()
+        self.assertEqual((one.closed, one.acted), ([1], ['voice']))
+
+    def test_redes_rows_open_the_profile(self):
+        one = self.fake()
+        one.socials = host.speedy.linked_accounts({'github': 'corbaz', 'x': 'yo', 'reddit': 'r1'})
+        rows = one.social_rows(96)
+        menu = host.Menu('socials', 'Redes', '#f783ac', lambda width: rows)
+        menu.lay_out(28, 100)
+        opened = []
+        saved = host.speedy.open_link
+        host.speedy.open_link = opened.append
+        try:
+            where = menu.hit(menu.left + 3, menu.top + 1)
+            self.assertEqual(where[0], 'part')
+            where[1]()
+        finally:
+            host.speedy.open_link = saved
+        self.assertEqual(opened, ['https://github.com/corbaz'])
+        self.assertIn('GH', rows[0].parts[0][0])
+        one.socials = []
+        self.assertIn('Todavía no hay redes', one.social_rows(96)[0].parts[0][0])
+
+    def test_voice_menu_tabs_gender_and_pick(self):
+        one = self.fake()
+        folder = tempfile.mkdtemp()
+        try:
+            one.settings = host.speedy.Settings(folder)
+            one.settings.picks = {'es': 'es-AR-ElenaNeural', 'active': 'es'}
+            one.voice = ('es', 'es-AR-ElenaNeural')
+            one.voice_tab, one.voice_gender, one.voice_page = 'es', 'Female', 0
+            one.sampler = host.speedy.Sampler(lambda: None)
+            one.show_menu = lambda key=None: None
+            one.voices = host.speedy.voices_of('es-AR-ElenaNeural Female\nes-AR-TomasNeural Male\n'
+                                               'es-MX-DaliaNeural Female\nen-US-AvaNeural Female\n')
+            rows = one.voice_rows(96)
+            tabs = ''.join(part[0] for part in rows[0].parts)
+            self.assertIn(' Español ▶ ', tabs)
+            self.assertIn(' Inglés ', tabs)
+            switch = ''.join(part[0] for part in rows[1].parts if part[0].strip())
+            self.assertIn('♀\ufe0e Mujeres  2', switch)
+            self.assertIn('♂\ufe0e Hombres  1', switch)
+            cells_text = [part[0] for part in rows[3].parts]
+            self.assertTrue(cells_text[1].startswith(' ● Elena  Argentina'))
+            self.assertTrue(cells_text[3].startswith(' ♪ Dalia  México'))
+            # The name picks it: its language narrated in, kept in agy's settings.
+            rows[3].actions[3]()
+            self.assertEqual(one.settings.picks, {'es': 'es-MX-DaliaNeural', 'active': 'es'})
+            self.assertEqual(one.voice, ('es', 'es-MX-DaliaNeural'))
+            self.assertEqual(one.notes, ['el narrador ahora habla en Español, con Dalia · México'])
+            # Another tab shows its voices.
+            one.voice_view(tab='en')
+            self.assertIn(' ♪ Ava', one.voice_rows(96)[3].parts[1][0])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_closer_ends_every_popup_but_the_explorer(self):
+        one = self.fake()
+        stopped, killed = [], []
+        one.narrator = type('Voice', (), {'stop': lambda self: stopped.append('voice')})()
+        one.sampler = type('Sampler', (), {'stop': lambda self: stopped.append('sample')})()
+        one.copies, one.previews, one.viewer = 'copies', ['preview'], 'viewer'
+        one.explorer = 'explorer'
+        saved = host.speedy.kill
+        host.speedy.kill = killed.append
+        try:
+            one.close_all()
+        finally:
+            host.speedy.kill = saved
+        self.assertEqual((one.closed, stopped, killed), ([1], ['voice', 'sample'], ['copies', 'preview', 'viewer']))
+        self.assertEqual((one.copies, one.previews, one.viewer, one.explorer), (None, [], None, 'explorer'))
+
+
+class ExplorerPanel(unittest.TestCase):
+    def test_folder_opens_the_panel_at_the_right_and_agy_gets_the_rest(self):
+        folder = tempfile.mkdtemp()
+        try:
+            one = object.__new__(host.Host)
+            written, sizes = [], []
+            one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
+            one.pty = type('Pty', (), {'setwinsize': lambda self, rows, cols: sizes.append((rows, cols))})()
+            one.lock, one.menu, one.explorer, one.rows, one.cols = threading.Lock(), None, None, 30, 160
+            one.mirror = host.Mirror(29, 160)
+            one.redraw = lambda: None
+            one.close_menu = lambda: None
+            saved = os.getcwd()
+            os.chdir(folder)
+            try:
+                one.toggle_explorer()
+            finally:
+                os.chdir(saved)
+            width = host.explorer_module().panel_width(160)
+            self.assertEqual(sizes[-1], (29, 160 - width))
+            self.assertEqual(one.agy_cols(), 160 - width)
+            self.assertIn('\x1b[1;%dH' % (160 - width + 1), written[-1])
+            # A click on the panel's ✕ (its title row's last cells) closes it: agy as wide as the window again.
+            clicked = []
+            real = one.explorer.click
+            one.explorer.click = lambda x, y, button: clicked.append((x, y, button)) or real(x, y, button)
+            one.explorer_did = lambda action: action and action[0] == 'close' and one.close_explorer()
+            one.mouse(0, 158, 1, True, '')
+            self.assertEqual(clicked, [(158, 1, 0)])
+            self.assertIsNone(one.explorer)
+            self.assertEqual(sizes[-1], (29, 160))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 class StatusLine(unittest.TestCase):

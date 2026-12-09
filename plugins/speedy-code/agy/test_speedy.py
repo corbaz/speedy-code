@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -116,25 +117,45 @@ class Answers(unittest.TestCase):
 
 
 class Narrator(unittest.TestCase):
-    """The voice's states, with a script in place of speak.ps1 and play.ps1 that says what they say."""
+    """The voice's states, with a script in place of speak.ps1 (it makes the narration) and view_file.ps1 (the
+    player popup it plays in) that says what they say."""
+    FAKE = '''import os, sys, time
+name, length = sys.argv[1], float(sys.argv[2])
+if name == 'speak.ps1':
+    open(os.environ['NARRATOR_SAVE_AS'], 'w').write(os.environ['NARRATOR_ONLY_MAKE'])
+    print('made', flush=True)
+    sys.exit(0)
+with open(os.environ['SPEEDY_CONTROL'] + '.env', 'w', encoding='utf-8') as file:
+    file.write(os.environ['SPEEDY_FILE'] + '|' + os.environ['SPEEDY_APP'] + '|' + os.environ['SPEEDY_VOICE'])
+print('shown', flush=True)
+print('media playing', flush=True)
+if os.environ.get('FAKE_PAUSE'):
+    print('media paused', flush=True)
+time.sleep(length)
+print('media ended', flush=True)
+time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
+'''
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.fake = os.path.join(self.folder.name, 'fake.py')
         with open(self.fake, 'w', encoding='utf-8') as file:
-            file.write('import sys, time\nprint("voice x", flush=True)\ntime.sleep(float(sys.argv[1]))\n')
+            file.write(self.FAKE)
         self.saved = (speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR)
         self.length = '0.6'
-        speedy.script = lambda name, sta=False: [sys.executable, self.fake, self.length]
+        speedy.script = lambda name, sta=False: [sys.executable, self.fake, name, self.length]
         speedy.narration_of = lambda text, lang, mode='answer': 'dicho: ' + text
         speedy.voice_now = lambda: ('es', 'es-AR-ElenaNeural')
         speedy.AUDIO_DIR = os.path.join(self.folder.name, 'audio')
         speedy.CONTROL_DIR = os.path.join(self.folder.name, 'control')
         self.seen = []
-        self.narrator = speedy.Narrator(lambda: self.seen.append(self.narrator.state), lambda note: None)
+        self.narrator = speedy.Narrator(lambda: self.seen.append(self.narrator.state), lambda note: None,
+                                        lambda: {'SPEEDY_APP': 'Antigravity'})
 
     def tearDown(self):
         self.narrator.stop()
+        os.environ.pop('FAKE_PAUSE', None)
+        os.environ.pop('FAKE_STAY', None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
 
@@ -144,13 +165,23 @@ class Narrator(unittest.TestCase):
             time.sleep(0.02)
         return self.narrator.state
 
-    def test_reads_then_plays_then_ends(self):
+    def test_the_narration_is_made_then_plays_in_the_player_popup(self):
         self.narrator.narrate('hola')
         self.assertEqual(self.narrator.source, 'answer')
         self.assertEqual(self.wait_for('playing'), 'playing')
-        self.assertEqual(self.wait_for('idle'), 'idle')
+        kept = speedy.list_clips(speedy.AUDIO_DIR)
+        self.assertEqual(len(kept), 1)
+        with open(kept[0], encoding='utf-8') as file:
+            self.assertEqual(file.read(), '1')
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertEqual(file.read(), kept[0] + '|Antigravity|es-AR-ElenaNeural')
         self.assertEqual(self.seen[0], 'thinking')
-        self.assertIn('playing', self.seen)
+        # Its end leaves the popup up, paused at the end; closed, the voice is idle.
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        with open(self.narrator.control, encoding='utf-8') as file:
+            self.assertEqual(file.read(), 'pause')
+        self.assertEqual(self.wait_for('idle'), 'idle')
+        self.assertEqual(self.narrator.source, '')
 
     def test_pause_and_play_leave_their_word(self):
         self.length = '5'
@@ -161,20 +192,101 @@ class Narrator(unittest.TestCase):
         with open(self.narrator.control, encoding='utf-8') as file:
             self.assertEqual(file.read(), 'pause')
         self.narrator.resume()
+        self.assertEqual(self.narrator.state, 'playing')
         with open(self.narrator.control, encoding='utf-8') as file:
             self.assertEqual(file.read(), 'play')
+        process = self.narrator.process
         self.narrator.stop()
         self.assertEqual((self.narrator.state, self.narrator.source), ('idle', ''))
+        self.assertIsNotNone(process.wait(5))
+        # Its control file goes with it.
+        self.assertFalse(os.path.exists(self.narrator.control))
 
-    def test_a_new_narration_ends_the_one_before(self):
+    def test_the_popups_own_pause_is_followed(self):
+        self.length = '5'
+        os.environ['FAKE_PAUSE'] = '1'
+        self.narrator.narrate('hola')
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        with open(self.narrator.control, encoding='utf-8') as file:
+            self.assertEqual(file.read(), 'pause')
+
+    def test_a_kept_narration_plays_in_the_popup_and_ends_the_one_before(self):
         self.length = '5'
         self.narrator.narrate('uno')
         self.wait_for('playing')
         first = self.narrator.process
-        self.narrator.play_clip(os.path.join(self.folder.name, 'x.mp3'))
+        clip = os.path.join(self.folder.name, 'x.mp3')
+        self.narrator.play_clip(clip)
         self.assertIsNotNone(first.wait(5))
-        self.assertEqual(self.narrator.source, os.path.join(self.folder.name, 'x.mp3'))
+        self.assertEqual(self.narrator.source, clip)
         self.assertEqual(self.wait_for('playing'), 'playing')
+        time.sleep(0.3)
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertTrue(file.read().startswith(clip + '|'))
+
+
+class VoiceMenu(unittest.TestCase):
+    LISTING = """Name                              Gender    ContentCategories
+--------------------------------  --------  -----------------
+es-AR-ElenaNeural                 Female    General
+es-AR-TomasNeural                 Male      General
+en-US-AndrewNeural                Male      General
+en-US-AndrewMultilingualNeural    Male      General
+de-DE-KatjaNeural                 Female    General
+zh-CN-liaoning-XiaobeiNeural      Female    Dialect
+"""
+
+    def test_voices_by_country_one_per_name_multilingual_kept(self):
+        found = speedy.voices_of(self.LISTING)
+        self.assertEqual([one['value'] for one in found],
+                         ['es-AR-ElenaNeural', 'es-AR-TomasNeural', 'zh-CN-liaoning-XiaobeiNeural',
+                          'en-US-AndrewMultilingualNeural'])
+        andrew = found[-1]
+        self.assertEqual((andrew['name'], andrew['tag'], andrew['country'], andrew['gender']),
+                         ('Andrew', '✦ multi', 'EE. UU.', 'Male'))
+        self.assertEqual(found[2]['tag'], 'Liaoning')
+
+    def test_the_voice_picked_stays_over_the_multilingual(self):
+        found = speedy.voices_of(self.LISTING, picked=('en-US-AndrewNeural',))
+        self.assertIn('en-US-AndrewNeural', [one['value'] for one in found])
+        self.assertNotIn('en-US-AndrewMultilingualNeural', [one['value'] for one in found])
+
+    def test_sample_in_its_language_and_gender(self):
+        self.assertEqual(speedy.voice_sample({'lang': 'es', 'name': 'Tomas', 'gender': 'Male'}),
+                         'Hola, soy la voz de Tomas y seré tu narrador.')
+
+    def test_picks_are_agys_own_else_claude_codes(self):
+        folder = tempfile.mkdtemp()
+        saved = speedy.claude_settings
+        try:
+            speedy.claude_settings = lambda: {'picks': {'es': 'es-PR-VictorNeural', 'active': 'es'}}
+            settings = speedy.Settings(folder)
+            self.assertEqual(settings.picks['es'], 'es-PR-VictorNeural')
+            settings.picks = {'en': 'en-US-AvaNeural', 'active': 'en'}
+            self.assertEqual(speedy.Settings(folder).picks, {'en': 'en-US-AvaNeural', 'active': 'en'})
+        finally:
+            speedy.claude_settings = saved
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class Networks(unittest.TestCase):
+    def test_links_as_claude_codes_menu_builds_them(self):
+        self.assertEqual(speedy.social_link('github', '@corbaz'), 'https://github.com/corbaz')
+        self.assertEqual(speedy.social_link('gmail', 'julio.corbaz@gmail.com'),
+                         'https://mail.google.com/mail/u/?authuser=julio.corbaz@gmail.com')
+        self.assertEqual(speedy.social_link('x', "a'; rm"), '')
+
+    def test_accounts_in_the_networks_order_second_ones_numbered(self):
+        found = speedy.linked_accounts({'x': 'yo', 'github': 'uno', 'github#2': 'dos', 'reddit': 'mal nombre'})
+        self.assertEqual([(badge, user) for badge, _, _, user, _ in found], [('GH', 'uno'), ('GH2', 'dos'), ('X', 'yo')])
+
+
+class Place(unittest.TestCase):
+    def test_folder_under_home_and_cut_from_the_left(self):
+        self.assertEqual(speedy.folder_label('C:\\Users\\Ana\\code', 'C:\\Users\\Ana'), '~\\code')
+        self.assertEqual(speedy.folder_label('D:/www/rocola-mp3', 'C:\\Users\\Ana'), 'D:\\www\\rocola-mp3')
+        long = speedy.folder_label('D:\\' + 'a' * 60, 'C:\\x', 40)
+        self.assertEqual((len(long), long[0], long[-3:]), (40, '…', 'aaa'))
 
 
 if __name__ == '__main__':

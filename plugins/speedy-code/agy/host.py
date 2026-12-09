@@ -7,13 +7,17 @@ button's; every other key and click goes to agy.
 
 The buttons do what Claude Code's speedy bar does, with its scripts (speedy.py): 📸 captures into the prompt,
 the ▾ menus paste a text or an image copied before, 🔊 reads each answer as it ends (agy's transcript tells
-the host), ⏵ reads it again, 📎 keeps the narrations and reads what was copied, 🖋 corrects the prompt with Groq,
-🎙 dictates into the prompt with speedy's speech model on this machine (▾ picks the microphone). Under agy's
-prompt goes speedy's status line (status.py), set for the host's session only.
-The menus of texts and narrations open over agy's last rows; agy's commands go typed into an empty prompt.
+the host) and plays it in the player popup (view_file.ps1), ⏵ reads it again, 📎 keeps the narrations and
+reads what was copied, 🗣 picks the narrator's language and voice, 🖋 corrects the prompt with Groq, 🎙 dictates
+into the prompt with speedy's speech model on this machine (▾ picks the microphone), Redes opens a profile,
+🧹 closes every popup. The folder after × opens the explorer (explorer.py) in a panel at the right of agy,
+which is narrowed to the rest; what does not fit the bar goes to ⋯. Under agy's prompt goes speedy's status
+line (status.py), set for the host's session only.
+The menus open over agy's last rows; agy's commands go typed into an empty prompt.
 
     python host.py [agy arguments...]
 """
+import base64
 import contextlib
 import datetime
 import json
@@ -365,10 +369,17 @@ NERD_ICONS = {
 }
 # The microphone loading and open: the same glyph, its color says which (register.tsx).
 NERD_ICONS.update({'🔵': '', '🔴': ''})
+# The voice, 🧹 and the branch (register.tsx: NERD_ICONS, the branch's sign).
+NERD_ICONS.update({'🗣': '\uf075', '🧹': '\uede4', '⎇': '\uf126'})
 # The microphone off, loading its model, listening (register.tsx: MIC_GLYPHS, MIC_COLORS).
 MIC_GLYPHS = {'off': '🎙️', 'loading': '🔵', 'on': '🔴'}
 MIC_COLORS = {'off': '#adb5bd', 'loading': '#748ffc', 'on': '#ff6b6b'}
 MICS_COLOR = '#ff8787'
+# Redes, 🧹, the folder and its branch (register.tsx: SOCIALS_COLOR, CLOSE_ALL_COLOR, FOLDER_COLOR, BRANCH_COLOR).
+SOCIALS_COLOR = '#f783ac'
+CLOSE_ALL_COLOR = '#ffa94d'
+FOLDER_COLOR = '#5fd7ff'
+BRANCH_COLOR = '#d787ff'
 NERD_SIGN = re.compile('(%s)[︎️]?' % '|'.join(NERD_ICONS))
 # A glyph spills over the cell after it: a no-break space, so the terminal paints it in the glyph's color.
 GLYPH_GAP = ' '
@@ -417,15 +428,9 @@ def plain_buttons(state, live=None):
     mode = (state.get('cycle_mode') or '').lower() or 'modo'
     shooting, polishing = live.get('shooting'), live.get('polishing')
     listen = live.get('listen', 'off')
-    tools = [
-        Button('shot', ' ⏳ ' if shooting else ' 📸 ', GRAY, 'capturando' if shooting else 'captura de pantalla'),
-        Button('copy', ' 📋 ', GRAY, 'copiar la última respuesta'),
-        Button('paste', ' 📥', GRAY, 'pegar del portapapeles'),
-        Button('texts', '▾ ', GRAY, 'historial de textos'),
-        Button('image', ' 🖼️', GRAY, 'pegar imagen'),
-        Button('images', '▾ ', GRAY, 'historial de imágenes'),
-        Button('clear', ' 🗑️ ', GRAY, 'borrar el prompt'),
-    ]
+    lang, voice = live.get('voice') or ('es', '')
+    lang_color = dict((code, color) for code, _, color in speedy.VOICE_LANGUAGES).get(lang, GRAY)
+    voice_name = speedy.voice_of(voice, 'Female')['name'] if speedy.voice_of(voice, 'Female') else ''
     # The model's ▾ only when there is no effort beside it to carry one, as in Claude Code's bar.
     model_group = ['|', Button('model', (' %s ' if effort else ' %s ▾ ') % name, MODEL_COLOR, 'modelo', True)]
     if effort:
@@ -434,9 +439,18 @@ def plain_buttons(state, live=None):
     speech = live.get('speech', 'idle')
     # Text glyphs, as Claude Code's bar draws them: play and pause take the same room.
     sign, color = PLAY_SIGNS[speech]
-    return [
-        tools,
+    groups = []
+    if live.get('socials'):
+        groups.append([Button('socials', ' Redes ▾ ', SOCIALS_COLOR, 'redes sociales', True), '|'])
+    groups += [
+        [Button('shot', ' ⏳ ' if shooting else ' 📸 ', GRAY, 'capturando' if shooting else 'captura de pantalla')],
+        [Button('copy', ' 📋 ', GRAY, 'copiar la última respuesta')],
+        [Button('paste', ' 📥', GRAY, 'pegar del portapapeles'), Button('texts', '▾ ', GRAY, 'historial de textos')],
+        [Button('image', ' 🖼️', GRAY, 'pegar imagen'), Button('images', '▾ ', GRAY, 'historial de imágenes')],
+        [Button('clear', ' 🗑️ ', GRAY, 'borrar el prompt')],
         model_group,
+        [Button('voice', (' 🗣  %s · %s ▾ ' % (voice_name, lang.upper())) if voice_name else ' 🗣  %s ▾ ' % lang.upper(),
+                lang_color, 'voz del narrador', True)],
         [Button('mode', ' %s ▾ ' % mode, MODE_COLORS.get(mode, GRAY), 'modo de permisos', True)],
         ['|', Button('switch', ' 🔊 ' if enabled else ' 🔇 ', '#51cf66' if enabled else '#868e96',
                      'apagar el narrador' if enabled else 'encender el narrador'),
@@ -452,8 +466,18 @@ def plain_buttons(state, live=None):
         [Button('new', ' + ', GREEN, 'nuevo chat')],
         ['|', Button('reload', ' 🔄 ', GRAY, 'reiniciar agy')],
         [Button('settings', ' ⚙️ ', GRAY, 'configuración')],
+        [Button('closeall', ' 🧹 ', CLOSE_ALL_COLOR, 'cerrar ventanas')],
         [Button('exit', ' × ', '#ff6b6b', 'salir', True)],
     ]
+    place = live.get('place') or ''
+    if place:
+        branch = live.get('branch') or ''
+        group = ['|', Button('place', ' %s%s' % (place, '' if branch else ' '), FOLDER_COLOR,
+                             'cerrar el explorador' if live.get('exploring') else 'abrir el explorador', True)]
+        if branch:
+            group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'rama de git'))
+        groups.append(group)
+    return groups
 
 
 # ⏵ by what the voice does, as Claude Code's bar shows it; gray before there is anything to read again.
@@ -462,9 +486,11 @@ PLAY_SIGNS = {'idle': ('⏵', '#51cf66'), 'thinking': ('⧗', '#748ffc'), 'playi
 UNPLAYABLE = '#495057'
 
 
-# Dropped first when the window is narrow, as Claude Code's bar moves them to its ⋯ panel: each group named
-# by its first button.
-DROP_ORDER = ['reload', 'switch', 'polish', 'shot', 'mode', 'compact']
+# Moved to the ⋯ menu when the window is narrow, first to last, as Claude Code's bar sheds them to its ⋯
+# panel (register.tsx: footerGroups' ranks): each group named by its first button.
+DROP_ORDER = ['voice', 'compact', 'shot', 'clear', 'image', 'copy', 'polish', 'socials', 'reload', 'switch',
+              'mic', 'place', 'mode', 'settings']
+MORE = ' ⋯ '
 
 
 def group_key(group):
@@ -474,21 +500,28 @@ def group_key(group):
 
 def lay_out(groups, width):
     """The buttons that fit in `width` cells, centered as Claude Code's bar is, each with its first column
-    (1-based) set; and the columns of the bars between groups."""
+    (1-based) set; and the columns of the bars between groups. The groups that do not fit go to ⋯, set
+    before 🧹: its button carries them (`dropped`)."""
     groups = list(groups)
     alive = list(range(len(groups)))
 
-    def size(index):
-        return sum(1 if one == '|' else one.width for one in groups[index])
+    def size(indexes):
+        return sum(1 if one == '|' else one.width for index in indexes for one in groups[index])
 
+    more = Button('more', MORE, GRAY, 'más botones', True)
     for name in DROP_ORDER:
-        if sum(size(index) for index in alive) <= width - 1:
+        if size(alive) + (more.width if len(alive) < len(groups) else 0) <= width - 1:
             break
         alive = [index for index in alive if group_key(groups[index]) != name]
-    column = 1 + max(0, (width - sum(size(index) for index in alive)) // 2)
+    more.dropped = [one for index in range(len(groups)) if index not in alive for one in groups[index] if one != '|']
+    shown = [groups[index] for index in alive]
+    if more.dropped:
+        at = next((place for place, group in enumerate(shown) if group_key(group) in ('closeall', 'exit')), len(shown))
+        shown.insert(at, [more])
+    column = 1 + max(0, (width - sum(1 if one == '|' else one.width for group in shown for one in group)) // 2)
     placed, bars = [], []
-    for index in alive:
-        for one in groups[index]:
+    for group in shown:
+        for one in group:
             if one == '|':
                 bars.append(column)
                 column += 1
@@ -554,11 +587,12 @@ def fit(text, width):
 
 
 class Row:
-    """A menu's row: its parts, (text, color, bold[, sign]), a sign drawn as its glyph with Nerd Fonts; and
-    what a click on it does, if anything."""
+    """A menu's row: its parts, (text, color, bold[, sign[, background]]), a sign drawn as its glyph with Nerd
+    Fonts; what a click on it does, if anything; and what a click on one of its parts does (`actions`, by the
+    part's index), for a row of tabs or of cells."""
 
-    def __init__(self, parts, action=None):
-        self.parts, self.action = parts, action
+    def __init__(self, parts, action=None, actions=None):
+        self.parts, self.action, self.actions = parts, action, actions or {}
 
 
 class Menu:
@@ -603,21 +637,31 @@ class Menu:
             used = 0
             for part in row.parts:
                 text, color, bold = part[:3]
-                out.append('\x1b[0m%s%s%s%s' % (fill, '\x1b[1m' if bold else '', hex_color(color) if color else '', text))
+                back = hex_color(part[4], True) if len(part) > 4 and part[4] else fill
+                out.append('\x1b[0m%s%s%s%s' % (back, '\x1b[1m' if bold else '', hex_color(color) if color else '', text))
                 used += cells(text)
             out.append('\x1b[0m%s%s\x1b[0m%s│' % (fill, ' ' * max(0, inner - 1 - used), frame))
         out.append('\x1b[%d;%dH\x1b[0m%s╰%s╯\x1b[0m\x1b8' % (self.top + len(self.rows) + 1, self.left, frame, '─' * inner))
         return ''.join(out)
 
     def hit(self, x, y):
-        """The row at column `x` of row `y` that does something; 'close' on the ✕ (or a cell beside it);
-        'outside' away from the menu; None on the rest."""
+        """The row at column `x` of row `y` that does something, or ('part', what it does) on a part that does
+        something of its own; 'close' on the ✕ (or a cell beside it); 'outside' away from the menu; None on the rest."""
         if not (self.top <= y <= self.top + len(self.rows) + 1 and self.left <= x < self.left + self.width):
             return 'outside'
         if y == self.top and self.left + self.width - 5 <= x <= self.left + self.width - 2:
             return 'close'
         index = y - self.top - 1
-        return index if 0 <= index < len(self.rows) and self.rows[index].action else None
+        if not 0 <= index < len(self.rows):
+            return None
+        row = self.rows[index]
+        column = self.left + 2
+        for number, part in enumerate(row.parts):
+            width = cells(part[0])
+            if number in row.actions and column <= x < column + width:
+                return ('part', row.actions[number])
+            column += width
+        return index if row.action else None
 
     def move(self, step):
         """The row ↑ or ↓ marks: the next one that does something."""
@@ -851,6 +895,12 @@ def clipboard_text():
         user32.CloseClipboard()
 
 
+def explorer_module():
+    """The explorer's module, read when its panel first opens."""
+    import explorer
+    return explorer
+
+
 def debug(kind, text):
     """With SPEEDY_AGY_DEBUG set to a file, each read of both sides goes there, to see what agy got."""
     path = os.environ.get('SPEEDY_AGY_DEBUG')
@@ -871,23 +921,39 @@ class Host:
         self.flashed = None
         self.note = ''
         self.restart = False
+        # 📍 of the explorer: agy starts again in another folder, on a new conversation.
+        self.fresh = False
         # The conversation agy names as it ends, so 🔄 opens it again.
         self.conversation = None
         self.done = threading.Event()
         self.rows, self.cols = self.console.size()
         self.pty = None
         self.mirror = Mirror(self.rows - FOOTER_ROWS, self.cols)
+        # The explorer's panel (None while closed), at the right of agy, and the viewer popup of a file it opened.
+        self.explorer = None
+        self.viewer = None
         # Each agy started (🔄 starts another) has its own loops: one of an agy gone ends.
         self.generation = 0
         self.settings = speedy.Settings(state_dir())
         self.narrator_on = self.settings.narrator
-        self.narrator = speedy.Narrator(self.voice_changed, self.say)
+        self.narrator = speedy.Narrator(self.voice_changed, self.say, self.sign)
         # 🎙: the dictation, what it still guesses at by phrase (shown over agy's last row), and the
         # microphones ▾ offers (None until listed).
         self.dictation = speedy.Dictation(self.refresh, self.heard_now, self.dictated,
                                           lambda why: self.say('el micrófono falló: %s' % why))
         self.heard = {}
         self.mics = None
+        # The voice menu: the voices edge-tts has (None until read), its tab, gender and page, and the ▶ sounding.
+        self.voices = None
+        self.voice_tab = None
+        self.voice_gender = 'Female'
+        self.voice_page = 0
+        self.sampler = speedy.Sampler(lambda: self.show_menu('voice'))
+        self.voice = speedy.voice_now()
+        # Redes: the accounts kept in Claude Code's ⚙ → Redes Sociales that make a link.
+        self.socials = speedy.linked_accounts(speedy.claude_settings().get('socials') or {})
+        # The bar's ⋯: what did not fit.
+        self.dropped = []
         self.answers = speedy.Answers()
         self.menu = None
         self.shooting = self.polishing = False
@@ -919,8 +985,8 @@ class Host:
     def spawn(self, argv):
         import winpty
         self.filter = OutputFilter()
-        self.mirror = Mirror(self.rows - FOOTER_ROWS, self.cols)
-        self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.rows - FOOTER_ROWS, self.cols), cwd=os.getcwd())
+        self.mirror = Mirror(self.rows - FOOTER_ROWS, self.agy_cols())
+        self.pty = winpty.PtyProcess.spawn(argv, dimensions=(self.rows - FOOTER_ROWS, self.agy_cols()), cwd=os.getcwd())
 
     # -- Drawing
 
@@ -930,12 +996,15 @@ class Host:
     def redraw(self):
         """Draws the bar again; called with the lock held."""
         self.placed, self.bars = lay_out(buttons(self.log.state, icon_set(), self.live()), self.cols)
+        self.dropped = next((one.dropped for one in self.placed if one.key == 'more'), [])
         debug('bar', 'row:%d ' % self.rows + ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
         self.console.write(draw(self.placed, self.bars, self.rows, self.flashed, self.note))
 
     def live(self):
         return {'narrator': self.narrator_on, 'speech': self.narrator.state, 'playable': bool(self.answers.last),
-                'shooting': self.shooting, 'polishing': self.polishing, 'listen': self.dictation.state}
+                'shooting': self.shooting, 'polishing': self.polishing, 'listen': self.dictation.state,
+                'socials': bool(self.socials), 'voice': self.voice, 'place': speedy.folder_label(os.getcwd()),
+                'branch': self.sign().get('SPEEDY_BRANCH', ''), 'exploring': self.exploring()}
 
     def refresh(self):
         with self.lock:
@@ -993,6 +1062,8 @@ class Host:
                     self.console.write(self.menu.draw())
                 elif self.heard:
                     self.console.write(self.heard_line())
+                # agy's clearing of a line or of the screen takes the panel's columns too: it is drawn again.
+                self.console.write(self.panel())
             if self.filter.answers:
                 self.send(''.join(self.filter.answers))
                 self.filter.answers = []
@@ -1009,6 +1080,8 @@ class Host:
                 if kind == 'keys':
                     if self.menu is not None:
                         self.menu_keys(value)
+                    elif getattr(self, 'explorer', None) is not None and self.explorer.focused:
+                        self.explorer_keys(value)
                     else:
                         self.forward(value)
                 else:
@@ -1021,9 +1094,10 @@ class Host:
                 with self.lock:
                     self.rows, self.cols = rows, cols
                     self.console.write('\x1b[r' + self.region())
-                    self.pty.setwinsize(rows - FOOTER_ROWS, cols)
-                    self.mirror.resize(rows - FOOTER_ROWS, cols)
+                    self.pty.setwinsize(rows - FOOTER_ROWS, self.agy_cols())
+                    self.mirror.resize(rows - FOOTER_ROWS, self.agy_cols())
                     self.redraw()
+                    self.console.write(self.panel())
                 if self.menu is not None:
                     self.show_menu()
             if self.log.poll():
@@ -1053,6 +1127,22 @@ class Host:
             pass
 
     def mouse(self, button, x, y, pressed, raw):
+        # A press the host took is its own with its release: agy never gets a release of no press of its.
+        if not pressed and button in (0, 1, 2) and getattr(self, 'took', False):
+            self.took = False
+            return
+        if pressed and button in (0, 1, 2):
+            self.took = not (y <= self.rows - FOOTER_ROWS and self.menu is None and x <= self.agy_cols())
+        explorer = getattr(self, 'explorer', None)
+        if explorer is not None and y <= self.rows - FOOTER_ROWS and x > self.agy_cols() and self.menu is None:
+            # Over the explorer's panel: presses and the wheel are its own.
+            if pressed and button in (0, 2, 64, 65):
+                self.explorer_did(explorer.click(x, y, button))
+            return
+        if explorer is not None and explorer.focused and pressed and button == 0:
+            # A click away from the panel gives the keys back to agy.
+            explorer.focused = False
+            self.draw_explorer()
         if y > self.rows - FOOTER_ROWS:
             # Only a left press is a click; moves and wheels over the bar go nowhere.
             if pressed and button == 0:
@@ -1066,6 +1156,8 @@ class Host:
                 where = self.menu.hit(x, y)
                 if where in ('outside', 'close'):
                     self.close_menu()
+                elif isinstance(where, tuple):
+                    threading.Thread(target=where[1], daemon=True).start()
                 elif where is not None:
                     self.menu_pick(where)
             return
@@ -1170,7 +1262,10 @@ class Host:
         keys = {'image': PASTE, 'mode': SHIFT_TAB, 'send': ENTER}
         own = {'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
                'switch': self.press_switch, 'play': self.press_play, 'clip': lambda: self.open_menu('clip'),
-               'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics')}
+               'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics'),
+               'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
+               'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
+               'branch': lambda: None}
         if key in own:
             own[key]()
         elif key in commands:
@@ -1225,25 +1320,39 @@ class Host:
         if key == 'mics':
             self.menu = Menu('mics', '🎙️ Micrófonos', MICS_COLOR, self.mic_rows)
             threading.Thread(target=self.load_mics, daemon=True).start()
+        elif key == 'socials':
+            self.socials = speedy.linked_accounts(speedy.claude_settings().get('socials') or {})
+            self.menu = Menu('socials', 'Redes', SOCIALS_COLOR, self.social_rows)
+        elif key == 'voice':
+            self.voice_tab, self.voice_page = self.voice[0], 0
+            self.voice_gender = self.gender_of(self.voice[1])
+            self.menu = Menu('voice', self.voice_title(), self.language_color(self.voice[0]), self.voice_rows)
+            if self.voices is None:
+                threading.Thread(target=self.load_voices, daemon=True).start()
+        elif key == 'more':
+            self.menu = Menu('more', 'Más', GRAY, self.more_rows)
         elif key == 'texts':
             self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
         else:
             self.menu = Menu('clip', '📎 Historial de Audios', CLIPS_COLOR, self.clip_rows)
         self.show_menu()
 
-    def show_menu(self):
-        """Draws the open menu again, its rows read anew; agy's rows it no longer covers come back."""
+    def show_menu(self, key=None):
+        """Draws the open menu again (only when it is `key`'s, if given), its rows read anew; agy's rows it no
+        longer covers come back."""
         menu = self.menu
-        if menu is None:
+        if menu is None or key is not None and menu.key != key:
             return
         with self.lock:
             was = menu.top
-            menu.lay_out(self.rows - FOOTER_ROWS, self.cols, icon_set())
+            menu.lay_out(self.rows - FOOTER_ROWS, self.agy_cols(), icon_set())
             if was and was < menu.top:
                 self.console.write(self.mirror.paint(was, menu.top - 1))
             self.console.write(menu.draw())
 
     def close_menu(self):
+        if self.menu is not None and self.menu.key == 'voice':
+            self.sampler.stop()
         with self.lock:
             menu, self.menu = self.menu, None
             if menu is not None and menu.top:
@@ -1333,9 +1442,10 @@ class Host:
         """Draws what dictation still guesses at on agy's last row, as Claude Code's speedy shows it above
         the prompt."""
         text = ' '.join(self.heard[number] for number in sorted(self.heard))
-        line = '🎙️ ' + text_line(text, max(10, self.cols - 7))
-        return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K %s\x1b[3m%s\x1b[0m\x1b8' % (
-            self.rows - FOOTER_ROWS, hex_color(MICS_COLOR), line)
+        line = '🎙️ ' + text_line(text, max(10, self.agy_cols() - 7))
+        return '\x1b7\x1b[%d;1H\x1b[0m%s %s\x1b[3m%s\x1b[0m\x1b8' % (
+            self.rows - FOOTER_ROWS, ' ' * self.agy_cols() + '\x1b[%d;1H' % (self.rows - FOOTER_ROWS),
+            hex_color(MICS_COLOR), line)
 
     def load_mics(self):
         self.mics = speedy.list_mics()
@@ -1360,6 +1470,346 @@ class Host:
         self.settings.mic = name
         self.close_menu()
         self.say('dicto con %s' % (speedy.mic_name(name) if name else 'el micrófono predeterminado de Windows'))
+
+    # -- The explorer, as Claude Code's speedy has it, in a panel at the right of agy
+
+    def exploring(self):
+        return getattr(self, 'explorer', None) is not None
+
+    def agy_cols(self):
+        """The columns agy has: the window's, but the explorer's when its panel is open."""
+        if getattr(self, 'explorer', None) is None:
+            return self.cols
+        return max(20, self.cols - explorer_module().panel_width(self.cols))
+
+    def panel(self):
+        """The text that draws the explorer's panel ('' while closed); called with the lock held."""
+        explorer = self.explorer
+        if explorer is None:
+            return ''
+        left = self.agy_cols() + 1
+        return explorer.draw(left, self.rows - FOOTER_ROWS, self.cols - left + 1)
+
+    def draw_explorer(self):
+        with self.lock:
+            self.console.write(self.panel())
+
+    def toggle_explorer(self):
+        """The folder on the bar: the explorer opens at the right, agy narrowed to the rest; pressed again, closes."""
+        if self.explorer is not None:
+            self.close_explorer()
+            return
+        self.close_menu()
+        explorer = explorer_module().Explorer(os.getcwd(), self.draw_explorer)
+        with self.lock:
+            self.explorer = explorer
+            self.fit_agy()
+            self.redraw()
+            self.console.write(self.panel())
+
+    def close_explorer(self):
+        explorer = self.explorer
+        if explorer is None:
+            return
+        explorer.close()
+        with self.lock:
+            left = self.agy_cols() + 1
+            self.explorer = None
+            # The panel's cells cleared; agy, as wide as the window again, draws itself over them.
+            self.console.write('\x1b7\x1b[0m' + ''.join('\x1b[%d;%dH\x1b[K' % (row, left)
+                                                         for row in range(1, self.rows - FOOTER_ROWS + 1)) + '\x1b8')
+            self.fit_agy()
+            self.redraw()
+
+    def fit_agy(self):
+        """agy's screen and its copy to the columns it has now; called with the lock held."""
+        if self.pty is not None:
+            try:
+                self.pty.setwinsize(self.rows - FOOTER_ROWS, self.agy_cols())
+            except (OSError, EOFError):
+                pass
+        self.mirror.resize(self.rows - FOOTER_ROWS, self.agy_cols())
+
+    def explorer_keys(self, text):
+        explorer = self.explorer
+        for key in KEY.findall(text):
+            if explorer is None or not explorer.focused:
+                self.forward(key)
+                continue
+            self.explorer_did(explorer.key(key))
+        self.draw_explorer()
+
+    def explorer_did(self, action):
+        """What the explorer asks of the host: a file to view, its row menu, its folder in Windows' Explorer..."""
+        if action:
+            debug('explorer', repr(action))
+            what, args = action[0], action[1:]
+            work = {'view': self.view_file, 'tools': self.explorer_tools, 'reveal': self.reveal,
+                    'close': self.close_explorer, 'mention': self.mention, 'path': self.give_path,
+                    'workspace': self.change_workspace, 'info': lambda path: self.show_info(path),
+                    'say': self.say}.get(what)
+            if work is not None:
+                threading.Thread(target=work, args=args, daemon=True).start()
+        self.draw_explorer()
+
+    def explorer_tools(self, path):
+        """The row menu of a file or folder of the explorer: its tools, as Claude Code's explorer has them."""
+        explorer = self.explorer
+        if explorer is None:
+            return
+
+        def rows(width):
+            found = []
+            for key, sign, color, label, enabled in explorer.tool_rows(path):
+                found.append(Row([(' %s ' % sign, color if enabled else '#495057', True, True),
+                                  (' ' + label, '#e9ecef' if enabled else '#495057', False)],
+                                 (lambda key=key: self.explorer_tool(key, path)) if enabled else None))
+            return found
+        self.close_menu()
+        self.menu = Menu('tools', os.path.basename(path.rstrip('\\/')) or path, '#74c0fc', rows)
+        self.show_menu()
+
+    def explorer_tool(self, key, path):
+        self.close_menu()
+        explorer = self.explorer
+        if explorer is not None:
+            self.explorer_did(explorer.run_tool(key, path))
+
+    def view_file(self, path, among=None):
+        """A file of the explorer in the viewer popup (view_file.ps1), the one before it closed: its arrows go
+        through the others of its kind in its folder (or those the filter found); Copiar puts text or a picture
+        in agy's prompt, Info shows what is known of it."""
+        speedy.kill(self.viewer)
+        env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path, SPEEDY_PYTHON=speedy.python(),
+                   SPEEDY_VOICE=self.voice[1], SPEEDY_SPEED=str(speedy.SPEED), SPEEDY_SIBLINGS='1', SPEEDY_HAS_INFO='1')
+        if among:
+            env['SPEEDY_AMONG'] = base64.b64encode('\n'.join(os.path.basename(one) for one in among).encode('utf-8')).decode('ascii')
+        try:
+            process = speedy.spawn(speedy.script('view_file.ps1'), env)
+        except OSError as error:
+            self.say('no pude abrir %s: %s' % (os.path.basename(path), error))
+            return
+        self.viewer = process
+        for line in speedy.lines_of(process):
+            word, _, value = line.strip().partition(' ')
+            if word != '.':
+                debug('viewer', line)
+            if word in ('shown', 'viewing', 'next'):
+                shown = speedy.from_base64(value) if value else path
+                if shown and self.explorer is not None:
+                    self.explorer.mark_viewed(shown)
+                    self.draw_explorer()
+            elif word == 'copied':
+                text = speedy.from_base64(value)
+                if text and self.prompt_ready():
+                    self.paste(text)
+            elif word == 'attach':
+                shown = speedy.from_base64(value)
+                if shown:
+                    self.mention(shown)
+            elif word == 'info':
+                shown = speedy.from_base64(value)
+                if shown:
+                    threading.Thread(target=self.show_info, args=(shown,), daemon=True).start()
+        if self.viewer is process:
+            self.viewer = None
+
+    def reveal(self, folder):
+        speedy.run(speedy.script('open_folder.ps1'), {'SPEEDY_FOLDER': folder}, timeout=20)
+
+    def mention(self, path):
+        """A file into agy's prompt as agy names one: `@` and its path."""
+        if self.prompt_ready():
+            self.paste('@%s ' % path)
+            self.say('%s está en el prompt' % os.path.basename(path.rstrip('\\/')))
+
+    def give_path(self, path):
+        copied = speedy.put_text(path)
+        if self.prompt_ready():
+            self.paste(path)
+        self.say('la ruta %s está en el prompt%s' % (path, ' y en el portapapeles' if copied else ''))
+
+    def change_workspace(self, folder):
+        """📍: agy starts again in `folder`, a new conversation there; the explorer follows it."""
+        if not os.path.isdir(folder):
+            return
+        os.chdir(folder)
+        self.signed = None
+        self.fresh = True
+        if self.explorer is not None:
+            self.explorer.close()
+            self.explorer = explorer_module().Explorer(folder, self.draw_explorer)
+        self.restart = True
+        if not self.command('reload', '/exit'):
+            self.restart = self.fresh = False
+
+    # -- Redes, as Claude Code's speedy has them
+
+    def social_rows(self, width):
+        """Each account kept: its badge, its network and its user name, in as many columns as fit (three at
+        most); a click opens its profile in the browser."""
+        if not self.socials:
+            return [Row([(text_line('Todavía no hay redes: cargalas en Claude Code, ⚙️ → Redes Sociales.', width),
+                          MUTED, False)])]
+        badge, name, user = 5, 11, 26
+        cell = badge + name + user
+        columns = max(1, min(3, (width + 2) // (cell + 2)))
+        rows = []
+        for first in range(0, len(self.socials), columns):
+            parts, actions = [], {}
+            for number, (label, network, color, who, link) in enumerate(self.socials[first:first + columns]):
+                if number:
+                    parts.append(('  ', None, False))
+                actions[len(parts)] = lambda link=link: self.open_social(link)
+                parts.append(((' %s' % label).ljust(badge) + network.ljust(name), color, True))
+                actions[len(parts)] = lambda link=link: self.open_social(link)
+                parts.append((fit(who, user), '#e9ecef', False))
+            rows.append(Row(parts, actions=actions))
+        return rows
+
+    def open_social(self, link):
+        self.close_menu()
+        speedy.open_link(link)
+
+    # -- 🗣 The voice menu, as Claude Code's speedy has it
+
+    @staticmethod
+    def language_color(code):
+        return next((color for one, _, color in speedy.VOICE_LANGUAGES if one == code), GRAY)
+
+    @staticmethod
+    def language_name(code):
+        return next((name for one, name, _ in speedy.VOICE_LANGUAGES if one == code), code)
+
+    def voice_title(self):
+        """` Voz: Tomas (Español - Argentina)`: the voice narrating, its language and its country."""
+        lang, ident = self.voice
+        voice = speedy.voice_of(ident, 'Female')
+        if voice is None:
+            return 'Voz'
+        return 'Voz: %s (%s - %s)' % (voice['name'], self.language_name(lang), voice['country'])
+
+    def gender_of(self, ident):
+        """The gender of a voice, as edge-tts lists it (women's until the voices are read)."""
+        return next((one['gender'] for one in self.voices or [] if one['value'] == ident), self.voice_gender)
+
+    def load_voices(self):
+        picks = self.settings.picks
+        found = speedy.load_voices(tuple(value for key, value in picks.items() if key != 'active'))
+        self.voices = found or None
+        if not found:
+            self.say('no pude leer las voces de Microsoft (edge-tts)')
+        else:
+            # The menu opens on the gender of the voice in use, as its tab is its language.
+            self.voice_gender = self.gender_of(self.voice[1])
+        self.show_menu('voice')
+
+    def voice_rows(self, width):
+        """The language tabs (▶ the one narrated in), the gender switch with its counts, the pager, then the
+        voices of the tab: ▶ sounds a voice's sample, its name picks it; the one in use filled in green."""
+        tab, gender = self.voice_tab or self.voice[0], self.voice_gender
+        rows = []
+        # The tabs, in as many rows as they take.
+        parts, actions, used = [], {}, 0
+        for code, name, color in speedy.VOICE_LANGUAGES:
+            label = ' %s%s ' % (name, ' ▶' if code == self.voice[0] else '')
+            if used + cells(label) > width and parts:
+                rows.append(Row(parts, actions=actions))
+                parts, actions, used = [], {}, 0
+            actions[len(parts)] = lambda code=code: self.voice_view(tab=code)
+            parts.append((label, '#000000' if code == tab else color, True, False, color if code == tab else None))
+            used += cells(label)
+        rows.append(Row(parts, actions=actions))
+        if self.voices is None:
+            rows.append(Row([('Cargando voces…', MUTED, False)]))
+            return rows
+        mine = [one for one in self.voices if one['lang'] == tab]
+        counts = {kind: sum(1 for one in mine if one['gender'] == kind) for kind in ('Female', 'Male')}
+        shown = [one for one in mine if one['gender'] == gender]
+        columns = max(1, min(4, width // 30))
+        per_page = columns * 8
+        pages = max(1, -(-len(shown) // per_page))
+        page = min(self.voice_page, pages - 1)
+        switch = Row([], actions={})
+        for kind, sign, color in (('Female', '♀\ufe0e Mujeres', '#f783ac'), ('Male', '♂\ufe0e Hombres', '#74c0fc')):
+            switch.actions[len(switch.parts)] = lambda kind=kind: self.voice_view(gender=kind)
+            switch.parts.append((' %s  %d ' % (sign, counts[kind]), '#000000' if kind == gender else color, True, False,
+                                 color if kind == gender else None))
+            switch.parts.append(('  ', None, False))
+        if pages > 1:
+            switch.actions[len(switch.parts)] = lambda: self.voice_view(page=(page - 1) % pages)
+            switch.parts.append((' ◀ ', GRAY, True))
+            switch.parts.append(('%d/%d' % (page + 1, pages), MUTED, False))
+            switch.actions[len(switch.parts)] = lambda: self.voice_view(page=(page + 1) % pages)
+            switch.parts.append((' ▶ ', GRAY, True))
+        rows.append(switch)
+        rows.append(Row([]))
+        picked = self.settings.picks.get(tab, '')
+        cell = width // columns
+        chunk = shown[page * per_page:(page + 1) * per_page]
+        for first in range(0, len(chunk), columns):
+            row = Row([], actions={})
+            for voice in chunk[first:first + columns]:
+                sounding = self.sampler.voice == voice['value']
+                row.actions[len(row.parts)] = lambda voice=voice: self.sampler.press(voice)
+                row.parts.append((' ⏸︎ ' if sounding else ' ▶ ', '#ffd43b' if sounding else GREEN, True, True))
+                mark = '●' if voice['value'] == picked else '♪'
+                text = ' %s %s  %s%s' % (mark, voice['name'], voice['country'], ' ' + voice['tag'] if voice['tag'] else '')
+                row.actions[len(row.parts)] = lambda voice=voice: self.pick_voice(voice)
+                chosen = voice['value'] == picked
+                text = text if cells(text) <= cell - 4 else text_line(text, cell - 4)
+                row.parts.append((text + ' ' * max(0, cell - 4 - cells(text)), '#ffffff' if chosen else '#e9ecef', chosen, False,
+                                  '#2b8a3e' if chosen else None))
+            rows.append(row)
+        if not chunk:
+            rows.append(Row([('No hay voces de este idioma.', MUTED, False)]))
+        return rows
+
+    def voice_view(self, tab=None, gender=None, page=None):
+        if tab is not None:
+            self.voice_tab, self.voice_page = tab, 0
+        if gender is not None:
+            self.voice_gender, self.voice_page = gender, 0
+        if page is not None:
+            self.voice_page = page
+        self.show_menu('voice')
+
+    def pick_voice(self, voice):
+        """A voice picked: the one of its language, and its language the one narrated in."""
+        picks = dict(self.settings.picks)
+        picks[voice['lang']] = voice['value']
+        picks['active'] = voice['lang']
+        self.settings.picks = picks
+        self.voice = (voice['lang'], voice['value'])
+        self.close_menu()
+        self.say('el narrador ahora habla en %s, con %s · %s' % (self.language_name(voice['lang']), voice['name'],
+                                                                 voice['country']))
+
+    # -- ⋯ and 🧹
+
+    def more_rows(self, width):
+        """The buttons that did not fit the bar, each with what it does."""
+        rows = []
+        most = max((cells(one.label.strip()) for one in self.dropped), default=0)
+        for one in self.dropped:
+            label = one.label.strip()
+            rows.append(Row([(' ' + label + ' ' * (most - cells(label)), one.color, one.bold, True),
+                             ('  ' + one.tip, '#e9ecef', False)], lambda one=one: self.more_pick(one)))
+        return rows or [Row([('Todos los botones están en la barra.', MUTED, False)])]
+
+    def more_pick(self, one):
+        self.close_menu()
+        self.act(one.key)
+
+    def close_all(self):
+        """🧹: every popup and menu the host has open goes (the narration's player, the images', the captures',
+        the viewer's); the explorer stays, as in Claude Code."""
+        self.close_menu()
+        self.narrator.stop()
+        self.sampler.stop()
+        for process in [self.copies] + self.previews + [self.viewer]:
+            speedy.kill(process)
+        self.copies, self.previews, self.viewer = None, [], None
 
     def paste_copied(self, text):
         """A text of the history into agy's prompt at its cursor, as Claude Code's menu inserts it."""
@@ -1656,7 +2106,8 @@ class Host:
                 if not self.restart:
                     break
                 # 🔄 starts agy again on the conversation it named as it ended, or else the one its log named.
-                conversation = self.conversation or self.log.state.get('conversation')
+                conversation = None if self.fresh else self.conversation or self.log.state.get('conversation')
+                self.fresh = False
                 argv = self.agy_argv() + (['--conversation', conversation] if conversation else [])
         finally:
             self.closing.set()
@@ -1676,7 +2127,10 @@ class Host:
         debug('release', 'agy alive: %s' % bool(self.pty and self.pty.isalive()))
         self.narrator.stop()
         self.dictation.close()
-        for process in [self.copies, self.watcher] + self.previews:
+        self.sampler.stop()
+        if self.explorer is not None:
+            self.explorer.close()
+        for process in [self.copies, self.watcher, self.viewer] + self.previews:
             speedy.kill(process)
         # agy keeps its log open while it runs (its window closed, it is ended with the host all the same).
         try:
