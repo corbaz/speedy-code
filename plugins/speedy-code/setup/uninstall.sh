@@ -19,6 +19,11 @@ if [ "$(basename "$data")" != 'speedy-code' ] || [ ! -d "$data" ]; then
   echo 'done con avisos'
   exit 1
 fi
+# The `agy` launcher and its line in ~/.zshrc first, with the environment's Python still there (agy_command.py).
+if [ -x "$data/venv/bin/python" ]; then
+  said="$("$data/venv/bin/python" "$(cd "$(dirname "$0")" && pwd)/agy_command.py" remove 2>/dev/null)"
+  echo "info agy: ${said#* }"
+fi
 for name in venv models bin; do
   folder="$data/$name"
   if [ ! -e "$folder" ]; then echo "info $name: no estaba"; continue; fi

@@ -160,6 +160,16 @@ fonts_step() {
   "$python" "$here/terminal_font.py" --install
 }
 
+# `agy` with the bar, typed as `claude` is: a launcher first on the PATH, in ~/.zshrc (see agy_command.py).
+agy_step() {
+  local said
+  said="$("$python" "$here/agy_command.py" install 2>/dev/null)"
+  case "$said" in
+    'ok '*) echo "${said#ok }" ;;
+    *) echo "${said#fail }"; return 1 ;;
+  esac
+}
+
 # Claude Code's own preferences, the same on every machine: see claude_prefs.py.
 prefs_step() {
   "$python" "$here/claude_prefs.py"
@@ -179,5 +189,6 @@ step remotes 'Probando las otras máquinas (ssh)' remotes_step
 step access 'Revisando el permiso de Accesibilidad' access_step
 step groq 'Buscando la clave de Groq de la pluma' groq_step
 step prefs 'Ajustando las preferencias de Claude Code' prefs_step
+step agy 'Creando el comando agy (agy con la barra de speedy)' agy_step
 
 if [ "$failed" -ne 0 ]; then echo 'done con avisos'; else echo 'done'; fi

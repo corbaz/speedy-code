@@ -1035,8 +1035,68 @@ class Reports(unittest.TestCase):
         self.assertEqual((sent[-1], closed), ('a', [1]))
 
 
+class Launch(unittest.TestCase):
+    """`agy` typed in a terminal: the host for agy's screen, agy alone for the rest."""
+
+    def test_the_screen_is_wanted_only_in_a_terminal_without_a_subcommand_or_a_print(self):
+        for argv in ([], ['-c'], ['--conversation', Resume.ID], ['--model', 'x'], ['-i', 'hola']):
+            self.assertTrue(host.screen_wanted(argv, tty=True, env={}), argv)
+        for argv in (['conversations', 'list'], ['update'], ['-p', 'hola'], ['--print=hola'], ['--help'], ['-h'],
+                     ['--output-format', 'json']):
+            self.assertFalse(host.screen_wanted(argv, tty=True, env={}), argv)
+        self.assertFalse(host.screen_wanted([], tty=False, env={}))
+        self.assertFalse(host.screen_wanted([], tty=True, env={'SPEEDY_AGY_PLAIN': '1'}))
+
+    def test_agy_itself_is_found_past_the_launcher(self):
+        folder = tempfile.mkdtemp()
+        try:
+            shims, real = os.path.join(folder, 'bin'), os.path.join(folder, 'real')
+            name = 'agy.exe' if sys.platform == 'win32' else 'agy'
+            for where in (shims, real):
+                os.makedirs(where)
+                with open(os.path.join(where, name), 'w') as file:
+                    file.write('')
+                os.chmod(os.path.join(where, name), 0o755)
+            found = host.real_agy(os.pathsep.join([shims, real]), shims, own='')
+            self.assertEqual(os.path.normcase(found), os.path.normcase(os.path.join(real, name)))
+            # Its own place first, where agy's installer puts it.
+            self.assertEqual(host.real_agy(shims, shims, own=os.path.join(real, name)), os.path.join(real, name))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_a_subcommand_goes_to_agy_alone(self):
+        ran, saved = [], host.run_plain
+        host.run_plain = lambda argv: ran.append(argv) or 7
+        try:
+            self.assertEqual(host.main(['conversations', 'list']), 7)
+            self.assertEqual(ran, [['conversations', 'list']])
+        finally:
+            host.run_plain = saved
+
+    def test_with_the_launcher_installed_the_way_back_is_plain_agy(self):
+        folder = tempfile.mkdtemp()
+        saved = host.SHIM_DIR
+        host.SHIM_DIR = folder
+        try:
+            with open(os.path.join(folder, host.SHIM_NAME), 'w') as file:
+                file.write('')
+            one = object.__new__(host.Host)
+            one.conversation = Resume.ID
+            self.assertEqual(one.resume_command(), 'agy --conversation ' + Resume.ID)
+        finally:
+            host.SHIM_DIR = saved
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 class Resume(unittest.TestCase):
     ID = '6e1e864d-966f-413b-9eba-bf975d1f3321'
+
+    def setUp(self):
+        self.saved_shims = host.SHIM_DIR
+        host.SHIM_DIR = os.path.join(tempfile.gettempdir(), 'speedy-no-launcher')
+
+    def tearDown(self):
+        host.SHIM_DIR = self.saved_shims
 
     def test_the_command_back_to_the_conversation_is_left_for_the_shell(self):
         folder = tempfile.mkdtemp()

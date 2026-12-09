@@ -18,6 +18,11 @@ the prompt are told by name, and a click on agy's `media attached` line lists th
 The menus open over agy's last rows; agy's commands go typed into an empty prompt.
 
     python host.py [agy arguments...]
+
+setup/agy_command.py puts a launcher named `agy` first on the PATH that runs this host, so `agy` opens agy
+with the bar as `claude` opens Claude Code with speedy's footer. The host runs agy itself by its own path
+(real_agy), and hands agy's subcommands, its prints, its help and a pipe straight to agy (screen_wanted);
+SPEEDY_AGY_PLAIN=1 runs agy alone.
 """
 import base64
 import contextlib
@@ -808,6 +813,51 @@ def agy_settings(started=None, status_file=None):
     return json.dumps({'altScreenMode': 'always', 'statusLine': {'type': 'command', 'command': ' '.join(status)}})
 
 
+# The launcher setup/agy_command.py writes, `agy` first on the PATH, which runs this host.
+SHIM_DIR = os.path.join(speedy.CONTROL_DIR, 'command')
+SHIM_NAME = 'agy.cmd' if sys.platform == 'win32' else 'agy'
+# The flags that make agy answer without its screen: a print, its help.
+PLAIN_FLAGS = {'-p', '--print', '--prompt', '-h', '-help', '--help', '--output-format', '--input-format'}
+
+
+def screen_wanted(argv, tty=None, env=None):
+    """Whether agy runs for its screen, the one the bar goes under: not for a subcommand (`agy conversations
+    list`), a print (-p), its help, with a pipe for its input or output, or with SPEEDY_AGY_PLAIN set."""
+    if (os.environ if env is None else env).get('SPEEDY_AGY_PLAIN'):
+        return False
+    if not (sys.stdin.isatty() and sys.stdout.isatty() if tty is None else tty):
+        return False
+    if argv and not argv[0].startswith('-'):
+        return False
+    return not any(arg.split('=', 1)[0] in PLAIN_FLAGS for arg in argv)
+
+
+def real_agy(path=None, shim_dir=None, own=None):
+    """agy's own program: where its installer puts it (`own`), else the first on the PATH that is not the
+    launcher in `shim_dir`, which runs this host."""
+    if own is None:
+        own = (os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe') if sys.platform == 'win32'
+               else os.path.join(os.path.expanduser('~'), '.local', 'bin', 'agy'))
+    if own and os.path.isfile(own):
+        return own
+    skip = os.path.normcase(os.path.abspath(SHIM_DIR if shim_dir is None else shim_dir))
+    folders = [folder for folder in (os.environ.get('PATH', '') if path is None else path).split(os.pathsep)
+               if folder and os.path.normcase(os.path.abspath(folder)) != skip]
+    return shutil.which('agy', path=os.pathsep.join(folders)) or 'agy'
+
+
+def run_plain(argv):
+    """agy alone, with `argv`: its exit code."""
+    agy = real_agy()
+    if sys.platform != 'win32':
+        os.execv(agy, [agy] + argv)
+    import subprocess
+    try:
+        return subprocess.call([agy] + argv)
+    except KeyboardInterrupt:
+        return 130
+
+
 def short_path(path):
     """`path` with no spaces, as agy's status line command takes it (agy hands it to cmd, which a quote
     trips): its short name on Windows when it has a space."""
@@ -1105,10 +1155,7 @@ class Host:
         self.noted = 0
 
     def agy_argv(self):
-        exe = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'agy', 'bin', 'agy.exe')
-        if not os.path.exists(exe):
-            exe = 'agy'
-        return [exe, '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path] + self.argv
+        return [real_agy(), '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path] + self.argv
 
     def spawn(self, argv):
         import winpty
@@ -2708,11 +2755,13 @@ class Host:
         return 0
 
     def resume_command(self):
-        """What runs this conversation again with the bar: speedy-agy.cmd by its whole path (it is on no PATH),
-        `--conversation <id>`; '' with none, or with an id that is not one."""
+        """What runs this conversation again with the bar: `agy --conversation <id>` with the launcher installed,
+        else speedy-agy.cmd by its whole path; '' with no id, or with an id that is not one."""
         conversation = self.conversation or self.log.state.get('conversation') or ''
         if not CONVERSATION_ID.fullmatch(conversation):
             return ''
+        if os.path.isfile(os.path.join(SHIM_DIR, SHIM_NAME)):
+            return 'agy --conversation %s' % conversation
         launcher = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'speedy-agy.cmd')
         # A path with a space or a sign a shell reads: quoted, and run with & (what PowerShell needs).
         launcher = '& "%s"' % launcher if re.search(r'[\s&|<>^;()]', launcher) else launcher
@@ -2783,14 +2832,15 @@ class Host:
                 time.sleep(0.1)
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    # agy's subcommands, prints and pipes, and agy where the host does not run yet: agy alone.
+    if sys.platform != 'win32' or not screen_wanted(argv):
+        return run_plain(argv)
     # A thread's failure goes to the debug file: on the window it would be drawn over agy's screen.
     threading.excepthook = lambda found: debug('thread', ''.join(
         __import__('traceback').format_exception(found.exc_type, found.exc_value, found.exc_traceback)))
-    if sys.platform != 'win32':
-        sys.stderr.write('speedy-code para agy corre por ahora solo en Windows\n')
-        return 2
-    return Host(sys.argv[1:]).run()
+    return Host(argv).run()
 
 
 if __name__ == '__main__':

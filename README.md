@@ -51,6 +51,13 @@ Both scripts add the clone as the `speedy-code` marketplace, install the plugin 
 Restart Claude Code: the footer shows at the bottom right. ⚙️ → **Instalación** → **Instalar / reparar
 todo** runs the same setup again at any time.
 
+### Antigravity CLI (agy)
+
+With agy installed, the installer's last step makes `agy` open agy with speedy's bar, explorer and status
+line, as `claude` opens Claude Code with its footer: open a new terminal and type `agy`. Subcommands,
+`-p` and pipes go to agy alone. See [plugins/speedy-code/agy/README.md](plugins/speedy-code/agy/README.md).
+Windows only for now: on macOS `agy` stays agy alone.
+
 ### Update
 
 ```bash
@@ -59,7 +66,7 @@ git pull
 claude plugin marketplace update speedy-code
 ```
 
-Then restart Claude Code (or 🔄 in the footer).
+Then restart Claude Code (or 🔄 in the footer). `agy` runs the clone's host, so the pull updates it too.
 
 ### From GitHub, without a clone
 
@@ -110,6 +117,8 @@ plugins/speedy-code/              the plugin: what Claude Code copies and runs
   setup/extras.py                   the setup's checks: ffmpeg, git, the other machines, Accessibility
   setup/uninstall.ps1, uninstall.sh removes what the setup installed, and nothing of the person's
   setup/claude_prefs.py             Claude Code preferences the setup sets
+  setup/agy_command.py              the `agy` command: agy with the bar, first on the PATH
+  agy/                              speedy-code for the Antigravity CLI: the host, its explorer, its tests
   statusline/                       the colored status line (statusline.ps1, statusline.py)
   tests/speedy-code.test.tsx        the tests
   types/index.d.ts                  the state contract

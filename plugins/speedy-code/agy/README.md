@@ -1,0 +1,77 @@
+# speedy-code for the Antigravity CLI (agy)
+
+The same bar of buttons, explorer and status line as speedy-code in Claude Code, for Google's Antigravity
+CLI. agy lets no plugin draw in its screen, so a small host (`host.py`) runs agy in a pseudo console and
+draws speedy around it: the bar on the last row, the status line over it, the explorer at the right.
+
+## Install
+
+The repository's installer does it, with the rest of speedy-code (see the [README](../../../README.md)):
+its last step, **Creando el comando agy**, needs agy itself installed first, with its own installer. To run only that step again:
+
+```powershell
+# Windows
+& "$HOME\.claude\speedy-code\venv\Scripts\python.exe" "$HOME\.claude\local-mods\plugins\speedy-code\setup\agy_command.py" install
+```
+
+```bash
+# macOS
+~/.claude/speedy-code/venv/bin/python ~/.claude/local-mods/plugins/speedy-code/setup/agy_command.py install
+```
+
+Then open a new terminal.
+
+## Run
+
+```
+agy
+```
+
+That is all: `agy` opens agy with the bar, as `claude` opens Claude Code with speedy's footer. Every flag
+of agy goes through (`agy -c`, `agy --conversation <id>`, `agy --model …`). On leaving, the window says the
+command that comes back to the conversation, `agy --conversation <id>`, already typed at the prompt.
+
+What the bar has nothing to add to goes straight to agy, with no host in between:
+
+| Typed | Runs |
+| --- | --- |
+| `agy`, `agy -c`, `agy --conversation <id>`, `agy -i "…"` | agy with the bar |
+| `agy conversations list`, `agy update`, any subcommand | agy alone |
+| `agy -p "…"`, `agy --help`, `agy … \| more` (a pipe) | agy alone |
+| `SPEEDY_AGY_PLAIN=1 agy` (PowerShell: `$env:SPEEDY_AGY_PLAIN=1; agy`) | agy alone |
+
+### How the `agy` command works
+
+`setup/agy_command.py install` writes a launcher named `agy` into `~/.claude/speedy-code/command`
+(`agy.cmd`, and `agy` for Git Bash, on Windows; `agy` on macOS) and puts that folder first on the PATH:
+on Windows in the user's Path, on macOS in `~/.zshrc` (and `~/.bash_profile` when there is one), between a
+comment line naming the script and the `export PATH=…` line. The launcher runs `host.py` of the clone at
+`~/.claude/local-mods`, so `git pull` (or `sc claude`) updates it with nothing to install again. The host
+finds agy itself by its own path (`%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bin/agy`, else the next
+`agy` on the PATH), never the launcher, so agy's own updates are not touched.
+
+`agy_command.py remove` takes the launcher and the PATH entry away; the setup's uninstaller runs it.
+`plugins/speedy-code/agy/speedy-agy.cmd` still runs the host by its whole path, for a shortcut made before.
+
+## Platforms
+
+Windows (Windows Terminal, PowerShell or Git Bash in it). On macOS the host does not run yet: `agy` there
+runs agy alone, without the bar.
+
+## Files
+
+```text
+host.py        the host: agy in a pseudo console, the bar, the menus, the status line's row
+explorer.py    the explorer at the right, Claude Code's (filters with && and ||, another machine by ssh)
+speedy.py      what the buttons do: the voice, the histories, the capture, the pen, the dictation
+status.py      speedy's status line, from the JSON agy hands its status line command
+retype.py      types the command back to the conversation at the shell's prompt once the host ends
+speedy-agy.cmd the host by its whole path (Windows)
+test_*.py      the tests: python -m unittest test_host test_explorer test_speedy test_command
+```
+
+Tests, from this folder, with the mod's Python:
+
+```powershell
+& "$HOME\.claude\speedy-code\venv\Scripts\python.exe" -m unittest test_host test_explorer test_speedy test_command
+```

@@ -216,6 +216,11 @@ leaves the machine. ▾ picks the microphone; the choice is kept.
 /speedy voces    open the voice menu
 ```
 
+## Antigravity CLI (agy)
+
+The same bar, explorer and status line run around Google's Antigravity CLI: type `agy` in a new terminal
+once the setup has run. See [agy/README.md](agy/README.md).
+
 ## Requirements
 
 - Windows 10 or 11, with PowerShell 5.1 (it ships with Windows); or macOS.

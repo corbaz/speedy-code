@@ -23,6 +23,12 @@ if ((Split-Path -Leaf $Data) -ne 'speedy-code' -or -not (Test-Path -LiteralPath 
   exit 1
 }
 $failed = $false
+# The `agy` launcher and its Path entry first, with the environment's Python still there (agy_command.py).
+$python = Join-Path $Data 'venv\Scripts\python.exe'
+if (Test-Path -LiteralPath $python) {
+  $said = (& $python (Join-Path $PSScriptRoot 'agy_command.py') remove) -join ' '
+  Say "info agy: $($said -replace '^(ok|fail) ', '')"
+}
 foreach ($name in @('venv', 'models', 'bin')) {
   $folder = Join-Path $Data $name
   if (-not (Test-Path -LiteralPath $folder)) { Say "info $name`: no estaba"; continue }

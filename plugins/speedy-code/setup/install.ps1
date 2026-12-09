@@ -139,6 +139,13 @@ Extra 'git' 'Buscando git' @('git')
 Extra 'remotes' 'Probando las otras máquinas (ssh)' @('remotes')
 Extra 'access' 'Revisando el permiso de Accesibilidad (macOS)' @('access')
 
+# `agy` with the bar, typed as `claude` is: a launcher first on the user's Path (see agy_command.py).
+Step 'agy' 'Creando el comando agy (agy con la barra de speedy)' {
+  $said = (& $python (Join-Path $PSScriptRoot 'agy_command.py') install) -join ' '
+  if ($said -notlike 'ok *') { throw ($said -replace '^fail ', '') }
+  $said.Substring(3)
+}
+
 Step 'groq' 'Buscando la clave de Groq de la pluma' {
   if ($GroqKey) {
     [Environment]::SetEnvironmentVariable('GROQ_API_KEY', $GroqKey, 'User')
