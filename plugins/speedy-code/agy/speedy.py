@@ -393,6 +393,12 @@ def clipboard_command(*args):
     return run([python(), os.path.join(HOOKS, 'clipboard.py'), args[0], CLIPBOARD_DIR] + list(args[1:]), timeout=20)
 
 
+def keep_text(text):
+    """A text into the history of texts (▾ of 📥), as if it had been copied."""
+    return run([python(), os.path.join(HOOKS, 'clipboard.py'), 'add-text', CLIPBOARD_DIR], data=text.encode('utf-8'),
+               timeout=20).strip() == 'kept'
+
+
 def watch_clipboard():
     """clipboard.py watching Windows' clipboard while this host lives, as Claude Code's session starts it:
     every text and image copied goes to the history the ▾ menus show."""

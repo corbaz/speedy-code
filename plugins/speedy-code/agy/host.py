@@ -1059,11 +1059,13 @@ class Host:
         self.dropped = next((one.dropped for one in self.placed if one.key == 'more'), [])
         debug('bar', 'row:%d ' % self.bar_row() + ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
         notices = getattr(self, 'notices_on', False)
-        self.console.write(draw(self.placed, self.bars, self.bar_row(), self.flashed, '' if notices else self.note))
+        # A notice's emojis drawn as the bar's glyphs, when the bar has them.
+        note = nerd_text(self.note) if self.note and self.icons() == 'nerd' else self.note
+        self.console.write(draw(self.placed, self.bars, self.bar_row(), self.flashed, '' if notices else note))
         if getattr(self, 'status_on', False):
             self.console.write(self.status_line())
         if notices:
-            self.console.write(notice_line(self.note, self.rows, self.cols))
+            self.console.write(notice_line(note, self.rows, self.cols))
 
     def icons(self):
         """'nerd' or 'emoji': as picked in ⚙, else as Claude Code's bar has them."""
@@ -1293,36 +1295,62 @@ class Host:
             time.sleep(0.05)
         return self.mirror.draft() == wanted
 
-    def empty_prompt(self, key):
-        """Whether agy's prompt is there and empty, so a command can be typed in it; else the bar says why.
-        A button never clears the person's text nor sends it: only 🗑 clears it and only ⏎ sends it."""
-        draft = self.mirror.draft()
-        if draft is None or self.mirror.panel_open():
-            self.flash(key, 'speedy: agy tiene un panel abierto; Esc lo cierra')
-            return False
-        if draft:
-            self.flash(key, 'speedy: el prompt tiene texto; 🗑 lo borra')
-            return False
-        return True
-
     def command(self, key, text):
-        """A slash command, typed in agy's empty prompt and sent once agy shows it there whole; whether it was."""
+        """A slash command, typed in agy's prompt and sent once agy shows it there whole; whether it was. Text
+        the person had in the prompt is kept, the prompt emptied for the command, and the text put back once
+        agy gives the prompt back (its panel closed); nothing of the person's is ever sent by a button."""
         # The person's keys wait until the command is sent or taken back: typed in between, they would be
         # cleared with it or sent with it.
         with self.holding_keys():
-            if not self.empty_prompt(key):
+            draft = self.mirror.draft()
+            if draft is None or self.mirror.panel_open():
+                self.flash(key, 'speedy: agy tiene un panel abierto; Esc lo cierra')
+                return False
+            if draft and not self.clear_prompt():
+                self.flash(key, 'speedy: agy no dejó vaciar el prompt para %s' % text)
                 return False
             self.type_keys(text)
             if not self.wait_draft(text, 2.0):
                 # Not shown as typed (agy busy, a key lost): taken back, never sent.
                 debug('command', 'not shown: %r' % self.mirror.draft())
                 self.clear_prompt()
+                if draft:
+                    self.paste(draft)
                 self.flash(key, 'speedy: agy no tomó %s; probá de nuevo' % text)
                 return False
             # agy lists the commands that match as the text comes; an Enter before the list is up was lost.
             time.sleep(0.4)
             self.send(ENTER)
-            return True
+        if draft:
+            threading.Thread(target=self.put_back, args=(draft, text), daemon=True).start()
+        return True
+
+    def put_back(self, kept, text, seconds=900, pause=0.1):
+        """The person's text, kept while a command ran, pasted again once agy's prompt is back and empty (a
+        moment in a row, its panel closed). Should the person have written something else there meanwhile, it
+        goes to the history of texts (▾ of 📥) instead, and the bar says so."""
+        end = time.monotonic() + seconds
+        still = 0
+        # After /exit (🔄, 📍) the text goes to the agy that starts next, not to the one ending.
+        ending, generation = text == '/exit', getattr(self, 'generation', 0)
+        while time.monotonic() < end and not self.closing.is_set():
+            time.sleep(pause)
+            if ending:
+                ending = getattr(self, 'generation', 0) == generation
+                continue
+            draft = self.mirror.draft()
+            if draft == '' and not self.mirror.panel_open():
+                still += 1
+                if still >= 3:
+                    self.paste(kept)
+                    self.say('volví a poner tu texto en el prompt')
+                    return
+                continue
+            still = 0
+            if draft and draft != text:
+                break
+        speedy.keep_text(kept)
+        self.say('tu texto quedó en el historial de textos (▾ de 📥): el prompt ya tenía otro')
 
     @contextlib.contextmanager
     def holding_keys(self):

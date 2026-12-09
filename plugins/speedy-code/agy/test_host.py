@@ -431,7 +431,7 @@ class Guards(unittest.TestCase):
 
     def test_keys_typed_while_a_command_goes_wait_for_it(self):
         one = self.fake()
-        one.empty_prompt = lambda key: True
+        one.mirror = type('Copy', (), {'draft': lambda self: '', 'panel_open': lambda self: False})()
         one.wait_draft = lambda wanted, seconds: True
         # The person types `z` while the button types /copy.
         one.type_keys = lambda text: (one.sent.append(text), one.forward('z'))
@@ -439,6 +439,73 @@ class Guards(unittest.TestCase):
         self.assertEqual(one.sent, ['/copy', host.ENTER, 'z'])
         one.forward('y')
         self.assertEqual(one.sent[-1], 'y')
+
+    def test_text_in_the_prompt_is_kept_through_a_command_and_put_back(self):
+        one = self.fake()
+        one.closing = threading.Event()
+        drafts = iter(['mi texto', '/config', None, None, '', '', '', ''])
+        one.mirror = type('Copy', (), {'draft': lambda self: next(drafts), 'panel_open': lambda self: False})()
+        one.clear_prompt = lambda: one.sent.append('clear') or True
+        one.type_keys = one.sent.append
+        one.wait_draft = lambda wanted, seconds: True
+        one.paste = lambda text: one.sent.append(('paste', text))
+        one.say = one.notes.append
+        put = []
+        saved = threading.Thread
+        threading.Thread = lambda target, args, daemon: type('T', (), {'start': lambda self: put.append(args)})()
+        try:
+            self.assertTrue(one.command('agyconfig', '/config'))
+        finally:
+            threading.Thread = saved
+        self.assertEqual(one.sent, ['clear', '/config', host.ENTER])
+        self.assertEqual(put, [('mi texto', '/config')])
+        # agy's panel up (no prompt), then the prompt back empty: the text goes back.
+        one.put_back('mi texto', '/config', seconds=5, pause=0)
+        self.assertEqual(one.sent[-1], ('paste', 'mi texto'))
+        self.assertEqual(one.notes, ['volví a poner tu texto en el prompt'])
+
+    def test_text_kept_through_a_restart_goes_to_the_agy_that_starts(self):
+        one = self.fake()
+        one.closing = threading.Event()
+        one.generation = 1
+        polls = []
+
+        def draft():
+            polls.append(one.generation)
+            if len(polls) == 1:
+                one.generation = 2
+            return ''
+        one.mirror = type('Copy', (), {'draft': lambda self: draft(), 'panel_open': lambda self: False})()
+        one.paste = lambda text: one.sent.append(('paste', text))
+        one.say = one.notes.append
+        # While the old agy ends its prompt looks empty: nothing is pasted until the next one runs.
+        one.generation = 1
+        ticks = iter([1, 1, 1, 2])
+        saved = time.sleep
+        time.sleep = lambda seconds: setattr(one, 'generation', next(ticks, 2))
+        try:
+            one.put_back('mi texto', '/exit', seconds=5, pause=0)
+        finally:
+            time.sleep = saved
+        self.assertEqual(one.sent, [('paste', 'mi texto')])
+        self.assertTrue(all(generation == 2 for generation in polls))
+
+    def test_text_written_meanwhile_sends_the_kept_one_to_the_history(self):
+        one = self.fake()
+        one.closing = threading.Event()
+        drafts = iter([None, 'otra cosa'])
+        one.mirror = type('Copy', (), {'draft': lambda self: next(drafts), 'panel_open': lambda self: False})()
+        one.paste = lambda text: one.sent.append(('paste', text))
+        one.say = one.notes.append
+        kept = []
+        saved = host.speedy.keep_text
+        host.speedy.keep_text = kept.append
+        try:
+            one.put_back('mi texto', '/config', seconds=5, pause=0)
+        finally:
+            host.speedy.keep_text = saved
+        self.assertEqual((kept, one.sent), (['mi texto'], []))
+        self.assertIn('historial de textos', one.notes[0])
 
     def test_clear_gives_up_on_a_prompt_that_stays(self):
         one = self.fake()
@@ -857,6 +924,14 @@ class Footer(unittest.TestCase):
         # Centered: as many cells before it as after.
         column = int(re.search('\x1b\\[(\\d+)G', notice).group(1))
         self.assertLessEqual(abs((column - 1) - (120 - (column - 1) - host.cells('speedy: algo pasó'))), 1)
+
+    def test_a_notices_emojis_drawn_as_the_bars_glyphs(self):
+        one, written = self.fake(False, True)
+        one.settings = type('Settings', (), {'icons': 'nerd'})()
+        one.flash(None, 'speedy: 🗑 lo borra')
+        notice = ''.join(written)
+        self.assertIn(host.NERD_ICONS['🗑'], notice)
+        self.assertNotIn('🗑', notice)
 
     def test_notices_off_tell_nothing_and_the_bar_ends_the_window(self):
         one, written = self.fake(False, False)
