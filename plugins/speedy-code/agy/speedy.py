@@ -205,6 +205,15 @@ class Settings:
         self.write('notices', bool(value))
 
     @property
+    def labels(self):
+        """Whether a button's name shows over it while the pointer is on it (⚙ → Barra de Estado → Etiquetas)."""
+        return self.switch('labels')
+
+    @labels.setter
+    def labels(self, value):
+        self.write('labels', bool(value))
+
+    @property
     def icons(self):
         """'nerd' or 'emoji': as picked in ⚙, else as Claude Code's bar has them."""
         own = self.read().get('icons')

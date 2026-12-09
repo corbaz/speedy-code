@@ -894,6 +894,16 @@ class Reports(unittest.TestCase):
         self.assertEqual((sent[-1], closed), ('a', [1]))
 
 
+class HeldAnswers(unittest.TestCase):
+    def test_the_windows_answers_are_not_held_with_the_keys(self):
+        one = object.__new__(host.Host)
+        one.hold_lock, one.holding, one.held, sent = threading.Lock(), 1, [], []
+        one.send = sent.append
+        one.forward('a\x1b[6;30;9t\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\b')
+        self.assertEqual(sent, ['\x1b[6;30;9t', '\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\'])
+        self.assertEqual(one.held, ['ab'])
+
+
 class Footer(unittest.TestCase):
     """The status line over the bar and the notices under it, each as ⚙ has it."""
 
@@ -1023,12 +1033,12 @@ class Attached(unittest.TestCase):
         self.assertEqual(mirror.attached(), (2, 4, 5, 20))
         self.assertIsNone(host.Mirror(10, 60).attached())
 
-    def test_a_click_on_agys_line_opens_the_list(self):
+    def test_a_click_on_agys_line_opens_the_popup(self):
         one = object.__new__(host.Host)
         one.rows, one.cols, one.menu, one.explorer, one.attached = 30, 120, None, None, ['a.png']
         one.mirror = type('Copy', (), {'attached': lambda self: (1, 25, 5, 20)})()
         opened = []
-        one.open_menu = opened.append
+        one.open_attached = lambda: opened.append('attached')
         one.filter = type('Filter', (), {'wants_mouse': lambda self: True})()
         one.send = lambda text: opened.append('agy')
         one.mouse(0, 10, 25, True, 'press')
@@ -1036,6 +1046,86 @@ class Attached(unittest.TestCase):
         self.assertEqual(opened, ['attached'])
         one.mouse(0, 10, 25, False, 'release')
         self.assertEqual(opened, ['attached'])
+
+    def test_the_popup_shows_the_images_attached_checked_and_a_card_opens_the_viewer(self):
+        folder = tempfile.mkdtemp()
+        try:
+            first, second = os.path.join(folder, 'uno.png'), os.path.join(folder, 'dos.jpg')
+            for path in (first, second):
+                with open(path, 'wb') as file:
+                    file.write(b'x')
+            one = object.__new__(host.Host)
+            one.attached, one.copies, notes, viewed, seen = [first, second], None, [], [], {}
+            one.say = notes.append
+            one.sign = lambda: {}
+            one.view_file = viewed.append
+            one.show_info = viewed.append
+
+            def spawn(script, env):
+                with open(os.path.join(env['SPEEDY_COPIES'], 'history.json'), encoding='utf-8') as file:
+                    seen['history'] = json.load(file)
+                seen['env'] = env
+                seen['files'] = sorted(os.listdir(os.path.join(env['SPEEDY_COPIES'], 'images')))
+                return type('Popup', (), {'poll': lambda self: 0})()
+            saved = host.speedy.spawn, host.speedy.lines_of, host.state_dir, host.speedy.read_history
+            host.speedy.spawn = spawn
+            host.speedy.lines_of = lambda process: iter(['shown', 'pick 2', 'unpaste 1'])
+            host.state_dir = lambda: folder
+            host.speedy.read_history = lambda: {'images': []}
+            try:
+                one.open_attached()
+                time.sleep(0.2)
+            finally:
+                host.speedy.spawn, host.speedy.lines_of, host.state_dir, host.speedy.read_history = saved
+            self.assertEqual([image['id'] for image in seen['history']['images']], [1, 2])
+            self.assertEqual(seen['files'], ['1.png', '2.jpg'])
+            self.assertEqual((seen['env']['SPEEDY_CHECKED'], seen['env']['SPEEDY_TITLE']), ('1,2', 'Imágenes Adjuntas'))
+            self.assertEqual(viewed, [second])
+            self.assertIn('agy no deja sacar', notes[0])
+            # Its own folder goes with the popup.
+            self.assertFalse(os.path.exists(seen['env']['SPEEDY_COPIES']))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+class Labels(unittest.TestCase):
+    def test_label_case(self):
+        self.assertEqual(host.label_case('historial de textos'), 'Historial de Textos')
+        self.assertEqual(host.label_case('configuración de agy'), 'Configuración de agy')
+
+    def fake(self):
+        one = object.__new__(host.Host)
+        written, sent = [], []
+        one.console = type('Window', (), {'write': lambda self, text: written.append(text)})()
+        one.lock, one.rows, one.cols, one.menu, one.explorer = threading.Lock(), 30, 120, None, None
+        one.status_on, one.notices_on, one.status_data, one.started = False, False, None, 0
+        one.settings = type('Settings', (), {'labels': True})()
+        one.mirror = type('Copy', (), {'paint': lambda self, first, last: '[agy %d]' % first})()
+        one.filter = type('Filter', (), {'mouse': set()})()
+        one.send = sent.append
+        button = host.Button('texts', ' ▾ ', '#ffffff', 'historial de textos')
+        button.start = 40
+        one.placed = [button]
+        return one, written, sent
+
+    def test_the_pointer_on_a_button_names_it_and_leaving_takes_it_away(self):
+        one, written, sent = self.fake()
+        one.mouse(35, 41, 30, True, '\x1b[<35;41;30M')
+        self.assertIn('Historial de Textos', written[-1])
+        self.assertIn('\x1b[29;', written[-1])
+        one.mouse(35, 10, 12, True, '\x1b[<35;10;12M')
+        self.assertEqual(written[-1], '[agy 29]')
+        # agy asked for no moves: it gets none.
+        self.assertEqual(sent, [])
+        one.filter.mouse = {'1003'}
+        one.mouse(35, 10, 12, True, '\x1b[<35;10;12M')
+        self.assertEqual(sent, ['\x1b[<35;10;12M'])
+
+    def test_labels_off_name_nothing(self):
+        one, written, _ = self.fake()
+        one.settings.labels = False
+        one.mouse(35, 41, 30, True, '\x1b[<35;41;30M')
+        self.assertEqual(written, [])
 
 
 class StatusLine(unittest.TestCase):

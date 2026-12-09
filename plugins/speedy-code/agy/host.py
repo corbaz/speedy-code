@@ -25,6 +25,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 import threading
@@ -75,7 +76,7 @@ SEQUENCE = re.compile(
 # A sequence begun at the end of a read and not ended in it.
 UNFINISHED = re.compile(r'\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[P_^X][\s\S]*|[ -/]*)\Z')
 # The mouse modes the host keeps on for its own buttons: agy turning them off only stops its own reports.
-HOST_MOUSE = {'1000', '1006'}
+HOST_MOUSE = {'1000', '1003', '1006'}
 MOUSE_MODES = {'9', '1000', '1001', '1002', '1003', '1005', '1006', '1015', '1016'}
 ALT_SCREENS = {'47', '1047', '1049'}
 # Modes agy asks the terminal about (DECRQM) as it starts, answered by the host as Windows Terminal answers
@@ -353,7 +354,9 @@ KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]|\x1b[^\x1b\[O]|.', re.S)
 ENTER = '\r'
 # The window's answers to agy's questions (where the cursor is, what the terminal is, a mode's state, its
 # keyboard's flags): never a key of the person's.
-REPORT = re.compile(r'\x1b\[[?>=]?[\d;]*(R|c|n|\$y|u)')
+REPORT = re.compile(r'\x1b\[[?>=]?[\d;]*(R|c|n|\$y|u|t)')
+# The same answers inside what the window sent, with its color and string answers (OSC, DCS), whole.
+REPORTS = re.compile(r'\x1b\[[?>=]?[\d;]*(?:R|c|n|\$y|u|t)|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)')
 SHIFT_TAB = '\x1b[Z'
 PASTE = '\x16'
 # The signs a paste must not carry: control characters but the newline and the tab (an ESC could end the
@@ -575,6 +578,35 @@ def notice_line(note, row, cols):
     shown = text_line(note, max(10, cols - 2)) if note else ''
     column = 1 + max(0, (cols - cells(shown)) // 2)
     return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K\x1b[%dG%s%s\x1b[0m\x1b8' % (row, column, hex_color('#ffd43b'), shown)
+
+
+# A button's name over it while the pointer is on it, as Claude Code's bar shows them: dark on yellow, every
+# word with a capital but the small ones after the first.
+LABEL_TEXT, LABEL_FILL = '#1a1a1a', '#ffd43b'
+LABEL_NAMES = {'agy', 'speedy'}
+LABEL_SMALL = {'de', 'del', 'el', 'la', 'las', 'los', 'lo', 'y', 'o', 'en', 'con', 'a', 'al', 'por', 'para'}
+
+
+def label_case(text):
+    """`historial de textos` as `Historial de Textos`."""
+    words = re.split(r'(\w+)', text)
+    first = True
+    for index in range(1, len(words), 2):
+        word = words[index]
+        small = not first and word.lower() in LABEL_SMALL
+        first = False
+        # Names written in small letters stay so (agy).
+        words[index] = word.lower() if small or word in LABEL_NAMES else word[:1].upper() + word[1:]
+    return ''.join(words)
+
+
+def label_line(one, row, cols):
+    """The text that draws button `one`'s name on `row`, centered over it and kept inside the window."""
+    text = ' %s ' % label_case(one.tip)
+    column = one.start + one.width // 2 - cells(text) // 2
+    column = max(1, min(column, cols - cells(text) + 1))
+    return '\x1b7\x1b[%d;%dH\x1b[0m%s%s\x1b[1m%s\x1b[0m\x1b8' % (row, column, hex_color(LABEL_FILL, True),
+                                                            hex_color(LABEL_TEXT), text)
 
 
 def hit(placed, column):
@@ -1066,6 +1098,29 @@ class Host:
             self.console.write(self.status_line())
         if notices:
             self.console.write(notice_line(note, self.rows, self.cols))
+        hovered = getattr(self, 'hovered', None)
+        if hovered is not None and self.menu is None:
+            one = next((one for one in self.placed if one.key == hovered), None)
+            if one is not None:
+                self.console.write(label_line(one, self.bar_row() - 1, self.cols))
+
+    def hover(self, x, y):
+        """The button under the pointer, its name shown over it (⚙ → Etiquetas); the name taken away when the
+        pointer leaves it."""
+        settings = getattr(self, 'settings', None)
+        one = hit(self.placed, x) if y == self.bar_row() and (settings is None or settings.labels) else None
+        key = one.key if one is not None else None
+        if key == getattr(self, 'hovered', None):
+            return
+        with self.lock:
+            self.hovered = key
+            row = self.bar_row() - 1
+            if getattr(self, 'status_on', False):
+                self.console.write(self.status_line())
+            elif self.menu is None:
+                self.console.write(self.mirror.paint(row, row))
+            if one is not None and self.menu is None:
+                self.console.write(label_line(one, row, self.cols))
 
     def icons(self):
         """'nerd' or 'emoji': as picked in ⚙, else as Claude Code's bar has them."""
@@ -1239,6 +1294,15 @@ class Host:
             pass
 
     def mouse(self, button, x, y, pressed, raw):
+        if button & 32:
+            # The pointer moving: over the bar it names the button under it; agy gets the move only when it
+            # asked for moves (the host asks for them all, for the names).
+            self.hover(x, y)
+            modes = self.filter.mouse
+            if (y <= self.agy_rows() and x <= self.agy_cols() and self.menu is None
+                    and ('1003' in modes or '1002' in modes and button & 3 != 3)):
+                self.send(raw)
+            return
         # A press the host took is its own with its release: agy never gets a release of no press of its.
         if not pressed and button in (0, 1, 2) and getattr(self, 'took', False):
             self.took = False
@@ -1279,9 +1343,9 @@ class Host:
         if pressed and button == 0 and self.attached:
             found = self.mirror.attached()
             if found and y == found[1] and found[2] - 3 <= x <= found[3]:
-                # agy's `🖼 2 media attached`: the images it holds, in a menu, each shown in the viewer.
+                # agy's `🖼 2 media attached`: the images it holds, in the popup of images.
                 self.took = True
-                threading.Thread(target=self.open_menu, args=('attached',), daemon=True).start()
+                threading.Thread(target=self.open_attached, daemon=True).start()
                 return
         if self.filter.wants_mouse():
             self.send(raw)
@@ -1368,12 +1432,18 @@ class Host:
                         self.send(held)
 
     def forward(self, keys):
-        """The person's keys to agy, or kept for it while a button types there."""
+        """The person's keys to agy, or kept for it while a button types there. The window's answers to agy's
+        questions go at once: held, they would come after agy stopped waiting for them, and agy would write
+        them in its prompt as typed (`6;30;9t`)."""
         with self.hold_lock:
-            if self.holding:
-                self.held.append(keys)
-            else:
+            if not self.holding:
                 self.send(keys)
+                return
+            for answer in REPORTS.findall(keys):
+                self.send(answer)
+            rest = REPORTS.sub('', keys)
+            if rest:
+                self.held.append(rest)
 
     def clear_prompt(self):
         """Empties agy's prompt whatever its lines and its cursor: each round empties a line (Ctrl+K and
@@ -1479,8 +1549,6 @@ class Host:
                 threading.Thread(target=self.load_voices, daemon=True).start()
         elif key == 'more':
             self.menu = Menu('more', 'Más', GRAY, self.more_rows)
-        elif key == 'attached':
-            self.menu = Menu('attached', '🖼️ Imágenes adjuntas', '#b197fc', self.attached_rows)
         elif key == 'settings':
             self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows)
         elif key == 'texts':
@@ -1977,18 +2045,58 @@ class Host:
                                                           one.get('height', '?'))
         return os.path.basename(path)
 
-    def attached_rows(self, width):
-        """Each image attached: its number, its name; a click shows it in the viewer."""
-        rows = []
+    def attached_folder(self):
+        """A folder that holds the images attached as a history of their own (history.json and images/), so
+        the popup of the images copied shows them: number 1 the first one attached."""
+        folder = os.path.join(state_dir(), 'attached-%d' % os.getpid())
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(os.path.join(folder, 'images'))
+        known = {os.path.normpath(os.path.join(speedy.CLIPBOARD_DIR, one.get('file', ''))): one
+                 for one in speedy.read_history()['images']}
+        images = []
         for number, path in enumerate(self.attached, 1):
-            rows.append(Row([(' 🖼️ %d ' % number, '#b197fc', True, True),
-                             (' ' + text_line(self.image_name(path), width - 10), '#e9ecef', False)],
-                            lambda path=path: self.show_attached(path)))
-        return rows or [Row([('No hay imágenes adjuntas.', MUTED, False)])]
+            name = 'images/%d%s' % (number, os.path.splitext(path)[1] or '.png')
+            try:
+                shutil.copyfile(path, os.path.join(folder, name))
+            except OSError:
+                continue
+            one = known.get(os.path.normpath(path), {})
+            at = one.get('at') or time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(path)))
+            images.append({'id': number, 'file': name, 'at': at})
+        with open(os.path.join(folder, 'history.json'), 'w', encoding='utf-8') as file:
+            json.dump({'next': len(self.attached) + 1, 'texts': [], 'images': images}, file)
+        return folder, [one['id'] for one in images]
 
-    def show_attached(self, path):
-        self.close_menu()
-        self.view_file(path)
+    def open_attached(self):
+        """A click on agy's `media attached`: the images attached, in the popup of images (copies.ps1), each
+        checked. A card pressed shows it in the viewer; its ⓘ, what it is."""
+        if self.copies is not None and self.copies.poll() is None:
+            speedy.kill(self.copies)
+            self.copies = None
+        folder, numbers = self.attached_folder()
+        if not numbers:
+            self.say('no encuentro los archivos de las imágenes adjuntas')
+            return
+        env = dict(self.sign(), SPEEDY_COPIES=folder, SPEEDY_CHECKED=','.join(map(str, numbers)),
+                   SPEEDY_TITLE='Imágenes Adjuntas')
+        try:
+            process = speedy.spawn(speedy.script('copies.ps1'), env)
+        except OSError as error:
+            self.say('no pude mostrar las imágenes adjuntas: %s' % error)
+            return
+        self.copies = process
+        try:
+            for line in speedy.lines_of(process):
+                word, _, value = line.strip().partition(' ')
+                path = self.attached[int(value) - 1] if value.isdigit() and 0 < int(value) <= len(self.attached) else ''
+                if word == 'pick' and path:
+                    threading.Thread(target=self.view_file, args=(path,), daemon=True).start()
+                elif word == 'info' and path:
+                    threading.Thread(target=self.show_info, args=(path,), daemon=True).start()
+                elif word in ('unpaste', 'delete', 'clear'):
+                    self.say('agy no deja sacar del prompt una imagen ya adjunta; 🗑 borra el prompt entero')
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     # -- ⚙ speedy's own settings, as Claude Code's ⚙ has them
 
@@ -2017,7 +2125,9 @@ class Host:
                     (' ◈  Iconos ', '#b197fc', '● Nerd Fonts' if nerd else '○ emojis', nerd,
                      ' Volver a los emojis ' if nerd else ' Usar Nerd Fonts ', self.switch_icons),
                     (' 💬 Avisos ', '#ffd43b', '● debajo de la barra' if self.notices_on else '○ apagados',
-                     self.notices_on, ' Apagar ' if self.notices_on else ' Encender ', self.switch_notices)):
+                     self.notices_on, ' Apagar ' if self.notices_on else ' Encender ', self.switch_notices),
+                    (' 🏷️ Etiquetas ', '#ffa94d', '● sobre cada botón' if self.settings.labels else '○ ocultas',
+                     self.settings.labels, ' Ocultar ' if self.settings.labels else ' Mostrar ', self.switch_labels)):
                 row = Row([(label + ' ' * (22 - cells(label)), color, True), (state.ljust(22), GREEN if on else MUTED, on)],
                           actions={})
                 row.actions[len(row.parts)] = work
@@ -2081,6 +2191,10 @@ class Host:
     def switch_notices(self):
         self.notices_on = self.settings.notices = not self.notices_on
         self.relayout()
+        self.show_menu('settings')
+
+    def switch_labels(self):
+        self.settings.labels = not self.settings.labels
         self.show_menu('settings')
 
     def switch_icons(self):
@@ -2426,7 +2540,7 @@ class Host:
                 self.tail = ''
                 with self.lock:
                     # The host's mouse, so a click on the bar comes even while agy asks for none.
-                    self.console.write('\x1b[?1000h\x1b[?1006h' + self.region())
+                    self.console.write('\x1b[?1000h\x1b[?1003h\x1b[?1006h' + self.region())
                     self.redraw()
                 self.spawn(argv)
                 self.generation += 1
@@ -2465,6 +2579,7 @@ class Host:
             self.explorer.close()
         for process in [self.copies, self.watcher, self.viewer] + self.previews:
             speedy.kill(process)
+        shutil.rmtree(os.path.join(state_dir(), 'attached-%d' % os.getpid()), ignore_errors=True)
         # agy keeps its log open while it runs (its window closed, it is ended with the host all the same).
         try:
             if self.pty is not None and self.pty.isalive():

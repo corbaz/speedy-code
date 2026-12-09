@@ -129,7 +129,9 @@ function New-Mark($text, $color, $font = 'Segoe UI', [float]$size = 11) {
   $mark
 }
 
-$title = New-Mark " Historial de Im$([char]0xE1)genes " $purple
+# $env:SPEEDY_TITLE names the popup otherwise (the images attached to a prompt, shown the same way).
+$titleText = if ($env:SPEEDY_TITLE) { " $env:SPEEDY_TITLE " } else { " Historial de Im$([char]0xE1)genes " }
+$title = New-Mark $titleText $purple
 $close = New-Mark " $([string][char]0x2715) " $red 'Segoe UI' 12
 $close.Cursor = [System.Windows.Forms.Cursors]::Hand
 $move = New-Mark " $([string][char]0x2725) " $ink 'Segoe UI Symbol' 12
@@ -381,6 +383,8 @@ function Set-LeftMarks {
   $lineMiddle = $contour + [int]($line / 2)
   $left = if ($hasImages) { $clear.Location.X + $clear.PreferredWidth + 2 } else { $contour + 12 }
   $refresh.Location = New-Object System.Drawing.Point($left, ($lineMiddle - [int]($refresh.PreferredHeight / 2)))
+  # The images attached to a prompt ($env:SPEEDY_TITLE) are not a history: nothing to clear or read again.
+  if ($env:SPEEDY_TITLE) { $clear.Visible = $false; $refresh.Visible = $false }
 }
 
 $clear.Add_Click({
