@@ -3063,6 +3063,7 @@ export const NERD_ICONS: Readonly<Record<string, string>> = {
   '⏳': '\uf252', // fa-hourglass_half
   '🔄': '\uf021', // fa-refresh
   '⚙': '\uf013', // fa-gear
+  '🔧': '\uf0ad', // fa-wrench
   '🧹': '\uede4', // fa-broom
   '×': '\uea76', // cod-close: thin, and no wider than its cell
   // Signs a terminal may draw as emojis, in a color and a width of their own.
@@ -3158,6 +3159,7 @@ const NERD_COLORS: Readonly<Record<string, string>> = {
   'speedy:clear': '#ff8787',
   'speedy:reload': '#4dabf7',
   'speedy:settings': '#ced4da',
+  'speedy:claudeconfig': '#ced4da',
   'speedy:closeall': CLOSE_ALL_COLOR
 }
 
@@ -5467,7 +5469,9 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     { group: 'mic', key: 'speedy:mics', footer: dropArrow, panel: ' ▾ micrófono ', color: MIC_COLORS.off, tip: 'micrófono' },
     { group: 'reload', key: 'speedy:reload', footer: ' 🔄 ', panel: ' 🔄 Recargar Plugins ', color: '#adb5bd', tip: 'Recargar Plugins' },
     { group: 'compact', key: 'speedy:compact', footer: ' 🗜️ ', panel: ' 🗜️ Compactar Chat ', color: '#ff6b6b', tip: 'Compactar Chat' },
-    { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' }
+    { group: 'settings', key: 'speedy:settings', footer: ' ⚙️ ', panel: ' ⚙️ configuración ', color: '#adb5bd', tip: 'configuración' },
+    // Beside speedy's ⚙️, Claude Code's own /config: as 🔧 opens agy's in agy and the command list in OpenCode.
+    { group: 'settings', key: 'speedy:claudeconfig', footer: ' 🔧 ', panel: ' 🔧 Configuración De Claude ', color: '#adb5bd', tip: 'configuración de Claude Code' }
   ]
   // A dim bar sets these groups off from the one before, as the one before the model: it goes with its group.
   const barred = new Set(['narrator', 'polish', 'reload'])
@@ -6849,6 +6853,9 @@ export const register: Register = on => {
       await openMenu($, 'more')
     } else if (e.element === 'speedy:settings') {
       await openMenu($, 'settings')
+    } else if (e.element === 'speedy:claudeconfig') {
+      await closeMenu($, 'more')
+      await $.command.run({ command: 'config' }).catch(() => { $.ui.toast('speedy-code: no pude abrir la configuración; escribí /config.') })
     } else if (e.element === 'speedy:model' || e.element === 'speedy:effort') {
       await openMenu($, 'models')
     } else if (e.element === 'speedy:reload') {

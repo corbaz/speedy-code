@@ -2708,6 +2708,18 @@ test('🗜️ in the ⋯ panel runs /compact and closes the panel', { timeoutMs:
   await narrow.unmount()
 })
 
+test('🔧 beside ⚙️ opens Claude Code\'s own /config, as agy\'s 🔧 opens agy\'s', { timeoutMs: 30000 }, async ($, on) => {
+  const commands: string[] = []
+  on('command.run', (_, e) => { commands.push(e.command); return { text: '' } })
+  const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  const drawn = (await ui.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : [])
+  expect(drawn[drawn.indexOf('speedy:settings') + 1]).toBe('speedy:claudeconfig')
+  expect((await ui.find({ type: 'Text', in: 'speedy:claudeconfig' }))?.text).toBe(' 🔧 ')
+  await ui.post({ isClicked: true }, { in: 'speedy:claudeconfig' })
+  expect(commands).toEqual(['config'])
+  await ui.unmount()
+})
+
 test('narrow, the column titles of the networks fit inside the frame', { timeoutMs: 30000 }, async ($, on) => {
   const { ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, socials: { github: 'octo' } })
   await ui.post({ isClicked: true }, { in: 'speedy:settings' })
