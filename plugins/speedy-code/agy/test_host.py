@@ -1611,6 +1611,74 @@ class StatusLine(unittest.TestCase):
         self.assertIn('ctx: ▱▱▱▱ 0%', line)
 
 
+class LiveLimits(unittest.TestCase):
+    """agy's limits asked of `agy usage --json` every minute, as OpenCode's are of its server."""
+    ANSWER = json.dumps({'status': 'SUCCESS', 'command': {'name': 'usage', 'data': {'groups': [
+        {'name': 'Gemini Models', 'buckets': [
+            {'id': 'gemini-weekly', 'window': 'weekly', 'remaining_fraction': 0.966, 'reset_time': '2026-12-15T14:32:45Z'},
+            {'id': 'gemini-5h', 'window': '5h', 'remaining_fraction': 0.98, 'reset_time': '2026-12-10T19:59:32Z'}]},
+        {'name': 'Claude and GPT models', 'buckets': [
+            {'id': '3p-weekly', 'window': 'weekly', 'remaining_fraction': 1}]}]}}})
+
+    def test_the_answer_of_agy_usage_is_the_quota(self):
+        quota = host.usage_quota(self.ANSWER)
+        self.assertEqual(quota['gemini-5h'], {'remaining_fraction': 0.98, 'reset_time': '2026-12-10T19:59:32Z'})
+        self.assertEqual(quota['gemini-weekly']['remaining_fraction'], 0.966)
+        self.assertEqual(quota['3p-weekly'], {'remaining_fraction': 1})
+        for bad in ('', 'not json', json.dumps({'status': 'ERROR'}), json.dumps({'command': {'data': {'groups': 3}}})):
+            self.assertEqual(host.usage_quota(bad), {})
+
+    def test_the_reset_is_agys_time_not_seconds_counted_from_the_redraw(self):
+        import status
+        quota = {'gemini-5h': {'remaining_fraction': 0.5, 'reset_time': '2026-12-10T19:59:32Z', 'reset_in_seconds': 0}}
+        at = 1796932772  # 2026-12-10T19:59:32Z
+        for now in (1796900000, 1796910000):
+            self.assertEqual(status.limit_of(quota, 'gemini-5h', now), {'used_percentage': 50.0, 'resets_at': at})
+        # Without its time, the seconds left still count.
+        self.assertEqual(status.limit_of({'gemini-5h': {'remaining_fraction': 1, 'reset_in_seconds': 60}}, 'gemini-5h', 100),
+                         {'used_percentage': 0, 'resets_at': 160})
+
+    def test_the_line_takes_the_newest_limits_over_agys_old_ones(self):
+        one = object.__new__(host.Host)
+        one.status_data = {'version': '1.5.28', 'quota': {'gemini-5h': {'remaining_fraction': 0.1, 'reset_in_seconds': 0},
+                                                          '3p-5h': {'remaining_fraction': 1}}}
+        one.usage = {}
+        self.assertEqual(one.status_view(), one.status_data)
+        one.usage = host.usage_quota(self.ANSWER)
+        view = one.status_view()
+        self.assertEqual(view['quota']['gemini-5h']['remaining_fraction'], 0.98)
+        self.assertEqual(view['quota']['3p-5h'], {'remaining_fraction': 1})
+        self.assertEqual(view['version'], '1.5.28')
+        # Before agy gave its first JSON: the limits alone.
+        one.status_data = None
+        self.assertEqual(one.status_view(), {'quota': one.usage})
+
+    def test_agy_usage_is_asked_hidden_and_the_line_drawn_again(self):
+        one = object.__new__(host.Host)
+        one.usage, one.drawn = {}, []
+        one.refresh = lambda: one.drawn.append(1)
+        asked = []
+
+        def run(argv, **options):
+            asked.append((argv, options))
+            return type('Done', (), {'stdout': self.ANSWER, 'returncode': 0})()
+        with mock.patch.object(host.subprocess, 'run', run):
+            one.ask_usage()
+            self.assertEqual(asked[0][0][1:], ['usage', '--json'])
+            self.assertEqual(asked[0][1]['timeout'], host.USAGE_TIMEOUT)
+            if sys.platform == 'win32':
+                self.assertEqual(asked[0][1]['creationflags'], host.speedy.NO_WINDOW)
+            self.assertEqual(one.usage['gemini-5h']['remaining_fraction'], 0.98)
+            self.assertEqual(one.drawn, [1])
+            # The same answer again: nothing to draw.
+            one.ask_usage()
+            self.assertEqual(one.drawn, [1])
+        # agy failing or slow keeps what the line had.
+        with mock.patch.object(host.subprocess, 'run', side_effect=host.subprocess.TimeoutExpired('agy', 30)):
+            one.ask_usage()
+        self.assertEqual(one.usage['gemini-5h']['remaining_fraction'], 0.98)
+
+
 class ModeQueries(unittest.TestCase):
     def test_mode_queries_answered_by_the_host_at_once(self):
         found = host.OutputFilter()

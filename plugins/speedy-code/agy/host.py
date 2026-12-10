@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -1360,6 +1361,28 @@ def clipboard_text():
         user32.CloseClipboard()
 
 
+# agy's limits asked of `agy usage --json` this often, as OpenCode's speedy asks its server: agy runs the
+# status line only when something happens in the session, and the quota it hands it then can be hours old.
+USAGE_SECONDS = 60
+USAGE_TIMEOUT = 30
+
+
+def usage_quota(text):
+    """The limits in `agy usage --json`'s answer, by id, as the status line's JSON names them (`gemini-5h`:
+    {remaining_fraction, reset_time}); {} when the answer holds none."""
+    try:
+        groups = json.loads(text)['command']['data']['groups']
+        quota = {}
+        for group in groups:
+            for bucket in group.get('buckets') or []:
+                if bucket.get('id') and bucket.get('remaining_fraction') is not None:
+                    quota[bucket['id']] = {key: bucket[key] for key in ('remaining_fraction', 'reset_time')
+                                           if bucket.get(key) is not None}
+        return quota
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
 def status_module():
     """status.py, which draws the status line from agy's JSON."""
     import status
@@ -1456,6 +1479,8 @@ class Host:
         # status_file); and the notices' row under the bar. Each as ⚙ has it.
         self.status_file = os.path.join(state_dir(), 'status-%d.json' % os.getpid())
         self.status_stamp, self.status_data = None, None
+        # The limits `agy usage` gave last (follow_usage).
+        self.usage = {}
         self.noted = 0
 
     def agy_argv(self):
@@ -1571,9 +1596,37 @@ class Host:
         """The text that draws speedy's status line on its row, centered in the whole window, from the JSON agy
         last gave status.py ('' until it gave one)."""
         row = self.bar_row() - 1
-        data = self.status_data
+        data = self.status_view()
         text = status_module().centered(data, self.cols, self.started, self.icons()) if data else ''
         return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b8' % (row, text)
+
+    def status_view(self):
+        """agy's JSON for the status line with the limits `agy usage` gave last over the ones agy had."""
+        usage = getattr(self, 'usage', None)
+        if not usage:
+            return self.status_data
+        data = dict(self.status_data or {})
+        data['quota'] = dict(data.get('quota') or {}, **usage)
+        return data
+
+    def ask_usage(self):
+        """`agy usage --json`, hidden: its limits kept and the line drawn again when they changed."""
+        options = {'creationflags': speedy.NO_WINDOW} if sys.platform == 'win32' else {}
+        try:
+            done = subprocess.run([real_agy(), 'usage', '--json'], capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace', stdin=subprocess.DEVNULL, timeout=USAGE_TIMEOUT, **options)
+        except (OSError, subprocess.SubprocessError) as error:
+            debug('usage', repr(error))
+            return
+        quota = usage_quota(done.stdout)
+        if quota and quota != self.usage:
+            self.usage = quota
+            self.refresh()
+
+    def follow_usage(self):
+        while not self.closing.is_set():
+            self.ask_usage()
+            self.closing.wait(USAGE_SECONDS)
 
     def read_status(self):
         """agy's newest JSON for the status line, when status.py left a new one; whether it changed."""
@@ -3565,6 +3618,7 @@ class Host:
             except OSError as error:
                 debug('watcher', repr(error))
             argv = self.agy_argv()
+            threading.Thread(target=self.follow_usage, daemon=True).start()
             # The explorer is open from the start, as Claude Code's is: agy is started already narrowed.
             self.open_explorer()
             while True:

@@ -62,6 +62,14 @@ own shift+tab modes: the host presses shift+tab until agy's log names the one pi
 `/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). agy
 always opens in YOLO; `agy --mode plan` (or `accept-edits`, `auto`) typed at the shell opens in that mode instead.
 
+## Limits on the status line (5hs, semana)
+
+agy runs its status line command only when something happens in the session, and the quota it hands it
+then can be hours old. So the host asks `agy usage --json` every 60 s (hidden, as OpenCode's speedy asks its
+server every minute) and draws the line with those limits over agy's. Each reset is agy's own time
+(`reset_time`), never the seconds left counted again at each redraw. Google AI Pro has a 5-hour and a weekly
+limit; there is no monthly one.
+
 ## Settings (⚙)
 
 ⚙ opens Claude Code's own settings menu, as wide as the window, in four tabs and the same order and colors:

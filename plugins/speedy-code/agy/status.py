@@ -10,6 +10,7 @@ Usage: status.py [STARTED [FILE]]   STARTED is when the host started, in seconds
 With FILE, agy's JSON is left in it for the host, which draws the line on a row of its own, and nothing is printed.
 """
 
+import datetime
 import json
 import os
 import sys
@@ -40,9 +41,15 @@ def limit_of(quota, name, now):
     one = (quota or {}).get(name)
     if not isinstance(one, dict) or one.get('remaining_fraction') is None:
         return None
+    used = (1 - claude_line.number(one['remaining_fraction'])) * 100
+    # agy's own time first: the seconds left were counted when agy wrote them, not as the line is drawn.
+    try:
+        at = datetime.datetime.fromisoformat(str(one['reset_time']).replace('Z', '+00:00')).timestamp()
+        return {'used_percentage': used, 'resets_at': int(at)}
+    except (KeyError, ValueError):
+        pass
     resets = one.get('reset_in_seconds')
-    return {'used_percentage': (1 - claude_line.number(one['remaining_fraction'])) * 100,
-            'resets_at': now + claude_line.number(resets) if resets is not None else None}
+    return {'used_percentage': used, 'resets_at': now + claude_line.number(resets) if resets is not None else None}
 
 
 def line_of(data, columns, levels, priority, icons='emoji', app='', update=False, started=None, now=None):
