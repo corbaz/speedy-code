@@ -135,7 +135,7 @@ class Bar(unittest.TestCase):
         labels = {one.key: one.label for group in host.buttons(state) for one in group if one != '|'}
         self.assertEqual(labels['model'], ' Gemini 4 Neon ')
         self.assertEqual(labels['effort'], '· medium ▾ ')
-        self.assertEqual(labels['mode'], ' auto ▾ ')
+        self.assertEqual(labels['mode'], ' Auto ▾ ')
 
     def test_effort_read_from_the_models_name(self):
         labels = {one.key: one.label for group in host.buttons({'model': {'display_name': 'Gemini 4 Neon (High)'}})
@@ -148,6 +148,121 @@ class Bar(unittest.TestCase):
         text = host.draw(placed, bars, 30)
         self.assertTrue(text.startswith('\x1b7\x1b[30;1H'))
         self.assertTrue(text.endswith('\x1b8'))
+
+
+class PermissionModes(unittest.TestCase):
+    """The mode's ▾ opens the panel Claude Code's speedy has: the five modes, YOLO among them."""
+
+    def fake(self, mode=None, yolo=False):
+        one = object.__new__(host.Host)
+        one.yolo, one.start_mode = yolo, ''
+        one.log = type('Log', (), {'state': {'cycle_mode': mode} if mode else {}, 'path': 'agy.log'})()
+        one.sent, one.commands, one.closed, one.notes = [], [], [], []
+        one.close_menu = lambda: one.closed.append(1)
+        one.say = one.notes.append
+        one.command = lambda key, text: one.commands.append((key, text, one.restart, one.yolo, one.start_mode)) or True
+        one.restart = False
+        return one
+
+    def test_the_bar_names_the_mode_as_claude_codes_does(self):
+        for mode, label, color in (('auto', ' Auto ▾ ', '#ffd43b'), ('accept-edits', ' Ediciones ▾ ', '#b197fc'),
+                                   ('plan', ' Plan ▾ ', '#38d9a9'), ('default', ' Manual ▾ ', '#e9ecef'),
+                                   ('yolo', ' YOLO ▾ ', '#ff6b6b'), ('', ' modo ▾ ', host.GRAY)):
+            found = [one for group in host.buttons({'cycle_mode': mode}) for one in group
+                     if one != '|' and one.key == 'mode'][0]
+            self.assertEqual((found.label, found.color), (label, color))
+
+    def test_the_bar_says_yolo_while_agy_runs_with_it(self):
+        one = self.fake('auto', yolo=True)
+        self.assertEqual(one.mode_now(), 'yolo')
+        self.assertEqual(one.bar_state()['cycle_mode'], 'yolo')
+        self.assertEqual(self.fake('plan').mode_now(), 'plan')
+        self.assertEqual(self.fake().mode_now(), 'default')
+
+    def test_the_mode_button_opens_the_panel(self):
+        one = self.fake()
+        opened = []
+        one.open_menu = opened.append
+        one.act('mode')
+        self.assertEqual(opened, ['mode'])
+
+    def test_the_panel_lists_the_five_modes_in_claudes_order(self):
+        one = self.fake('plan')
+        rows = one.mode_rows(100)
+        names = [row.parts[1][0] for row in rows if row.action]
+        self.assertEqual(names, ['Manual', 'Aceptar ediciones', 'Plan', 'YOLO', 'Auto'])
+        plan = [row for row in rows if row.action and row.parts[1][0] == 'Plan'][0]
+        self.assertEqual(plan.parts[0][0], '● ')
+        self.assertIn('(en uso)', plan.parts[2][0])
+        self.assertIn('shift+tab', rows[-1].parts[0][0])
+        # A click on a mode's description picks it too, and ↑ ↓ step on the names only.
+        picked = []
+        one.pick_mode = picked.append
+        menu = host.Menu('mode', 'Modo de Permisos', host.MODE_COLOR, lambda width: rows, wide=True)
+        menu.lay_out(30, 120)
+        where = menu.hit(menu.left + 4, menu.top + 2)
+        self.assertEqual(where[0], 'part')
+        where[1]()
+        self.assertEqual(picked, ['default'])
+
+    def test_launch_flags_are_read_and_kept(self):
+        self.assertEqual(host.mode_args(['--dangerously-skip-permissions', '-c']), (['-c'], True, ''))
+        self.assertEqual(host.mode_args(['--mode', 'plan', '-c']), (['-c'], False, 'plan'))
+        self.assertEqual(host.mode_args(['--mode=auto']), ([], False, 'auto'))
+
+    def test_agy_starts_with_yolo_or_the_mode_it_had(self):
+        one = self.fake('plan')
+        one.argv, one.started, one.status_file = ['-c'], 0, None
+        argv = one.agy_argv()
+        self.assertEqual(argv[-3:], ['--mode', 'plan', '-c'])
+        self.assertNotIn(host.YOLO_FLAG, argv)
+        one.yolo = True
+        argv = one.agy_argv()
+        self.assertEqual(argv[-2:], [host.YOLO_FLAG, '-c'])
+        self.assertNotIn('--mode', argv)
+        one.yolo, one.log.state = False, {'cycle_mode': 'default'}
+        self.assertNotIn('--mode', one.agy_argv())
+
+    def test_yolo_opens_agy_again_with_its_flag_and_back(self):
+        one = self.fake('auto')
+        one.pick_mode('yolo')
+        self.assertEqual(one.commands, [('mode', '/exit', True, True, '')])
+        one.commands = []
+        one.pick_mode('plan')
+        self.assertEqual(one.commands, [('mode', '/exit', True, False, 'plan')])
+        self.assertEqual(one.log.state['cycle_mode'], 'plan')
+        # agy's prompt busy: nothing changes.
+        one = self.fake('auto')
+        one.command = lambda key, text: False
+        one.pick_mode('yolo')
+        self.assertEqual((one.yolo, one.restart), (False, False))
+
+    def test_a_mode_of_agys_cycle_is_reached_with_shift_tab(self):
+        one = self.fake('default')
+        order = ['accept-edits', 'auto', 'plan', 'default']
+
+        def send(key):
+            one.sent.append(key)
+            one.log.state['cycle_mode'] = order[(order.index(one.log.state['cycle_mode']) + 1) % len(order)]
+        one.send = send
+        one.pick_mode('plan')
+        self.assertEqual(one.sent, [host.SHIFT_TAB] * 3)
+        self.assertEqual(one.commands, [])
+        one.sent = []
+        one.pick_mode('plan')
+        self.assertEqual(one.sent, [])
+
+    def test_a_mode_agy_never_reaches_is_said(self):
+        one = self.fake('default')
+        one.send = one.sent.append
+        saved = host.MODE_WAIT
+        host.MODE_WAIT = 0.05
+        try:
+            one.pick_mode('auto')
+        finally:
+            host.MODE_WAIT = saved
+        self.assertEqual(len(one.sent), 1)
+        self.assertTrue(one.notes and 'Auto' in one.notes[0])
 
 
 class State(unittest.TestCase):

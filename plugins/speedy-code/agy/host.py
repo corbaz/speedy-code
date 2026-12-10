@@ -358,7 +358,45 @@ GRAY = '#adb5bd'
 GREEN = '#51cf66'
 MODEL_COLOR = '#8ab4f8'
 EFFORT_COLORS = {'low': '#51cf66', 'medium': '#ffd43b', 'high': '#ff922b', 'xhigh': '#ff6b6b', 'max': '#ff6b6b'}
-MODE_COLORS = {'auto': '#51cf66', 'accept-edits': '#ffd43b', 'plan': '#748ffc', 'default': GRAY}
+# The permission modes, as Claude Code's speedy lists them (register.tsx: MODES): agy's name for it, the name,
+# the name short for the bar, the color, and what the mode lets agy do without asking. YOLO is not in agy's
+# shift+tab: it is YOLO_FLAG, which agy takes only as it starts, so picking it (or leaving it) opens agy again.
+MODES = [
+    ('default', 'Manual', 'Manual', '#e9ecef',
+     'Pregunta antes de editar un archivo o de correr un comando: vos aprobás cada acción.'),
+    ('accept-edits', 'Aceptar ediciones', 'Ediciones', '#b197fc',
+     'Edita los archivos sin preguntar; los comandos y lo demás siguen pidiendo permiso.'),
+    ('plan', 'Plan', 'Plan', '#38d9a9', 'Solo lee e investiga, y propone un plan: no cambia nada hasta que lo aprobás.'),
+    ('yolo', 'YOLO', 'YOLO', '#ff6b6b', 'No pregunta nada: edita y ejecuta todo. Solo para carpetas de confianza.'),
+    ('auto', 'Auto', 'Auto', '#ffd43b', 'No te pregunta lo seguro: edita y corre comandos, y pregunta antes de lo irreversible.'),
+]
+MODE_COLOR = '#ffa94d'
+YOLO_FLAG = '--dangerously-skip-permissions'
+# How long a shift+tab waits for agy's log to name the mode it went to.
+MODE_WAIT = 1.5
+
+
+def mode_args(argv):
+    """agy's arguments without YOLO_FLAG and --mode, which the host gives agy itself; and what they asked for:
+    (the rest, YOLO on, the mode)."""
+    rest, yolo, mode = [], False, ''
+    taken = False
+    for index, one in enumerate(argv):
+        if taken:
+            taken = False
+        elif one == YOLO_FLAG:
+            yolo = True
+        elif one == '--mode' and index + 1 < len(argv):
+            mode, taken = argv[index + 1], True
+        elif one.startswith('--mode='):
+            mode = one[len('--mode='):]
+        else:
+            rest.append(one)
+    return rest, yolo, mode
+
+
+def mode_of(key):
+    return next((one for one in MODES if one[0] == key), None)
 # Keys agy takes as the person's: a round that empties a line of the prompt (Ctrl+K, Ctrl+U, Backspace,
 # Delete), Enter, Shift+Tab, its paste.
 CLEAR_ROUND = '\x0b\x15\x7f\x1b[3~'
@@ -478,7 +516,7 @@ def plain_buttons(state, live=None):
     suffix = named.group(2).lower() if named else ''
     if suffix in EFFORT_COLORS and effort in ('', suffix):
         name, effort = named.group(1), suffix
-    mode = (state.get('cycle_mode') or '').lower() or 'modo'
+    known = mode_of((state.get('cycle_mode') or '').lower())
     shooting, polishing = live.get('shooting'), live.get('polishing')
     listen = live.get('listen', 'off')
     lang, voice = live.get('voice') or ('es', '')
@@ -504,7 +542,7 @@ def plain_buttons(state, live=None):
         model_group,
         [Button('voice', (' 🗣  %s · %s ▾ ' % (voice_name, lang.upper())) if voice_name else ' 🗣  %s ▾ ' % lang.upper(),
                 lang_color, 'voz del narrador', True)],
-        [Button('mode', ' %s ▾ ' % mode, MODE_COLORS.get(mode, GRAY), 'modo de permisos', True)],
+        [Button('mode', ' %s ▾ ' % (known[2] if known else 'modo'), known[3] if known else GRAY, 'modo de permisos', True)],
         ['|', Button('switch', ' 🔊 ' if enabled else ' 🔇 ', '#51cf66' if enabled else '#868e96',
                      'apagar el narrador' if enabled else 'encender el narrador'),
          Button('play', ' %s ' % sign, color if live.get('playable') or speech != 'idle' else UNPLAYABLE,
@@ -1338,7 +1376,7 @@ def debug(kind, text):
 
 class Host:
     def __init__(self, argv):
-        self.argv = argv
+        self.argv, self.yolo, self.start_mode = mode_args(argv)
         self.console = WindowsConsole() if sys.platform == 'win32' else PosixConsole()
         self.lock = threading.Lock()
         self.filter = OutputFilter()
@@ -1415,7 +1453,23 @@ class Host:
         self.noted = 0
 
     def agy_argv(self):
-        return [real_agy(), '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path] + self.argv
+        """agy as it starts: YOLO_FLAG while YOLO is on, else the mode it had (its log's, or the one it was asked
+        for), flags before the person's arguments."""
+        mode = self.log.state.get('cycle_mode') or self.start_mode
+        own = [YOLO_FLAG] if self.yolo else (['--mode', mode] if mode and mode != 'default' else [])
+        return ([real_agy(), '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path]
+                + own + self.argv)
+
+    def mode_now(self):
+        if getattr(self, 'yolo', False):
+            return 'yolo'
+        return self.log.state.get('cycle_mode') or getattr(self, 'start_mode', '') or 'default'
+
+    def bar_state(self):
+        """agy's state as its log gives it, the mode YOLO while agy runs with YOLO_FLAG."""
+        if not getattr(self, 'yolo', False):
+            return self.log.state
+        return dict(self.log.state, cycle_mode='yolo')
 
     def spawn(self, argv):
         self.filter = OutputFilter()
@@ -1467,7 +1521,7 @@ class Host:
 
     def redraw(self):
         """Draws the footer again: the status line, the bar and the notice; called with the lock held."""
-        self.placed, self.bars = lay_out(buttons(self.log.state, self.icons(), self.live()), self.cols)
+        self.placed, self.bars = lay_out(buttons(self.bar_state(), self.icons(), self.live()), self.cols)
         self.dropped = next((one.dropped for one in self.placed if one.key == 'more'), [])
         debug('bar', 'row:%d ' % self.bar_row() + ' '.join('%s:%d' % (one.key, one.start) for one in self.placed))
         notices = getattr(self, 'notices_on', False)
@@ -1891,13 +1945,14 @@ class Host:
     def act(self, key):
         commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort', 'sessions': '/resume',
                     'compact': '/compact', 'new': '/new', 'agyconfig': '/config'}
-        keys = {'image': PASTE, 'mode': SHIFT_TAB, 'send': ENTER}
+        keys = {'image': PASTE, 'send': ENTER}
         own = {'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
                'switch': self.press_switch, 'play': self.press_play, 'clip': lambda: self.open_menu('clip'),
                'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics'),
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
                'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
-               'branch': lambda: None, 'settings': lambda: self.open_menu('settings')}
+               'branch': lambda: None, 'settings': lambda: self.open_menu('settings'),
+               'mode': lambda: self.open_menu('mode')}
         if key in own:
             own[key]()
         elif key in commands:
@@ -1963,6 +2018,8 @@ class Host:
                 threading.Thread(target=self.load_voices, daemon=True).start()
         elif key == 'more':
             self.menu = Menu('more', 'Más', GRAY, self.more_rows)
+        elif key == 'mode':
+            self.menu = Menu('mode', 'Modo de Permisos', MODE_COLOR, self.mode_rows, wide=True)
         elif key == 'settings':
             self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows, wide=True)
             if self.settings_tab == 'setup':
@@ -3150,6 +3207,57 @@ class Host:
             rows.append(Row([(' ' + label + ' ' * (most - cells(label)), one.color, one.bold, True),
                              ('  ' + one.tip, '#e9ecef', False)], lambda one=one: self.more_pick(one)))
         return rows or [Row([('Todos los botones están en la barra.', MUTED, False)])]
+
+    # -- The permission modes, as Claude Code's speedy has them
+
+    def mode_rows(self, width):
+        """Each mode, ● on the one in use, and what it lets agy do under it; a click on either picks it."""
+        now = self.mode_now()
+        rows = []
+        for key, name, _, color, about in MODES:
+            used = key == now
+            pick = lambda key=key: self.pick_mode(key)
+            rows.append(Row([('● ' if used else '○ ', '#51cf66' if used else MUTED, False), (name, color, True),
+                             ('  (en uso)' if used else '', '#e9ecef', False)], pick))
+            rows.append(Row([('  ' + text_line(about, width - 3), '#e9ecef', False)], actions={0: pick}))
+        rows.append(Row([('', MUTED, False)]))
+        rows.append(Row([(text_line('shift+tab también lo cambia, salvo YOLO. Entrar o salir de YOLO abre agy de nuevo '
+                                    'en la misma conversación.', width - 1), MUTED, False)]))
+        return rows
+
+    def pick_mode(self, key):
+        """The mode picked: YOLO, or out of it, opens agy again (YOLO_FLAG counts only as agy starts), on the same
+        conversation; the others are agy's shift+tab, pressed until its log names the one picked."""
+        self.close_menu()
+        if key == self.mode_now():
+            return
+        if key == 'yolo' or self.yolo:
+            was = self.yolo, self.start_mode, dict(self.log.state)
+            self.yolo, self.start_mode = key == 'yolo', '' if key == 'yolo' else key
+            if key != 'yolo':
+                self.log.state['cycle_mode'] = key
+            self.restart = True
+            if not self.command('mode', '/exit'):
+                self.restart = False
+                self.yolo, self.start_mode = was[0], was[1]
+                self.log.state.clear()
+                self.log.state.update(was[2])
+            return
+        seen = {self.mode_now()}
+        while True:
+            before = self.log.state.get('cycle_mode')
+            self.send(SHIFT_TAB)
+            end = time.monotonic() + MODE_WAIT
+            while self.log.state.get('cycle_mode') == before and time.monotonic() < end:
+                time.sleep(0.05)
+            now = self.mode_now()
+            if now == key:
+                return
+            if now in seen:
+                # agy did not move, or went round without it (Auto off for this account).
+                self.say('agy no tiene el modo %s en esta sesión' % mode_of(key)[1])
+                return
+            seen.add(now)
 
     def more_pick(self, one):
         self.close_menu()

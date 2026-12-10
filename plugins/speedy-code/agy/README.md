@@ -53,6 +53,15 @@ finds agy itself by its own path (`%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bi
 `agy_command.py remove` takes the launcher and the PATH entry away; the setup's uninstaller runs it.
 `plugins/speedy-code/agy/speedy-agy.cmd` still runs the host by its whole path, for a shortcut made before.
 
+## Permission mode (▾ beside the mode)
+
+The mode's button opens the same **Modo de Permisos** panel as Claude Code's footer: Manual, Aceptar
+ediciones, Plan, YOLO and Auto, the one in use marked. Manual, Aceptar ediciones, Plan and Auto are agy's
+own shift+tab modes: the host presses shift+tab until agy's log names the one picked. YOLO is agy's
+`--dangerously-skip-permissions`, which agy only takes as it starts, so picking YOLO (or leaving it) runs
+`/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). `agy
+--dangerously-skip-permissions` and `agy --mode plan` typed at the shell start in that mode.
+
 ## Settings (⚙)
 
 ⚙ opens Claude Code's own settings menu, as wide as the window, in four tabs and the same order and colors:
