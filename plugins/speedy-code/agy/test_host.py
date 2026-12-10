@@ -271,6 +271,112 @@ class PermissionModes(unittest.TestCase):
         self.assertTrue(one.notes and 'Auto' in one.notes[0])
 
 
+class OpenPanels(unittest.TestCase):
+    """A button pressed while a panel is open: Esc closes agy's, a click closes the host's, and the button
+    does its work after."""
+
+    class Screen:
+        """agy's screen as the host's copy reads it: a panel open until `escapes` Esc closed it."""
+
+        def __init__(self, escapes=1, asking=False):
+            self.escapes, self.is_asking, self.text = escapes, asking, ''
+
+        def draft(self):
+            return None if self.escapes else self.text
+
+        def panel_open(self):
+            return self.escapes > 0
+
+        def asking(self):
+            return self.is_asking
+
+    def fake(self, screen):
+        one = object.__new__(host.Host)
+        one.sent, one.notes = [], []
+        one.mirror = screen
+
+        def send(text):
+            one.sent.append(text)
+            if text == host.ESC and screen.escapes and not screen.is_asking:
+                screen.escapes -= 1
+        one.send = send
+        one.flash = lambda key, note='': one.notes.append(note)
+        one.hold_lock, one.holding, one.held = threading.Lock(), 0, []
+        return one
+
+    def test_exit_closes_agys_panels_then_exits(self):
+        one = self.fake(self.Screen(escapes=2))
+        typed = []
+        one.type_keys = typed.append
+        one.wait_draft = lambda wanted, seconds: True
+        with mock.patch.object(host.time, 'sleep'):
+            one.act('exit')
+        self.assertEqual(one.sent, [host.ESC, host.ESC, host.ENTER])
+        self.assertEqual(typed, ['/exit'])
+        self.assertEqual(one.notes, [])
+
+    def test_every_button_that_needs_the_prompt_closes_the_panel_first(self):
+        for key in ('paste', 'copy', 'model', 'sessions', 'new', 'reload', 'clear'):
+            one = self.fake(self.Screen())
+            calls = []
+            one.type_keys = lambda text: calls.append(text)
+            one.wait_draft = lambda wanted, seconds: True
+            one.clear_prompt = lambda: True
+            with mock.patch.object(host, 'clipboard_text', lambda: 'hola'), mock.patch.object(host.time, 'sleep'):
+                one.act(key)
+            self.assertEqual(one.sent[0], host.ESC, key)
+            self.assertFalse(one.mirror.panel_open(), key)
+
+    def test_a_question_of_agys_is_left_for_the_person(self):
+        one = self.fake(self.Screen(asking=True))
+        one.type_keys = lambda text: self.fail('typed over a question')
+        one.act('exit')
+        self.assertEqual(one.sent, [])
+        self.assertEqual(one.notes, ['speedy: agy espera tu respuesta; contestala y probá de nuevo'])
+
+    def test_agys_permission_question_is_seen(self):
+        mirror = host.Mirror(8, 60)
+        mirror.feed('\x1b[H' + '\r\n'.join(['Run this command?', '> Yes, proceed', '  No, deny', '  ↑/↓ Navigate']))
+        self.assertTrue(mirror.asking())
+        mirror = host.Mirror(8, 60)
+        mirror.feed('\x1b[H' + '\r\n'.join(['Resume a conversation', '> hola', '  ↑/↓ Navigate']))
+        self.assertFalse(mirror.asking())
+
+    def test_a_bar_button_closes_the_hosts_menu_first(self):
+        one = object.__new__(host.Host)
+        closed, acted = [], []
+        one.flash = lambda key, note='': None
+        one.close_menu = lambda: closed.append(1)
+        one.act = acted.append
+        for menu, key, closes in (('mode', 'exit', True), ('settings', 'settings', False), (None, 'exit', False)):
+            closed[:] = []
+            one.menu = host.Menu(menu, '', '#fff', lambda width: []) if menu else None
+            with mock.patch.object(host.threading, 'Thread', lambda target, args, daemon: type(
+                    'T', (), {'start': lambda self: target(*args)})()):
+                one.press(host.Button(key, ' x ', '#fff', 'x'))
+            self.assertEqual(bool(closed), closes, (menu, key))
+        self.assertEqual(acted, ['exit', 'settings', 'exit'])
+
+    def test_a_click_away_from_the_hosts_menu_closes_it_and_is_done(self):
+        one = object.__new__(host.Host)
+        one.explorer, one.took, one.attached = None, False, False
+        one.rows, one.cols = 30, 100
+        one.agy_rows = lambda: 27
+        one.agy_cols = lambda: 100
+        one.filter = type('F', (), {'wants_mouse': lambda self: True, 'mouse': set()})()
+        one.sent = []
+        one.send = one.sent.append
+        one.menu = host.Menu('mode', 'Modo', '#fff', lambda width: [host.Row([('a', None, False)], lambda: None)])
+        one.menu.lay_out(27, 100)
+
+        def close():
+            one.menu = None
+        one.close_menu = close
+        one.mouse(0, 2, 2, True, '\x1b[<0;2;2M')
+        self.assertIsNone(one.menu)
+        self.assertEqual(one.sent, ['\x1b[<0;2;2M'])
+
+
 class State(unittest.TestCase):
     LOG = ('I1208 16:17:11.980306     536 model_config_manager.go:379] Propagating selected model override to '
            'backend: label="Gemini 4 Neon (Medium)"\n'
@@ -542,9 +648,17 @@ class Guards(unittest.TestCase):
             one = self.fake()
             one.mirror = host.Mirror(6, 40)
             one.mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> ', '─' * 40, '  ↑/↓ Navigate']))
-            one.act('paste')
-            self.assertEqual(one.sent, [])
-            self.assertEqual(one.notes, ['speedy: agy tiene un panel abierto; Esc lo cierra'])
+            one.mirror.panel_open = lambda: True
+            saved_wait = host.PANEL_WAIT
+            host.PANEL_WAIT = 0.01
+            try:
+                one.act('paste')
+            finally:
+                host.PANEL_WAIT = saved_wait
+            # A panel Esc does not close: the button gives up, nothing of the paste sent.
+            self.assertEqual(one.sent, [host.ESC] * host.PANEL_ESCAPES)
+            self.assertEqual(one.notes, ['speedy: agy no cerró su panel con Esc'])
+            one.sent[:] = []
             one.mirror = host.Mirror(6, 40)
             one.mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> ', '─' * 40]))
             one.act('paste')
@@ -566,7 +680,8 @@ class Guards(unittest.TestCase):
     def test_text_in_the_prompt_is_kept_through_a_command_and_put_back(self):
         one = self.fake()
         one.closing = threading.Event()
-        drafts = iter(['mi texto', '/config', None, None, '', '', '', ''])
+        # The prompt read as the button looks for a panel, then for the text to keep.
+        drafts = iter(['mi texto', 'mi texto', '/config', None, None, '', '', '', ''])
         one.mirror = type('Copy', (), {'draft': lambda self: next(drafts), 'panel_open': lambda self: False})()
         one.clear_prompt = lambda: one.sent.append('clear') or True
         one.type_keys = one.sent.append
@@ -660,6 +775,7 @@ class Guards(unittest.TestCase):
         drafts = iter(['dos\nlineas', 'dos', ''])
         one.mirror = type('Copy', (), {'draft': lambda self: next(drafts)})()
         self.assertTrue(one.clear_prompt())
+        one.mirror = type('Copy', (), {'draft': lambda self: 'texto', 'panel_open': lambda self: False})()
         # 🗑 says so when agy kept the text.
         one.clear_prompt = lambda: False
         one.act('clear')

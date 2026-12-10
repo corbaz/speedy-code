@@ -177,6 +177,9 @@ PROMPT_MARK = '> '
 HINT_COLOR = '9aa0a6'
 # The keys hint agy's lists and panels show.
 PANEL_MARK = '↑/↓ Navigate'
+# What agy's questions that wait on the person show (a tool's permission, the folder's trust): a button never
+# closes one with Esc, which would answer it.
+ASKING = re.compile(r'Yes, (approve|proceed|elevate|allow|I trust)|No, deny|Run this command\?|Do you trust')
 RULE = '─'
 # agy's line of the images attached to the prompt.
 ATTACHED = re.compile(r'(\d+) media attached')
@@ -210,6 +213,12 @@ class Mirror:
         conversations keeps the prompt above it, and what a button typed would go to the list's search."""
         with self.lock:
             return any(PANEL_MARK in ''.join(cell.data for cell in self.screen.buffer[y].values())
+                       for y in range(self.screen.lines))
+
+    def asking(self):
+        """Whether agy shows a question that waits on the person (ASKING)."""
+        with self.lock:
+            return any(ASKING.search(''.join(cell.data for cell in self.screen.buffer[y].values()))
                        for y in range(self.screen.lines))
 
     def draft(self):
@@ -413,6 +422,11 @@ CLEAR_TRIES = 5
 # single sign.
 KEY = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1bO[@-~]|\x1b[^\x1b\[O]|.', re.S)
 ENTER = '\r'
+ESC = '\x1b'
+# Esc presses a button gives agy's open panels (one closes a list, another the panel under it), and how long
+# each waits for agy to take its panel away.
+PANEL_ESCAPES = 4
+PANEL_WAIT = 0.8
 # The window's answers to agy's questions (where the cursor is, what the terminal is, a mode's state, its
 # keyboard's flags): never a key of the person's.
 REPORT = re.compile(r'\x1b\[[?>=]?[\d;]*(R|c|n|\$y|u|t)')
@@ -1795,6 +1809,7 @@ class Host:
             pass
 
     def mouse(self, button, x, y, pressed, raw):
+        whole = button
         explorer = getattr(self, 'explorer', None)
         if button & 32:
             # The pointer moving: over the bar it names the button under it; agy gets the move only when it
@@ -1843,7 +1858,11 @@ class Host:
             # Over agy while a menu is open: a click on a row does its work, a click away closes it.
             if pressed and button == 0:
                 where = self.menu.hit(x, y)
-                if where in ('outside', 'close'):
+                if where == 'outside':
+                    # A click away closes the menu and is done where it fell: on agy, on the explorer.
+                    self.close_menu()
+                    return self.mouse(whole, x, y, pressed, raw)
+                if where == 'close':
                     self.close_menu()
                 elif isinstance(where, tuple):
                     threading.Thread(target=where[1], daemon=True).start()
@@ -1876,10 +1895,9 @@ class Host:
         # The person's keys wait until the command is sent or taken back: typed in between, they would be
         # cleared with it or sent with it.
         with self.holding_keys():
-            draft = self.mirror.draft()
-            if draft is None or self.mirror.panel_open():
-                self.flash(key, 'speedy: agy tiene un panel abierto; Esc lo cierra')
+            if not self.free_prompt(key):
                 return False
+            draft = self.mirror.draft()
             if draft and not self.clear_prompt():
                 self.flash(key, 'speedy: agy no dejó vaciar el prompt para %s' % text)
                 return False
@@ -1997,7 +2015,10 @@ class Host:
             time.sleep(0.02)
 
     def press(self, one):
-        """A button's work, away from the thread reading the keys, so they keep coming while it waits on agy."""
+        """A button's work, away from the thread reading the keys, so they keep coming while it waits on agy.
+        A menu of the host's open goes first (but the button's own, which its press closes)."""
+        if self.menu is not None and self.menu.key != one.key:
+            self.close_menu()
         self.flash(one.key)
         threading.Thread(target=self.act, args=(one.key,), daemon=True).start()
 
@@ -2017,13 +2038,15 @@ class Host:
         elif key in commands:
             self.command(key, commands[key])
         elif key in keys:
-            self.send(keys[key])
+            # agy's keys go to its prompt, never to a list of agy's (Enter there would pick a row).
+            if self.free_prompt(key):
+                self.send(keys[key])
         elif key == 'paste':
             text = clipboard_text()
             if text and self.prompt_ready(key):
                 self.paste(text)
         elif key == 'clear':
-            if not self.clear_prompt():
+            if self.free_prompt(key) and not self.clear_prompt():
                 self.flash(key, 'speedy: agy no dejó borrar el prompt')
         elif key in ('reload', 'exit'):
             # /exit ends agy; 🔄 then starts it again on the same conversation.
@@ -2034,11 +2057,27 @@ class Host:
     # -- What the buttons do apart from agy's keys
 
     def prompt_ready(self, key=None):
-        """Whether agy's prompt is there to take a paste; else the bar says why (a panel of agy's would take it)."""
-        if self.mirror.draft() is None or self.mirror.panel_open():
-            self.flash(key, 'speedy: agy tiene un panel abierto; Esc lo cierra')
-            return False
-        return True
+        """Whether agy's prompt is there to take a paste, its panels closed; else the bar says why."""
+        return self.free_prompt(key)
+
+    def free_prompt(self, key=None):
+        """agy's prompt back for a button, as the person would get it: Esc closes each list or panel of agy's
+        open over it, one at a time. A question of agy's that waits on the person (a permission) is left
+        for them. Whether the prompt is there; else the bar says why."""
+        for pressed in range(PANEL_ESCAPES + 1):
+            if self.mirror.draft() is not None and not self.mirror.panel_open():
+                return True
+            if self.mirror.asking():
+                self.flash(key, 'speedy: agy espera tu respuesta; contestala y probá de nuevo')
+                return False
+            if pressed == PANEL_ESCAPES:
+                break
+            self.send(ESC)
+            end = time.monotonic() + PANEL_WAIT
+            while time.monotonic() < end and (self.mirror.draft() is None or self.mirror.panel_open()):
+                time.sleep(0.05)
+        self.flash(key, 'speedy: agy no cerró su panel con Esc')
+        return False
 
     def paste(self, text):
         """`text` into agy's prompt where its cursor is, as a paste: its lines stay lines, nothing is sent."""
@@ -3536,7 +3575,7 @@ class Host:
         if kind == 'error':
             self.say('no pude tomar la captura%s' % (': ' + said if said else ''))
             return
-        if self.mirror.draft() is not None and not self.mirror.panel_open():
+        if self.free_prompt('shot'):
             self.attaching.append(path)
             self.send(PASTE)
             self.say('captura (%s) copiada al portapapeles y adjunta al prompt' % said)
@@ -3574,10 +3613,9 @@ class Host:
         prompt changed while Groq answered."""
         if self.polishing:
             return
-        draft = self.mirror.draft()
-        if draft is None or self.mirror.panel_open():
-            self.flash('polish', 'speedy: agy tiene un panel abierto; Esc lo cierra')
+        if not self.free_prompt('polish'):
             return
+        draft = self.mirror.draft()
         if not draft.strip():
             self.say('el prompt está vacío')
             return
