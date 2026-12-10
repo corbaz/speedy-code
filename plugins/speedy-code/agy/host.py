@@ -395,6 +395,12 @@ def mode_args(argv):
     return rest, yolo, mode
 
 
+def launch_mode(argv):
+    """mode_args as agy is first started: YOLO unless the person asked for a mode (`agy --mode plan`)."""
+    rest, yolo, mode = mode_args(argv)
+    return rest, yolo or not mode, mode
+
+
 def mode_of(key):
     return next((one for one in MODES if one[0] == key), None)
 # Keys agy takes as the person's: a round that empties a line of the prompt (Ctrl+K, Ctrl+U, Backspace,
@@ -1376,7 +1382,7 @@ def debug(kind, text):
 
 class Host:
     def __init__(self, argv):
-        self.argv, self.yolo, self.start_mode = mode_args(argv)
+        self.argv, self.yolo, self.start_mode = launch_mode(argv)
         self.console = WindowsConsole() if sys.platform == 'win32' else PosixConsole()
         self.lock = threading.Lock()
         self.filter = OutputFilter()

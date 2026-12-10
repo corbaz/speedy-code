@@ -59,8 +59,8 @@ The mode's button opens the same **Modo de Permisos** panel as Claude Code's foo
 ediciones, Plan, YOLO and Auto, the one in use marked. Manual, Aceptar ediciones, Plan and Auto are agy's
 own shift+tab modes: the host presses shift+tab until agy's log names the one picked. YOLO is agy's
 `--dangerously-skip-permissions`, which agy only takes as it starts, so picking YOLO (or leaving it) runs
-`/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). `agy
---dangerously-skip-permissions` and `agy --mode plan` typed at the shell start in that mode.
+`/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). agy
+always opens in YOLO; `agy --mode plan` (or `accept-edits`, `auto`) typed at the shell opens in that mode instead.
 
 ## Settings (⚙)
 

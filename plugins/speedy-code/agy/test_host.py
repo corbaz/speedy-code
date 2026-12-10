@@ -205,6 +205,12 @@ class PermissionModes(unittest.TestCase):
         where[1]()
         self.assertEqual(picked, ['default'])
 
+    def test_agy_opens_in_yolo_unless_a_mode_is_asked_for(self):
+        self.assertEqual(host.launch_mode([]), ([], True, ''))
+        self.assertEqual(host.launch_mode(['-c']), (['-c'], True, ''))
+        self.assertEqual(host.launch_mode(['--dangerously-skip-permissions']), ([], True, ''))
+        self.assertEqual(host.launch_mode(['--mode', 'plan']), ([], False, 'plan'))
+
     def test_launch_flags_are_read_and_kept(self):
         self.assertEqual(host.mode_args(['--dangerously-skip-permissions', '-c']), (['-c'], True, ''))
         self.assertEqual(host.mode_args(['--mode', 'plan', '-c']), (['-c'], False, 'plan'))
