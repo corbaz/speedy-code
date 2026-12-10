@@ -1124,6 +1124,32 @@ class ExplorerPanel(unittest.TestCase):
         self.addCleanup(patch.stop)
         return one
 
+    def test_the_panel_ends_over_agys_prompt_and_its_rules_go_on_under_it(self):
+        """As Claude Code's explorer: down to the prompt's first line, the prompt's box as wide as the window."""
+        one = self.fake()
+        one.notices_on = one.status_on = False
+        drawn = []
+        one.explorer = type('Explorer', (), {
+            'draw': lambda self, left, height, width: drawn.append((left, height, width)) or '<panel>'})()
+        width = host.explorer_module().panel_width(160)
+        agy = 160 - width
+        one.mirror = host.Mirror(29, agy)
+        rule = '\x1b[38;2;60;64;67m' + '─' * agy + '\x1b[0m'
+        one.mirror.feed('\x1b[H' + '\r\n'.join(['hola'] + [''] * 23 + [rule, '> escribo', 'acá', rule, '? ayuda']))
+        text = one.panel()
+        # Rows 25..28 hold the prompt: the panel takes 24, its rules go on to the window's edge.
+        self.assertEqual(drawn, [(agy + 1, 24, width)])
+        self.assertIn('\x1b[25;%dH' % (agy + 1), text)
+        self.assertIn('─' * width, text)
+        self.assertEqual(text.count('─' * width), 2)
+        self.assertIn('\x1b[38;2;60;64;67m' + '─' * width, text)
+        # Without agy's prompt (a panel of agy's), all its rows.
+        one.mirror = host.Mirror(29, agy)
+        one.mirror.feed('\x1b[Hlista\r\n  ↑/↓ Navigate')
+        drawn[:] = []
+        one.panel()
+        self.assertEqual(drawn, [(agy + 1, 29, width)])
+
     def test_folder_on_the_bar_closes_and_opens_the_panel_and_agy_gets_the_rest(self):
         folder = tempfile.mkdtemp()
         try:

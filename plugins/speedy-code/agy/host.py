@@ -226,23 +226,45 @@ class Mirror:
         a command blue), None when no prompt is shown (a panel or a list of agy's is open)."""
         with self.lock:
             buffer, cols = self.screen.buffer, self.screen.columns
-            rows = [''.join(buffer[y][x].data for x in range(cols)) for y in range(self.screen.lines)]
-            # The lowest '> ' row between two rules: the list of commands agy opens under the prompt
-            # also starts with '> ' under a rule, but no rule closes it.
-            for top in range(len(rows) - 1, 0, -1):
-                if not (rows[top].startswith(PROMPT_MARK) and rows[top - 1].startswith(RULE * 3)):
-                    continue
-                end = next((y for y in range(top + 1, len(rows)) if rows[y].startswith(RULE * 3)), None)
-                if end is not None:
-                    break
-            else:
+            span = self.prompt_span()
+            if span is None:
                 return None
+            top, end = span
             lines = []
             for y in range(top, end):
                 line = buffer[y]
                 lines.append(''.join(' ' if line[x].fg == HINT_COLOR else line[x].data
                                      for x in range(len(PROMPT_MARK), cols)).rstrip())
             return unwrap(lines, cols - len(PROMPT_MARK)).strip()
+
+    def prompt_span(self):
+        """The rows of agy's prompt, 0-based: its first ('> ') and the rule that closes it; None when no prompt is
+        shown. Called with the lock held."""
+        buffer, cols = self.screen.buffer, self.screen.columns
+        rows = [''.join(buffer[y][x].data for x in range(cols)) for y in range(self.screen.lines)]
+        # The lowest '> ' row between two rules: the list of commands agy opens under the prompt
+        # also starts with '> ' under a rule, but no rule closes it.
+        for top in range(len(rows) - 1, 0, -1):
+            if not (rows[top].startswith(PROMPT_MARK) and rows[top - 1].startswith(RULE * 3)):
+                continue
+            end = next((y for y in range(top + 1, len(rows)) if rows[y].startswith(RULE * 3)), None)
+            if end is not None:
+                return top, end
+        return None
+
+    def prompt_box(self):
+        """Where agy's prompt box is, for the explorer to end over it: (the row of its top rule, 1-based; the rows
+        from there down that are rules; their color as 'rrggbb'), or None when no prompt is shown."""
+        with self.lock:
+            span = self.prompt_span()
+            if span is None:
+                return None
+            buffer, cols = self.screen.buffer, self.screen.columns
+            first = span[0] - 1
+            rules = [y + 1 for y in range(first, self.screen.lines)
+                     if ''.join(buffer[y][x].data for x in range(min(3, cols))) == RULE * 3]
+            color = buffer[first][0].fg
+            return first + 1, rules, color if re.fullmatch(r'[0-9a-fA-F]{6}', str(color)) else None
 
     def attached(self):
         """agy's line of the images attached to the prompt (`🖼 2 media attached`): their count and where the
@@ -2284,10 +2306,21 @@ class Host:
         if explorer is None:
             return ''
         left = self.agy_cols() + 1
+        width = self.cols - left + 1
         explorer.icons = self.icons()
         settings = getattr(self, 'settings', None)
         explorer.labels, explorer.tip_case = getattr(settings, 'labels', True), label_case
-        return explorer.draw(left, self.agy_rows(), self.cols - left + 1)
+        # As Claude Code's explorer: down to agy's prompt, whose box goes on under it to the window's edge, so
+        # the prompt, the status line and the bar read as wide as the window.
+        box = self.mirror.prompt_box() if getattr(self, 'mirror', None) is not None else None
+        height = self.agy_rows() if box is None else max(1, box[0] - 1)
+        out = [explorer.draw(left, height, width)]
+        if box is not None:
+            top, rules, color = box
+            rule = '%s%s\x1b[0m' % (hex_color('#' + color) if color else '\x1b[2m', RULE * width)
+            out.append('\x1b7' + ''.join('\x1b[%d;%dH\x1b[0m%s' % (row, left, rule if row in rules else ' ' * width)
+                                          for row in range(top, self.agy_rows() + 1)) + '\x1b8')
+        return ''.join(out)
 
     def new_explorer(self, folder):
         """The explorer on `folder`: it draws again through the host and tells it what it says."""
