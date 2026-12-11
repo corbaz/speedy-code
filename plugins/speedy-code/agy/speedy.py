@@ -1151,3 +1151,41 @@ class Dictation:
     def close(self):
         """As the host ends: the dictation with it, at once."""
         kill(self.process)
+
+
+# The clones whose commits make speedy-code's version: Claude Code's (which agy runs from) and OpenCode's.
+VERSION_CLONES = (os.path.dirname(HOOKS), os.path.join(os.path.expanduser('~'), '.config', 'opencode', 'plugins',
+                                                        'speedy-code'))
+
+
+def version_label(epoch):
+    """speedy-code's version for a commit moment in seconds: Buenos Aires time (UTC-3, no summer time) as
+    vyy.mmdd(hhmm), as Claude Code and OpenCode write it; '' for no moment."""
+    if not epoch or epoch <= 0:
+        return ''
+    return 'v' + datetime.datetime.fromtimestamp(epoch - 3 * 3600, datetime.timezone.utc).strftime('%y.%m%d(%H%M)')
+
+
+def newest_commit(stamps):
+    """The newest of the commit moments git gave, in seconds; 0 when none is a number."""
+    found = [0]
+    for stamp in stamps:
+        try:
+            found.append(int(str(stamp).strip()))
+        except ValueError:
+            pass
+    return max(found)
+
+
+def version_now(run=subprocess.run):
+    """speedy-code's version as Claude Code, OpenCode and agy all show it: the newest commit of both clones,
+    '' when git cannot read Claude Code's own."""
+    stamps = []
+    for root in VERSION_CLONES:
+        try:
+            done = run(['git', '-C', root.replace('\\', '/'), 'log', '-1', '--format=%ct'], capture_output=True,
+                       text=True, timeout=5, **({'creationflags': NO_WINDOW} if sys.platform == 'win32' else {}))
+            stamps.append(done.stdout if done.returncode == 0 else '')
+        except (OSError, subprocess.SubprocessError):
+            stamps.append('')
+    return version_label(newest_commit(stamps)) if stamps[0] else ''

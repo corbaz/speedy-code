@@ -70,6 +70,13 @@ server every minute) and draws the line with those limits over agy's. Each reset
 (`reset_time`), never the seconds left counted again at each redraw. Google AI Pro has a 5-hour and a weekly
 limit; there is no monthly one.
 
+## speedy-code's version (vyy.mmdd(hhmm))
+
+The status line ends with speedy-code's version, the same one Claude Code and OpenCode show: the moment of
+the newest commit of the two clones (`~/.claude/local-mods` and `~/.config/opencode/plugins/speedy-code`), in
+Buenos Aires time. The host asks git for it when it starts and every minute, so a pull shows without a new
+session, and the version matches on Windows and on macOS once both are updated.
+
 ## Settings (⚙)
 
 ⚙ opens Claude Code's own settings menu, as wide as the window, in four tabs and the same order and colors:

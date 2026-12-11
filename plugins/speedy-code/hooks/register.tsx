@@ -5252,6 +5252,23 @@ export function versionLabel (epochSeconds: number) {
   return `v${day}(${two(local.getUTCHours())}${two(local.getUTCMinutes())})`
 }
 
+/**
+ * The newest of the commit moments git gave, in seconds; 0 when none is a number. Claude Code, OpenCode and
+ * agy each show the newest commit of both clones (this one and OpenCode's), so the three show one version.
+ */
+export function newestCommit (stamps: readonly string[]) {
+  return Math.max(0, ...stamps.map(stamp => Number(stamp.trim())).filter(Number.isFinite))
+}
+
+/** OpenCode's clone of speedy-code, whose commits count for the version too. */
+const OPENCODE_CLONE = '.config/opencode/plugins/speedy-code'
+
+/** The commit moment of the clone at `root`, or '' when git cannot tell (a clone that is not there). */
+async function commitOf ($: EngineInterface, root: string) {
+  const result = await $.process.run(['git', '-C', root, 'log', '-1', '--format=%ct'])
+  return result.exitCode === 0 ? result.stdout : ''
+}
+
 /** The version, asked of git once: the mod is read from its clone, so its last commit is what runs. */
 let versionKnown: Promise<string> | undefined
 /** The runs of git that failed this session: a few are asked again, a git that is missing is not. */
@@ -5262,8 +5279,12 @@ async function versionNow ($: EngineInterface) {
   // over while the plugin reloads: the draw still waiting then asks git again itself, a few times at most.
   for (let tries = 0; tries < 3 && versionFails < 6; tries++) {
     // Forward slashes: a git reached through a shell wrapper loses the backslashes of a Windows path.
-    const asked = versionKnown ??= $.process.run(['git', '-C', $.plugin.root.replace(/\\/g, '/'), 'log', '-1', '--format=%ct'])
-      .then(result => result.exitCode === 0 ? versionLabel(Number(result.stdout.trim())) : '')
+    const asked = versionKnown ??= (async () => {
+      const own = await commitOf($, $.plugin.root.replace(/\\/g, '/'))
+      if (!own) return ''
+      const other = await commitOf($, await homeFile($, OPENCODE_CLONE)).catch(() => '')
+      return versionLabel(newestCommit([own, other]))
+    })()
     const label = await asked.catch(() => undefined)
     if (label !== undefined) return label
     if (versionKnown === asked) {

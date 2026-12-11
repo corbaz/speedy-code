@@ -1517,6 +1517,7 @@ class Host:
         self.status_stamp, self.status_data = None, None
         # The limits `agy usage` gave last (follow_usage).
         self.usage = {}
+        self.version = ''
         self.noted = 0
 
     def agy_argv(self):
@@ -1633,7 +1634,7 @@ class Host:
         last gave status.py ('' until it gave one)."""
         row = self.bar_row() - 1
         data = self.status_view()
-        text = status_module().centered(data, self.cols, self.started, self.icons()) if data else ''
+        text = status_module().centered(data, self.cols, self.started, self.icons(), app=getattr(self, 'version', '')) if data else ''
         return '\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m\x1b8' % (row, text)
 
     def status_view(self):
@@ -1661,8 +1662,17 @@ class Host:
 
     def follow_usage(self):
         while not self.closing.is_set():
+            self.ask_version()
             self.ask_usage()
             self.closing.wait(USAGE_SECONDS)
+
+    def ask_version(self):
+        """speedy-code's version from git, the one Claude Code and OpenCode show too; the line drawn again when
+        it changed."""
+        label = speedy.version_now()
+        if label and label != self.version:
+            self.version = label
+            self.refresh()
 
     def read_status(self):
         """agy's newest JSON for the status line, when status.py left a new one; whether it changed."""

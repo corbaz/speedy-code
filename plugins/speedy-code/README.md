@@ -164,8 +164,10 @@ claude:v2.1.329 » ⏱  1d 0h 36m │ in 2 out 712 caché 171.2k │ ctx: ▰▱
   asks Anthropic for the account's usage as Claude Code's own `/usage` does, with the session's sign-in
   (the credentials file, or the keychain on macOS), apart from the line and at most every five minutes;
   the answer is kept in `~/.claude/speedy-code/usage.json`. The sign-in goes nowhere but to Anthropic.
-- **vyy.mmdd(hhmm):** speedy-code's version, last: the moment of the clone's last commit, in Buenos
-  Aires time. The plugin writes it beside the levels when a session starts.
+- **vyy.mmdd(hhmm):** speedy-code's version, last: the moment of the newest commit of its two clones
+  (this one and OpenCode's, `~/.config/opencode/plugins/speedy-code`), in Buenos Aires time, so Claude
+  Code, OpenCode and agy show the same version, on Windows and on macOS alike once both are updated.
+  The plugin writes it beside the levels when a session starts.
   It is asked of git every minute. Every hour the plugin also asks GitHub (a `git fetch`, which changes
   no file) whether main has commits the clone lacks: then a yellow `↓` follows the version until 🔄
   takes them.

@@ -1753,6 +1753,54 @@ class StatusLine(unittest.TestCase):
         self.assertIn('ctx: ▱▱▱▱ 0%', line)
 
 
+class OneVersion(unittest.TestCase):
+    """speedy-code's version on agy's line is the one Claude Code and OpenCode show: both clones' newest commit."""
+
+    def test_the_label_is_buenos_aires_time_as_the_others_write_it(self):
+        speedy = host.speedy
+        self.assertEqual(speedy.version_label(1763337900), 'v25.1116(2105)')
+        self.assertEqual(speedy.version_label(0), '')
+
+    def test_the_newest_commit_of_both_clones_wins(self):
+        speedy = host.speedy
+        asked = []
+
+        class Done:
+            def __init__(self, out, code=0):
+                self.stdout, self.returncode = out, code
+
+        answers = iter([Done('1763337900\n'), Done('1763341500\n')])
+
+        def run(argv, **options):
+            asked.append(argv)
+            return next(answers)
+        self.assertEqual(speedy.version_now(run), 'v25.1116(2205)')
+        self.assertEqual([argv[2] for argv in asked], [root.replace('\\', '/') for root in speedy.VERSION_CLONES])
+        # OpenCode's clone missing: Claude Code's alone. Claude Code's missing: no version.
+        answers = iter([Done('1763337900'), Done('', 128)])
+        self.assertEqual(speedy.version_now(run), 'v25.1116(2105)')
+        answers = iter([Done('', 128), Done('1763341500')])
+        self.assertEqual(speedy.version_now(run), '')
+
+    def test_the_line_shows_the_hosts_version_and_is_drawn_again_when_it_changes(self):
+        import status
+        line = status.centered({'version': '1.5.28'}, 200, app='v26.1211(0900)')
+        self.assertIn('v26.1211(0900)', line)
+        one = object.__new__(host.Host)
+        one.version, drawn = '', []
+        one.refresh = lambda: drawn.append(1)
+        versions = iter(['v26.1211(0900)', 'v26.1211(0900)', ''])
+        original = host.speedy.version_now
+        host.speedy.version_now = lambda: next(versions)
+        try:
+            one.ask_version()
+            one.ask_version()
+            one.ask_version()
+        finally:
+            host.speedy.version_now = original
+        self.assertEqual((one.version, len(drawn)), ('v26.1211(0900)', 1))
+
+
 class LiveLimits(unittest.TestCase):
     """agy's limits asked of `agy usage --json` every minute, as OpenCode's are of its server."""
     ANSWER = json.dumps({'status': 'SUCCESS', 'command': {'name': 'usage', 'data': {'groups': [

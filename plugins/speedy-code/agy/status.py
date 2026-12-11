@@ -137,12 +137,13 @@ def line_of(data, columns, levels, priority, icons='emoji', app='', update=False
     return bar.join(shown)
 
 
-def centered(data, columns, started=None, icons=None, now=None):
-    """The status line for `data` in `columns` cells, centered with spaces, as the host draws it on its row."""
+def centered(data, columns, started=None, icons=None, now=None, app=None):
+    """The status line for `data` in `columns` cells, centered with spaces, as the host draws it on its row; `app`
+    is speedy-code's version when the host knows it, else the one Claude Code last wrote."""
     home = os.path.expanduser('~')
-    levels, priority, own_icons, app, update = claude_line.load_levels(
+    levels, priority, own_icons, saved_app, update = claude_line.load_levels(
         os.path.join(home, '.claude', 'speedy-code', 'levels.json'))
-    line = line_of(data, columns, levels, priority, icons or own_icons, app, update, started, now)
+    line = line_of(data, columns, levels, priority, icons or own_icons, app or saved_app, update, started, now)
     return ' ' * max(0, (columns - 1 - width_of(line)) // 2) + line
 
 
