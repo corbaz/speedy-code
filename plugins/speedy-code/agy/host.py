@@ -494,6 +494,16 @@ class Button:
         return cells(self.label)
 
 
+# The font Claude Desktop's terminal needs for the Nerd Fonts icons, and where Desktop sets it (register.tsx,
+# DESKTOP_FONT_LINES): Desktop keeps it in its own storage, so ⚙ → agy says it.
+DESKTOP_FONT = 'JetBrainsMono NF'
+DESKTOP_FONT_LINES = [
+    '  Para ver los iconos Nerd Fonts en la terminal de Claude Desktop, en Desktop:',
+    '  Configuración → Apariencia → Code font family: %s' % DESKTOP_FONT,
+    '  El tamaño de letra se cambia ahí, en Code font size: los tamaños de speedy no llegan a Desktop.',
+]
+
+
 # Each emoji the bar writes, with the Nerd Fonts glyph Claude Code's bar draws for it (register.tsx, NERD_ICONS).
 NERD_ICONS = {
     '📋': '', '📥': '', '🖼': '', '🗑': '', '📸': '', '🗜': '',
@@ -2780,7 +2790,10 @@ class Host:
             row = Row([(' 🔧 Configuración de agy ', '#000000', True, True, MODEL_COLOR)], actions={})
             row.actions[0] = self.open_agy_config
             body = [row, Row([(text_line('  Abre /config de agy: sus propias opciones. También con 🔧 en la barra.',
-                                         inside), MUTED, False)])]
+                                         inside), MUTED, False)]), Row([]),
+                    Row([('Claude Desktop · su terminal', '#ffa94d', True)])]
+            body += [Row([(text_line(line, inside), None if index == 1 else MUTED, index == 1)])
+                     for index, line in enumerate(DESKTOP_FONT_LINES)]
         tabs = Row([], actions={})
         for key, label, color, short in self.SETTINGS_TABS:
             tabs.actions[len(tabs.parts)] = lambda key=key: self.settings_view(key)

@@ -1922,6 +1922,13 @@ class Claude(unittest.TestCase):
         self.one.settings_tab = tab
         return [''.join(part[0] for part in row.parts) for row in self.one.settings_rows(width)]
 
+    def test_agys_tab_says_the_font_claude_desktops_terminal_needs_and_where_desktop_sets_it(self):
+        texts = self.texts('agy')
+        self.assertTrue(any('Configuración de agy' in text for text in texts))
+        self.assertIn('Claude Desktop · su terminal', texts)
+        self.assertTrue(any('Configuración → Apariencia → Code font family: JetBrainsMono NF' in text for text in texts))
+        self.assertTrue(any('Code font size' in text for text in texts))
+
     def test_tabs_in_claudes_order_the_open_one_filled(self):
         self.one.settings_tab = 'bar'
         tabs = self.one.settings_rows(96)[0]

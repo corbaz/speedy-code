@@ -6164,7 +6164,19 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
   )
 }
 
-/** ⚙ → Claude Code: the switch of the experimental Code Mode, off unless turned on, and what it changes. */
+/**
+ * The font Claude Desktop's terminal needs for the Nerd Fonts icons, and where Desktop sets it: Desktop keeps its
+ * font in its own storage, which speedy cannot write, so ⚙ says it (Claude Code's, OpenCode's and agy's tab alike).
+ */
+export const DESKTOP_FONT = 'JetBrainsMono NF'
+export const DESKTOP_FONT_LINES: readonly string[] = [
+  '  Para ver los iconos Nerd Fonts en la terminal de Claude Desktop, en Desktop:',
+  `  Configuración → Apariencia → Code font family: ${DESKTOP_FONT}`,
+  '  El tamaño de letra se cambia ahí, en Code font size: los tamaños de speedy no llegan a Desktop.'
+]
+
+/** ⚙ → Claude Code: the switch of the experimental Code Mode, off unless turned on, and what it changes; then how
+ * Claude Desktop's terminal gets the font of the icons. */
 async function claudeTab ($: EngineInterface, e: Drawn) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const mode = await read($, codeMode)
@@ -6181,6 +6193,8 @@ async function claudeTab ($: EngineInterface, e: Drawn) {
       <Text dimColor>{'  Claude escribe JavaScript que llama a sus herramientas en vez de llamarlas de a una: menos idas y vueltas.'}</Text>
       <Text dimColor>{'  Apaga Claude in Chrome, computer use y Remote Control. Una sesión empezada con él solo se retoma con él.'}</Text>
       <Text dimColor>{'  Se aplica la próxima vez que abras Claude Code, que pregunta una vez si lo activás.'}</Text>
+      <Box marginTop={1}><Text bold color="#ffa94d">Claude Desktop · su terminal</Text></Box>
+      {DESKTOP_FONT_LINES.map((line, index) => <Text key={`claude:desktop:${index}`} dimColor={index !== 1}>{line}</Text>)}
     </Box>
   )
 }
