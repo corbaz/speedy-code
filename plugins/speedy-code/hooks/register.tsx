@@ -6169,9 +6169,13 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
  * font in its own storage, which speedy cannot write, so ⚙ says it (Claude Code's, OpenCode's and agy's tab alike).
  */
 export const DESKTOP_FONT = 'JetBrainsMono NF'
+/** What goes before the font's name on its line: the name and ' Copiar ' after it put it on the clipboard. */
+export const DESKTOP_FONT_WHERE = '  Configuración → Apariencia → Code font family: '
+/** What a click on the font's name or on ' Copiar ' says. */
+export const DESKTOP_FONT_COPIED = `speedy-code: «${DESKTOP_FONT}» copiado; pegalo en Claude Desktop, en Configuración → Apariencia → Code font family.`
 export const DESKTOP_FONT_LINES: readonly string[] = [
   '  Para ver los iconos Nerd Fonts en la terminal de Claude Desktop, en Desktop:',
-  `  Configuración → Apariencia → Code font family: ${DESKTOP_FONT}`,
+  `${DESKTOP_FONT_WHERE}${DESKTOP_FONT}`,
   '  El tamaño de letra se cambia ahí, en Code font size: los tamaños de speedy no llegan a Desktop.'
 ]
 
@@ -6181,6 +6185,12 @@ async function claudeTab ($: EngineInterface, e: Drawn) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const mode = await read($, codeMode)
   const isOn = mode === 'on'
+  // The font's name on the clipboard, to paste in Claude Desktop's settings.
+  const copyFont = () => {
+    void $.ui.copy({ text: DESKTOP_FONT, surface: e.surface }).then(
+      copied => $.ui.toast(copied.isCopied ? DESKTOP_FONT_COPIED : `speedy-code: no pude copiar; el nombre es ${DESKTOP_FONT}.`),
+      () => $.ui.toast(`speedy-code: no pude copiar; el nombre es ${DESKTOP_FONT}.`))
+  }
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" columnGap={2}>
@@ -6194,7 +6204,16 @@ async function claudeTab ($: EngineInterface, e: Drawn) {
       <Text dimColor>{'  Apaga Claude in Chrome, computer use y Remote Control. Una sesión empezada con él solo se retoma con él.'}</Text>
       <Text dimColor>{'  Se aplica la próxima vez que abras Claude Code, que pregunta una vez si lo activás.'}</Text>
       <Box marginTop={1}><Text bold color="#ffa94d">Claude Desktop · su terminal</Text></Box>
-      {DESKTOP_FONT_LINES.map((line, index) => <Text key={`claude:desktop:${index}`} dimColor={index !== 1}>{line}</Text>)}
+      {DESKTOP_FONT_LINES.map((line, index) => index !== 1
+        ? <Text key={`claude:desktop:${index}`} dimColor>{line}</Text>
+        : (
+          <Box key="claude:desktop:font" flexDirection="row" flexWrap="wrap">
+            <Text dimColor>{DESKTOP_FONT_WHERE}</Text>
+            <Button key="claude:desktop:name" plain onPress={copyFont}><Text bold color="#ffa94d">{DESKTOP_FONT}</Text></Button>
+            <Text> </Text>
+            <Button key="claude:desktop:copy" plain onPress={copyFont}><Text bold color="black" backgroundColor="#51cf66">{' Copiar '}</Text></Button>
+          </Box>
+          ))}
     </Box>
   )
 }

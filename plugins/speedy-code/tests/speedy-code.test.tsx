@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, DESKTOP_FONT, DESKTOP_FONT_LINES, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -2903,6 +2903,9 @@ test('DESKTOP_FONT_LINES: ⚙ says the Nerd Font Claude Desktop\'s terminal need
   expect(DESKTOP_FONT).toBe('JetBrainsMono NF')
   expect(DESKTOP_FONT_LINES.join('\n')).toContain('Configuración → Apariencia → Code font family: JetBrainsMono NF')
   expect(DESKTOP_FONT_LINES.join('\n')).toContain('Code font size')
+  // The name stands alone after where it goes, so a click on it (or on Copiar) copies the name and nothing else.
+  expect(DESKTOP_FONT_LINES[1]).toBe(DESKTOP_FONT_WHERE + DESKTOP_FONT)
+  expect(DESKTOP_FONT_COPIED).toContain('«JetBrainsMono NF» copiado')
 })
 
 test('newestCommit: the newest of both clones\' commits, so Claude Code, OpenCode and agy show one version', () => {

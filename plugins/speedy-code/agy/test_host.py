@@ -1928,6 +1928,21 @@ class Claude(unittest.TestCase):
         self.assertIn('Claude Desktop · su terminal', texts)
         self.assertTrue(any('Configuración → Apariencia → Code font family: JetBrainsMono NF' in text for text in texts))
         self.assertTrue(any('Code font size' in text for text in texts))
+        # The name and Copiar after it put the name on the clipboard, and the notice says where it goes.
+        row = next(row for row in self.one.settings_rows(96) if 'JetBrainsMono NF' in ''.join(p[0] for p in row.parts))
+        self.assertEqual([row.parts[key][0] for key in sorted(row.actions)], ['JetBrainsMono NF', ' Copiar '])
+        put, said = [], []
+        original = host.speedy.put_text
+        host.speedy.put_text = lambda text: put.append(text) or True
+        self.one.say = said.append
+        started = threading.Thread.start
+        threading.Thread.start = lambda thread: thread.run()
+        try:
+            row.actions[3]()
+        finally:
+            host.speedy.put_text, threading.Thread.start = original, started
+        self.assertEqual(put, ['JetBrainsMono NF'])
+        self.assertIn('«JetBrainsMono NF» copiado', said[0])
 
     def test_tabs_in_claudes_order_the_open_one_filled(self):
         self.one.settings_tab = 'bar'

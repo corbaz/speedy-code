@@ -497,9 +497,11 @@ class Button:
 # The font Claude Desktop's terminal needs for the Nerd Fonts icons, and where Desktop sets it (register.tsx,
 # DESKTOP_FONT_LINES): Desktop keeps it in its own storage, so ⚙ → agy says it.
 DESKTOP_FONT = 'JetBrainsMono NF'
+# What goes before the font's name on its line: the name and ' Copiar ' after it put it on the clipboard.
+DESKTOP_FONT_WHERE = '  Configuración → Apariencia → Code font family: '
 DESKTOP_FONT_LINES = [
     '  Para ver los iconos Nerd Fonts en la terminal de Claude Desktop, en Desktop:',
-    '  Configuración → Apariencia → Code font family: %s' % DESKTOP_FONT,
+    DESKTOP_FONT_WHERE + DESKTOP_FONT,
     '  El tamaño de letra se cambia ahí, en Code font size: los tamaños de speedy no llegan a Desktop.',
 ]
 
@@ -2792,8 +2794,17 @@ class Host:
             body = [row, Row([(text_line('  Abre /config de agy: sus propias opciones. También con 🔧 en la barra.',
                                          inside), MUTED, False)]), Row([]),
                     Row([('Claude Desktop · su terminal', '#ffa94d', True)])]
-            body += [Row([(text_line(line, inside), None if index == 1 else MUTED, index == 1)])
-                     for index, line in enumerate(DESKTOP_FONT_LINES)]
+            for index, line in enumerate(DESKTOP_FONT_LINES):
+                if index != 1:
+                    body.append(Row([(text_line(line, inside), MUTED, False)]))
+                    continue
+                # The name and Copiar after it copy the name; where the line is too long, they go under the rest.
+                name = [(DESKTOP_FONT, '#ffa94d', True), (' ', None, False), (' Copiar ', '#000000', True, False, '#51cf66')]
+                lead = [(DESKTOP_FONT_WHERE, MUTED, False)]
+                if cells(DESKTOP_FONT_WHERE + DESKTOP_FONT + '  Copiar ') > inside:
+                    body.append(Row([(text_line(DESKTOP_FONT_WHERE.rstrip(), inside), MUTED, False)]))
+                    lead = [('  ', None, False)]
+                body.append(Row(lead + name, actions={1: self.copy_desktop_font, 3: self.copy_desktop_font}))
         tabs = Row([], actions={})
         for key, label, color, short in self.SETTINGS_TABS:
             tabs.actions[len(tabs.parts)] = lambda key=key: self.settings_view(key)
@@ -2814,6 +2825,17 @@ class Host:
         self.show_menu('settings')
         if tab == 'setup':
             self.start_checks()
+
+    def copy_desktop_font(self):
+        """The font Claude Desktop's terminal needs, on the clipboard to paste in Desktop's settings; apart from
+        the screen, as PowerShell takes a moment."""
+        def put():
+            if speedy.put_text(DESKTOP_FONT):
+                self.say('«%s» copiado; pegalo en Claude Desktop, en Configuración → Apariencia → Code font family'
+                         % DESKTOP_FONT)
+            else:
+                self.say('no pude copiar; el nombre es %s' % DESKTOP_FONT)
+        threading.Thread(target=put, daemon=True).start()
 
     def open_agy_config(self):
         self.close_menu()
