@@ -678,6 +678,9 @@ export const FOCUS_STATES: ReadonlyArray<readonly ['off' | 'on', string, string]
   ['on', 'Foco activado', 'Solo ves tu prompt, un resumen y la respuesta final: los pasos quedan ocultos.']
 ]
 const FOCUS_COLOR = '#74c0fc'
+/** On green, off red: the footer's word after Foco, and the menu's titles. */
+const FOCUS_ON_COLOR = '#51cf66'
+const FOCUS_OFF_COLOR = '#ff6b6b'
 /** How often `~/.claude.json` is read, so /focus typed by hand shows in the footer too. */
 const FOCUS_FOLLOW_MS = 2000
 
@@ -718,7 +721,7 @@ async function focusMenu ($: EngineInterface, e: Drawn) {
           <Button key={`focus-set:${id}`} plain onPress={() => { void setFocus($, id) }}>
             <Text>
               <Text bold color={id === current ? '#51cf66' : '#868e96'}>{id === current ? ' ● ' : ' ○ '}</Text>
-              <Text bold color={id === 'on' ? FOCUS_COLOR : '#e9ecef'}>{name}</Text>
+              <Text bold color={id === 'on' ? FOCUS_ON_COLOR : FOCUS_OFF_COLOR}>{`${name} (${id})`}</Text>
               {id === current ? <Text dimColor>{'  (en uso)'}</Text> : null}
             </Text>
           </Button>
@@ -5498,11 +5501,11 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   // With ⚙ → Ver labels on, a control of the footer's row given a name (`tip`) carries it hidden above it, and
   // the pointer on the control reveals it: the two share a hover group, so nothing runs and nothing moves.
   const isLabeled = await read($, hasLabels)
-  const control = (key: string, label: string, color: string, bold = false, tip = '') => {
+  const control = (key: string, label: string, color: string, bold = false, tip = '', parts?: ReadonlyArray<{ text: string; color: string }>) => {
     const tint = isNerd ? NERD_COLORS[key] ?? color : color
     const scope = `tip:${key}`
     const hasTip = isLabeled && tip !== ''
-    const client = <Client key={key} module="./control.tsx" width={wide(label)} props={{ label: isNerd ? nerdText(label) : label, color: tint, bold, ...(hasTip ? { hover: { scope, color: tint } } : {}) }} />
+    const client = <Client key={key} module="./control.tsx" width={wide(label)} props={{ label: isNerd ? nerdText(label) : label, color: tint, bold, ...(parts ? { parts } : {}), ...(hasTip ? { hover: { scope, color: tint } } : {}) }} />
     if (!hasTip) return client
     // Centered over the control, as much to its left as to its right.
     const left = Math.floor((wide(label) - cells(` ${tip} `)) / 2)
@@ -5527,8 +5530,11 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const modeColor = modeNow?.[3] ?? '#adb5bd'
   const modeText = ` ${modeName} ▾ `
   const isFocused = (await read($, focusView)) === 'on'
-  const focusText = isFocused ? ' Foco: sí ▾ ' : ' Foco: no ▾ '
-  const focusColor = isFocused ? FOCUS_COLOR : '#adb5bd'
+  // Foco in light blue, then on in green or off in red.
+  const focusWord = isFocused ? 'on' : 'off'
+  const focusText = ` Foco: ${focusWord} ▾ `
+  const focusColor = FOCUS_COLOR
+  const focusParts = (tail: string) => [{ text: ' Foco: ', color: FOCUS_COLOR }, { text: focusWord, color: isFocused ? FOCUS_ON_COLOR : FOCUS_OFF_COLOR }, { text: tail, color: FOCUS_COLOR }]
   const voiceShort = ` 🗣  ${active.toUpperCase()} ▾`
   // The bar between the tools and the model, as the networks have theirs.
   const bar = <Text dimColor>│</Text>
@@ -5626,9 +5632,9 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
     {
       name: 'focus',
       width: cells(focusText),
-      node: <Box key="group:focus" flexShrink={0}>{control('speedy:focus', focusText, focusColor, true, 'modo foco')}</Box>,
-      panel: [control('speedy:focus', isFocused ? ' Foco: activado ' : ' Foco: desactivado ', focusColor, true)],
-      labels: [cells(isFocused ? ' Foco: activado ' : ' Foco: desactivado ')]
+      node: <Box key="group:focus" flexShrink={0}>{control('speedy:focus', focusText, focusColor, true, 'modo foco', focusParts(' ▾ '))}</Box>,
+      panel: [control('speedy:focus', ` Foco: ${focusWord} `, focusColor, true, '', focusParts(' '))],
+      labels: [cells(` Foco: ${focusWord} `)]
     },
     namedGroup('narrator'),
     // Dictate, clean up, send: the three in the order they are used, before reload.

@@ -2929,12 +2929,16 @@ test('Foco ▾ beside the mode opens its menu; a choice runs /focus on or off, a
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
     await w.clock.advance(100)
-    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: no ▾ ')
+    // Foco in light blue, off in red: on and off, never sí or no.
+    const parts = async () => (await ui.findAll({ type: 'Text', in: 'speedy:focus' })).filter(one => one.text !== '').map(one => [one.text, one.props.color])
+    expect(await parts()).toContainEqual([' Foco: ', '#74c0fc'])
+    expect(await parts()).toContainEqual(['off', '#ff6b6b'])
     await ui.post({ isClicked: true }, { in: 'speedy:focus' })
     const band = await $.ui.mount(BAND)
     expect(await band.find({ type: 'Text', text: / Modo Foco / })).toBeDefined()
-    expect(await band.find({ type: 'Text', text: /Foco desactivado/ })).toBeDefined()
-    expect(await band.find({ type: 'Text', text: /Foco activado/ })).toBeDefined()
+    // Each title with its on or off, in its color: on green, off red.
+    expect((await band.find({ type: 'Text', text: /^Foco desactivado \(off\)$/ }))?.props.color).toBe('#ff6b6b')
+    expect((await band.find({ type: 'Text', text: /^Foco activado \(on\)$/ }))?.props.color).toBe('#51cf66')
     expect(await band.find({ type: 'Text', text: /\(en uso\)/ })).toBeDefined()
     await band.press({ key: 'focus-set:on' })
     await band.unmount()
@@ -2942,11 +2946,11 @@ test('Foco ▾ beside the mode opens its menu; a choice runs /focus on or off, a
     // Claude Code wrote it: the footer says so.
     FOCUS.json = '{"briefTranscript": true}'
     await w.clock.advance(2500)
-    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: sí ▾ ')
+    expect(await parts()).toContainEqual(['on', '#51cf66'])
     // Typed by hand, /focus off shows too.
     FOCUS.json = '{}'
     await w.clock.advance(2500)
-    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: no ▾ ')
+    expect(await parts()).toContainEqual(['off', '#ff6b6b'])
     await ui.unmount()
   } finally {
     FOCUS.json = '{}'

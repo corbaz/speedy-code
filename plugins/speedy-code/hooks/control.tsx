@@ -15,6 +15,8 @@ type Props = {
   bold?: boolean
   backgroundColor?: string
   hover?: { scope: string; color?: string; backgroundColor?: string }
+  /** The label in pieces of their own colors (Foco in light blue, on green, off red); `label` is then their whole. */
+  parts?: ReadonlyArray<{ text: string; color: string }>
 }
 
 const Control: ClientModule<Props> = (props, surface) => {
@@ -22,6 +24,13 @@ const Control: ClientModule<Props> = (props, surface) => {
     if (event.type === 'down' && event.button === 'left') surface.post({ isClicked: true })
   })
   const { Text } = surface.elements
+  if (props.parts) {
+    return (
+      <Text bold={props.bold} backgroundColor={props.backgroundColor} hover={props.hover}>
+        {props.parts.map((part, index) => <Text key={index} color={part.color}>{part.text}</Text>)}
+      </Text>
+    )
+  }
   return <Text color={props.color} bold={props.bold} backgroundColor={props.backgroundColor} hover={props.hover}>{props.label}</Text>
 }
 
