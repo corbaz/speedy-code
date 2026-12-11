@@ -1,5 +1,6 @@
 """Tests of the `agy` command setup/agy_command.py installs: python -m unittest test_command"""
 import importlib.util
+import json
 import os
 import shutil
 import tempfile
@@ -73,6 +74,37 @@ class Command(unittest.TestCase):
         os.makedirs(clone)
         open(os.path.join(clone, 'host.py'), 'w').close()
         self.assertEqual(command.host_path(self.home), os.path.join(clone, 'host.py'))
+
+    def test_foco_off_by_default_verbosity_high_once_where_none_was_chosen(self):
+        folder = os.path.join(self.home, '.gemini', 'antigravity-cli')
+        os.makedirs(folder)
+        path = os.path.join(folder, 'settings.json')
+        with open(path, 'w', encoding='utf-8') as file:
+            json.dump({'model': 'x'}, file)
+        self.assertTrue(command.focus_default(self.home))
+        with open(path, encoding='utf-8') as file:
+            self.assertEqual(json.load(file), {'model': 'x', 'verbosity': 'high'})
+        # Once: medium picked later in agy (which then writes no verbosity) stays medium.
+        with open(path, 'w', encoding='utf-8') as file:
+            json.dump({'model': 'x'}, file)
+        self.assertFalse(command.focus_default(self.home))
+        with open(path, encoding='utf-8') as file:
+            self.assertEqual(json.load(file), {'model': 'x'})
+
+    def test_a_level_chosen_before_is_kept_and_without_settings_one_is_made_with_high(self):
+        folder = os.path.join(self.home, '.gemini', 'antigravity-cli')
+        os.makedirs(folder)
+        path = os.path.join(folder, 'settings.json')
+        with open(path, 'w', encoding='utf-8') as file:
+            json.dump({'verbosity': 'low'}, file)
+        self.assertFalse(command.focus_default(self.home))
+        with open(path, encoding='utf-8') as file:
+            self.assertEqual(json.load(file), {'verbosity': 'low'})
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, True)
+        self.assertTrue(command.focus_default(other))
+        with open(os.path.join(other, '.gemini', 'antigravity-cli', 'settings.json'), encoding='utf-8') as file:
+            self.assertEqual(json.load(file), {'verbosity': 'high'})
 
     def test_without_agy_the_step_is_skipped_not_failed(self):
         import contextlib

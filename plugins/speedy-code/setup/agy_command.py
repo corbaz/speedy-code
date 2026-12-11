@@ -12,6 +12,7 @@ script. remove takes the launcher and the PATH entry away.
 
 It prints one line: "ok <text>" or "fail <text>", as extras.py does for the setup's steps.
 """
+import json
 import os
 import sys
 
@@ -124,10 +125,41 @@ def rewrite(path, change):
             file.write(changed)
 
 
+def focus_default(home):
+    """Foco off by default, as in Claude Code: agy's verbosity high (every tool call, command and thought shown),
+    once, where no level was chosen. agy writes only what differs from its own default (medium), so medium picked
+    later leaves no key: the mark in speedy's data folder keeps this from running again. Whether it set it."""
+    mark = os.path.join(data_dir(home), 'agy-focus-default')
+    if os.path.exists(mark):
+        return False
+    path = os.path.join(home, '.gemini', 'antigravity-cli', 'settings.json')
+    try:
+        with open(path, encoding='utf-8') as file:
+            settings = json.load(file)
+    except FileNotFoundError:
+        settings = {}
+    changed = isinstance(settings, dict) and 'verbosity' not in settings
+    if changed:
+        settings['verbosity'] = 'high'
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temporary = path + '.speedy-tmp'
+        with open(temporary, 'w', encoding='utf-8') as file:
+            json.dump(settings, file, indent=2, ensure_ascii=False)
+        os.replace(temporary, path)
+    os.makedirs(os.path.dirname(mark), exist_ok=True)
+    with open(mark, 'w', encoding='utf-8') as file:
+        file.write('verbosity high set' if changed else 'a level was chosen')
+    return changed
+
+
 def install(home, windows=WINDOWS, user_path=None):
     folder = os.path.join(data_dir(home), 'command')
     os.makedirs(folder, exist_ok=True)
     host = host_path(home)
+    try:
+        focus_default(home)
+    except (OSError, ValueError):
+        pass
     for name, text in launchers(python_path(home, windows), host, windows).items():
         path = os.path.join(folder, name)
         with open(path, 'w', encoding='utf-8', newline='') as file:

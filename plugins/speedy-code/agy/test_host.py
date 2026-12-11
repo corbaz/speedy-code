@@ -271,6 +271,114 @@ class PermissionModes(unittest.TestCase):
         self.assertTrue(one.notes and 'Auto' in one.notes[0])
 
 
+class FocusView(unittest.TestCase):
+    """Foco, as Claude Code's /focus: agy's verbosity, low (on) or high (off), set through agy's own /config."""
+
+    def test_verbosity_and_focus_as_agys_settings_hold_them(self):
+        self.assertEqual(host.verbosity_of('{"verbosity": "high", "model": "x"}'), 'high')
+        self.assertEqual(host.verbosity_of('{"verbosity": "low"}'), 'low')
+        # agy writes only what differs from its own default, medium.
+        self.assertEqual(host.verbosity_of('{"model": "x"}'), 'medium')
+        self.assertEqual(host.verbosity_of('{ roto'), 'medium')
+        self.assertEqual([host.focus_of(one) for one in ('low', 'high', 'medium')], ['on', 'off', 'medium'])
+
+    def test_the_bar_has_foco_right_of_the_mode_light_blue_with_on_green_off_red_medio_yellow(self):
+        def focus(state):
+            groups = host.buttons({'cycle_mode': 'auto'}, live={'focus': state})
+            keys = [one.key for group in groups for one in group if one != '|']
+            found = [one for group in groups for one in group if one != '|' and one.key == 'focus']
+            return keys, found[0] if found else None
+        keys, off = focus('off')
+        self.assertEqual(keys[keys.index('mode') + 1], 'focus')
+        self.assertEqual(off.label, ' Foco: off ▾ ')
+        self.assertEqual(off.parts, [(' Foco: ', '#74c0fc'), ('off', '#ff6b6b'), (' ▾ ', '#74c0fc')])
+        self.assertEqual(focus('on')[1].parts[1], ('on', '#51cf66'))
+        self.assertEqual(focus('medium')[1].parts[1], ('medio', '#ffd43b'))
+        self.assertIsNone(focus(None)[1])
+        # Painted in its colors.
+        drawn = host.draw([off], [], 1)
+        self.assertIn('\x1b[38;2;255;107;107moff', drawn.replace('\x1b[1m', ''))
+
+    def test_the_menu_lists_off_then_on_each_in_its_color_with_what_it_shows(self):
+        one = object.__new__(host.Host)
+        one.focus_now = lambda: 'off'
+        rows = one.focus_rows(100)
+        titles = [(row.parts[1][0], row.parts[1][1]) for row in rows if row.action]
+        self.assertEqual(titles, [('Foco desactivado (off)', '#ff6b6b'), ('Foco activado (on)', '#51cf66')])
+        used = [row for row in rows if row.action][0]
+        self.assertEqual(used.parts[0][0], '● ')
+        self.assertIn('(en uso)', used.parts[2][0])
+
+    class Agy:
+        """agy's screen as its /config draws Verbosity: the search, the row, the picker of three, Enter saves."""
+
+        def __init__(self, level, path):
+            self.level, self.path, self.stage, self.picked = level, path, 'prompt', level
+            self.write()
+
+        def write(self):
+            with open(self.path, 'w', encoding='utf-8') as file:
+                json.dump({} if self.level == 'medium' else {'verbosity': self.level}, file)
+
+        def rows(self):
+            if self.stage == 'search':
+                return ['Settings', '  Search: verbos', '> Verbosity                %s' % self.level]
+            if self.stage == 'picker':
+                return ['Settings', '  Verbosity'] + [('  > %s' if one == self.picked else '    %s') % (one + (' (current)' if one == self.level else ''))
+                                                      for one in ('high', 'medium', 'low')]
+            if self.stage == 'settings':
+                return ['Settings', '  Search:', '> Agent Mode    auto']
+            return ['> ']
+
+        def keys(self, text):
+            order = ['high', 'medium', 'low']
+            if text == '/config':
+                self.stage = 'settings'
+            elif text == 'verbos' and self.stage == 'settings':
+                self.stage = 'search'
+            elif text == host.ENTER and self.stage == 'search':
+                self.stage, self.picked = 'picker', self.level
+            elif text == host.UP and self.stage == 'picker':
+                self.picked = order[(order.index(self.picked) - 1) % 3]
+            elif text == host.ENTER and self.stage == 'picker':
+                self.level, self.stage = self.picked, 'search'
+                self.write()
+            elif text == host.ESC:
+                self.stage = 'prompt'
+
+    def drive(self, level, key):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        agy = self.Agy(level, os.path.join(folder, 'settings.json'))
+        one = object.__new__(host.Host)
+        one.notes, one.closed = [], []
+        one.close_menu = lambda: one.closed.append(1)
+        one.say = one.notes.append
+        one.refresh = lambda: None
+        one.settings_file = agy.path
+        one.screen_rows = agy.rows
+        one.send = agy.keys
+        one.type_keys = agy.keys
+        one.command = lambda key, text: agy.keys(text) or True
+        one.free_prompt = lambda key=None: agy.keys(host.ESC) or True
+        one.pick_focus(key)
+        return agy, one
+
+    def test_foco_off_picks_high_in_agys_own_settings_and_closes_them(self):
+        for level in ('low', 'medium'):
+            agy, one = self.drive(level, 'off')
+            self.assertEqual((agy.level, agy.stage), ('high', 'prompt'))
+            with open(agy.path, encoding='utf-8') as file:
+                self.assertEqual(host.verbosity_of(file.read()), 'high')
+            self.assertEqual(one.notes, [])
+
+    def test_foco_on_picks_low_and_one_already_there_opens_nothing(self):
+        agy, one = self.drive('high', 'on')
+        self.assertEqual(agy.level, 'low')
+        agy, one = self.drive('low', 'on')
+        self.assertEqual((agy.level, agy.stage), ('low', 'prompt'))
+
+
 class OpenPanels(unittest.TestCase):
     """A button pressed while a panel is open: Esc closes agy's, a click closes the host's, and the button
     does its work after."""

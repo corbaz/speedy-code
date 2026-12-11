@@ -435,6 +435,41 @@ def launch_mode(argv):
 
 def mode_of(key):
     return next((one for one in MODES if one[0] == key), None)
+
+
+# Foco, as Claude Code's /focus (register.tsx: FOCUS_STATES), on agy's verbosity: low shows only the answers (Foco
+# on), high every tool call, command and thought (Foco off), medium, agy's own default, groups them in between.
+# agy keeps it in its settings and reads them as it starts: the host sets it through agy's own /config.
+AGY_SETTINGS = os.path.join(os.path.expanduser('~'), '.gemini', 'antigravity-cli', 'settings.json')
+FOCUS_STATES = [
+    ('off', 'Foco desactivado', 'Ves todo mientras trabaja: cada herramienta, comando y razonamiento (verbosity high).'),
+    ('on', 'Foco activado', 'Solo ves las respuestas: los pasos se resumen en una línea de tokens (verbosity low).'),
+]
+FOCUS_TARGET = {'on': 'low', 'off': 'high'}
+FOCUS_COLOR = '#74c0fc'
+FOCUS_COLORS = {'on': '#51cf66', 'off': '#ff6b6b', 'medium': '#ffd43b'}
+VERBOSITIES = ('high', 'medium', 'low')
+UP = '\x1b[A'
+# How long each step of agy's /config is waited for.
+FOCUS_WAIT = 3.0
+
+
+def verbosity_of(text):
+    """agy's verbosity as its settings file holds it: medium, agy's default, when it holds none (agy writes only
+    what differs from its defaults) or cannot be read."""
+    try:
+        said = json.loads(text).get('verbosity')
+    except (ValueError, AttributeError):
+        return 'medium'
+    return said if said in VERBOSITIES else 'medium'
+
+
+def focus_of(verbosity):
+    return 'on' if verbosity == 'low' else 'off' if verbosity == 'high' else 'medium'
+
+
+def focus_word(focus):
+    return 'medio' if focus == 'medium' else focus
 # Keys agy takes as the person's: a round that empties a line of the prompt (Ctrl+K, Ctrl+U, Backspace,
 # Delete), Enter, Shift+Tab, its paste.
 CLEAR_ROUND = '\x0b\x15\x7f\x1b[3~'
@@ -485,8 +520,10 @@ def hex_color(color, background=False):
 
 
 class Button:
-    def __init__(self, key, label, color, tip, bold=False):
+    def __init__(self, key, label, color, tip, bold=False, parts=None):
         self.key, self.label, self.color, self.tip, self.bold = key, label, color, tip, bold
+        # The label in pieces of their own colors (Foco light blue, on green, off red): their whole is `label`.
+        self.parts = parts
         self.start = 0
 
     @property
@@ -597,7 +634,8 @@ def plain_buttons(state, live=None):
         model_group,
         [Button('voice', (' 🗣  %s · %s ▾ ' % (voice_name, lang.upper())) if voice_name else ' 🗣  %s ▾ ' % lang.upper(),
                 lang_color, 'voz del narrador', True)],
-        [Button('mode', ' %s ▾ ' % (known[2] if known else 'modo'), known[3] if known else GRAY, 'modo de permisos', True)],
+        [Button('mode', ' %s ▾ ' % (known[2] if known else 'modo'), known[3] if known else GRAY, 'modo de permisos', True)]
+        + ([focus_button(live['focus'])] if live.get('focus') else []),
         ['|', Button('switch', ' 🔊 ' if enabled else ' 🔇 ', '#51cf66' if enabled else '#868e96',
                      'apagar el narrador' if enabled else 'encender el narrador'),
          Button('play', ' %s ' % sign, color if live.get('playable') or speech != 'idle' else UNPLAYABLE,
@@ -625,6 +663,13 @@ def plain_buttons(state, live=None):
             group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'rama de git'))
         groups.append(group)
     return groups
+
+
+def focus_button(focus):
+    """Foco right of the mode, as in Claude Code's bar: Foco light blue, the state in its color."""
+    word = focus_word(focus)
+    return Button('focus', ' Foco: %s ▾ ' % word, FOCUS_COLOR, 'modo foco', True,
+                  [(' Foco: ', FOCUS_COLOR), (word, FOCUS_COLORS.get(focus, GRAY)), (' ▾ ', FOCUS_COLOR)])
 
 
 # ⏵ by what the voice does, as Claude Code's bar shows it; gray before there is anything to read again.
@@ -689,8 +734,11 @@ def draw(placed, bars, row, flashed=None, note=''):
             out.append('\x1b[%dG\x1b[2m│\x1b[0m' % column)
         for one in placed:
             color = GREEN if one.key == flashed else one.color
-            out.append('\x1b[%dG%s%s%s\x1b[0m' % (one.start, '\x1b[1m' if one.bold or one.key == flashed else '',
-                                                   hex_color(color), one.label))
+            bold = '\x1b[1m' if one.bold or one.key == flashed else ''
+            if one.parts and one.key != flashed:
+                out.append('\x1b[%dG%s%s\x1b[0m' % (one.start, bold, ''.join(hex_color(tint) + text for text, tint in one.parts)))
+                continue
+            out.append('\x1b[%dG%s%s%s\x1b[0m' % (one.start, bold, hex_color(color), one.label))
     out.append('\x1b8')
     return ''.join(out)
 
@@ -1703,7 +1751,7 @@ class Host:
         return {'narrator': self.narrator_on, 'speech': self.narrator.state, 'playable': bool(self.answers.last),
                 'shooting': self.shooting, 'polishing': self.polishing, 'listen': self.dictation.state,
                 'socials': bool(self.socials), 'voice': self.voice, 'place': speedy.folder_label(os.getcwd()),
-                'branch': self.sign().get('SPEEDY_BRANCH', ''), 'exploring': self.exploring()}
+                'branch': self.sign().get('SPEEDY_BRANCH', ''), 'exploring': self.exploring(), 'focus': self.focus_now()}
 
     def refresh(self):
         with self.lock:
@@ -2076,7 +2124,7 @@ class Host:
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
                'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
                'branch': lambda: None, 'settings': lambda: self.open_menu('settings'),
-               'mode': lambda: self.open_menu('mode')}
+               'mode': lambda: self.open_menu('mode'), 'focus': lambda: self.open_menu('focus')}
         if key in own:
             own[key]()
         elif key in commands:
@@ -2162,6 +2210,8 @@ class Host:
             self.menu = Menu('more', 'Más', GRAY, self.more_rows)
         elif key == 'mode':
             self.menu = Menu('mode', 'Modo de Permisos', MODE_COLOR, self.mode_rows, wide=True)
+        elif key == 'focus':
+            self.menu = Menu('focus', 'Modo Foco', FOCUS_COLOR, self.focus_rows, wide=True)
         elif key == 'settings':
             self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows, wide=True)
             if self.settings_tab == 'setup':
@@ -3380,6 +3430,12 @@ class Host:
         most = max((cells(one.label.strip()) for one in self.dropped), default=0)
         for one in self.dropped:
             label = one.label.strip()
+            if one.parts:
+                spans = [(text.strip() if index == len(one.parts) - 1 else text, tint, one.bold, True)
+                         for index, (text, tint) in enumerate(one.parts) if text.strip() != '▾']
+                spans.append((' ' * (most - cells(label) + 1), one.color, False, True))
+                rows.append(Row(spans + [('  ' + one.tip, '#e9ecef', False)], lambda one=one: self.more_pick(one)))
+                continue
             rows.append(Row([(' ' + label + ' ' * (most - cells(label)), one.color, one.bold, True),
                              ('  ' + one.tip, '#e9ecef', False)], lambda one=one: self.more_pick(one)))
         return rows or [Row([('Todos los botones están en la barra.', MUTED, False)])]
@@ -3434,6 +3490,85 @@ class Host:
                 self.say('agy no tiene el modo %s en esta sesión' % mode_of(key)[1])
                 return
             seen.add(now)
+
+    # -- Foco, as Claude Code's /focus: agy's verbosity
+
+    def verbosity_now(self):
+        try:
+            with open(getattr(self, 'settings_file', AGY_SETTINGS), encoding='utf-8') as file:
+                return verbosity_of(file.read())
+        except OSError:
+            return 'medium'
+
+    def focus_now(self):
+        return focus_of(self.verbosity_now())
+
+    def focus_rows(self, width):
+        """Off and on, as Claude Code's menu lists them, each title in its color and what it shows; a click picks it."""
+        now = self.focus_now()
+        rows = []
+        for key, name, about in FOCUS_STATES:
+            used = key == now
+            pick = lambda key=key: self.pick_focus(key)
+            rows.append(Row([('● ' if used else '○ ', '#51cf66' if used else MUTED, False),
+                             ('%s (%s)' % (name, key), FOCUS_COLORS[key], True),
+                             ('  (en uso)' if used else '', '#e9ecef', False)], pick))
+            rows.append(Row([('  ' + text_line(about, width - 3), '#e9ecef', False)], actions={0: pick}))
+        rows.append(Row([('', MUTED, False)]))
+        if now == 'medium':
+            rows.append(Row([(text_line('Ahora está en medio (verbosity medium): agrupa los pasos.', width - 1),
+                              FOCUS_COLORS['medium'], False)]))
+        rows.append(Row([(text_line('agy lo guarda en su configuración (/config → Verbosity); Ctrl+O despliega un paso.',
+                                    width - 1), MUTED, False)]))
+        return rows
+
+    def screen_rows(self):
+        """agy's rows as the copy of its screen has them."""
+        with self.mirror.lock:
+            screen = self.mirror.screen
+            return [''.join(screen.buffer[y][x].data for x in range(screen.columns)) for y in range(screen.lines)]
+
+    def wait_rows(self, found, seconds=FOCUS_WAIT):
+        """What `found` makes of agy's rows once it makes something of them, else None when the time is up."""
+        end = time.monotonic() + seconds
+        while True:
+            said = found(self.screen_rows())
+            if said or time.monotonic() >= end:
+                return said
+            time.sleep(0.05)
+
+    def pick_focus(self, key):
+        """Foco on or off: agy's /config, Verbosity found by its search, low or high picked and saved, the settings
+        closed. agy reads its settings file only as it starts, so its own panel is what changes it now."""
+        self.close_menu()
+        want = FOCUS_TARGET[key]
+        if self.verbosity_now() == want:
+            return
+        picked = re.compile(r'^\s*> (high|medium|low)\b')
+        ok = False
+        if self.command('focus', '/config') and self.wait_rows(lambda rows: any('Search:' in one for one in rows)):
+            self.type_keys('verbos')
+            if self.wait_rows(lambda rows: any('Verbosity' in one for one in rows)):
+                self.send(ENTER)
+                for _ in range(len(VERBOSITIES) + 1):
+                    now = self.wait_rows(lambda rows: next((found.group(1) for found in map(picked.match, rows) if found), None))
+                    if now is None:
+                        break
+                    if now == want:
+                        self.send(ENTER)
+                        end = time.monotonic() + FOCUS_WAIT
+                        while self.verbosity_now() != want and time.monotonic() < end:
+                            time.sleep(0.05)
+                        ok = self.verbosity_now() == want
+                        break
+                    self.send(UP)
+                    self.wait_rows(lambda rows, now=now: next((found.group(1) for found in map(picked.match, rows)
+                                                               if found and found.group(1) != now), None), 1.0)
+            # agy's settings closed, its prompt back.
+            self.free_prompt('focus')
+        self.refresh()
+        if not ok:
+            self.say('no pude cambiar el foco; en agy: /config → Verbosity → %s' % want)
 
     def more_pick(self, one):
         self.close_menu()

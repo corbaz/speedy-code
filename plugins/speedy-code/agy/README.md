@@ -77,6 +77,16 @@ prompt's lines, the status line and the bar go on to the window's edge under it,
 explorer gets shorter. agy draws its screen at one width, so the text typed in the prompt still wraps where the
 explorer begins.
 
+## Foco (right of the mode)
+
+The same **Foco** as Claude Code's bar, on agy's transcript verbosity: `Foco: on ▾` (green) is `low`, only the
+answers, the steps folded into a line of tokens; `Foco: off ▾` (red) is `high`, every tool call, command and
+thought; `Foco: medio ▾` (yellow) is `medium`, agy's own default, which groups them. Its **Modo Foco** menu lists
+**Foco desactivado (off)** and **Foco activado (on)**. agy reads its settings file only as it starts, so the host
+picks the level in agy's own `/config` → Verbosity (search, ↑ to the level, Enter) and closes it, and agy writes
+`~/.gemini/antigravity-cli/settings.json`; the bar reads that file. Off by default, as in Claude Code: the setup
+sets `verbosity` to `high` once, where none was chosen. Ctrl+O still unfolds one step.
+
 ## Limits on the status line (5hs, semana)
 
 agy runs its status line command only when something happens in the session, and the quota it hands it
