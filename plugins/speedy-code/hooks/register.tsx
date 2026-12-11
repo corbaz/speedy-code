@@ -6179,8 +6179,8 @@ export const DESKTOP_FONT_LINES: readonly string[] = [
   '  El tamaño de letra se cambia ahí, en Code font size: los tamaños de speedy no llegan a Desktop.'
 ]
 
-/** ⚙ → Claude Code: the switch of the experimental Code Mode, off unless turned on, and what it changes; then how
- * Claude Desktop's terminal gets the font of the icons. */
+/** ⚙ → Claude Code: Claude Code's own settings (/config), as 🔧 opens them; the switch of the experimental Code
+ * Mode, off unless turned on, and what it changes; then how Claude Desktop's terminal gets the font of the icons. */
 async function claudeTab ($: EngineInterface, e: Drawn) {
   const { Box, Button, Text } = $.ui.resolve(e)
   const mode = await read($, codeMode)
@@ -6191,9 +6191,19 @@ async function claudeTab ($: EngineInterface, e: Drawn) {
       copied => $.ui.toast(copied.isCopied ? DESKTOP_FONT_COPIED : `speedy-code: no pude copiar; el nombre es ${DESKTOP_FONT}.`),
       () => $.ui.toast(`speedy-code: no pude copiar; el nombre es ${DESKTOP_FONT}.`))
   }
+  // Claude Code's own settings, as 🔧 on the bar opens them (and ⚙ → agy, ⚙ → OpenCode open theirs).
+  const openConfig = () => {
+    void closeMenu($, 'settings').then(() => $.command.run({ command: 'config' })).catch(() => {
+      $.ui.toast('speedy-code: no pude abrir la configuración; escribí /config.')
+    })
+  }
   return (
     <Box flexDirection="column">
-      <Box flexDirection="row" columnGap={2}>
+      <Button key="claude:config" plain onPress={openConfig}>
+        <Text bold color="black" backgroundColor="#ffa94d">{' 🔧 Configuración de Claude Code '}</Text>
+      </Button>
+      <Text dimColor>{'  Abre /config de Claude Code: sus propias opciones. También con 🔧 en la barra.'}</Text>
+      <Box flexDirection="row" columnGap={2} marginTop={1}>
         <Text bold color="#ffa94d">Code Mode (experimental)</Text>
         <Text bold color={isOn ? '#51cf66' : '#868e96'}>{mode === '' ? 'leyendo…' : isOn ? 'Encendido' : 'Apagado'}</Text>
         <Button key="claude:code-mode" plain onPress={() => { void switchCodeMode($, isOn ? 'off' : 'on') }}>
