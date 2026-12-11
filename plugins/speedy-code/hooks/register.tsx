@@ -392,6 +392,8 @@ const modelNow = atom({ plugin: 'speedy-code', key: 'modelNow' } as const, '')
 const statusLine = atom({ plugin: 'speedy-code', key: 'statusLine' } as const, '' as '' | 'on' | 'off')
 /** Whether the user's settings turn Claude Code's experimental Code Mode on; empty: not read yet. */
 const codeMode = atom({ plugin: 'speedy-code', key: 'codeMode' } as const, '' as '' | 'on' | 'off')
+/** Whether Claude Code's focus view (/focus) is on, as `~/.claude.json` keeps it: off by default. */
+const focusView = atom({ plugin: 'speedy-code', key: 'focusView' } as const, 'off' as 'on' | 'off')
 const barLevels = atom({ plugin: 'speedy-code', key: 'barLevels' } as const, DEFAULT_LEVELS, { shape: 'bar-1' })
 const barOrder = atom({ plugin: 'speedy-code', key: 'barOrder' } as const, DEFAULT_ORDER, { shape: 'order-1' })
 const mic = atom({ plugin: 'speedy-code', key: 'mic' } as const, '')
@@ -666,6 +668,69 @@ export const MODES: ReadonlyArray<readonly [Exclude<PermissionMode, ''>, string,
 ]
 const MODE_COLOR = '#ffa94d'
 const modeOf = (id: PermissionMode) => MODES.find(([one]) => one === id)
+
+/**
+ * Claude Code's focus view, as /focus switches it: the id, the name, and what it shows. Off first: the default,
+ * so every step is seen while Claude works.
+ */
+export const FOCUS_STATES: ReadonlyArray<readonly ['off' | 'on', string, string]> = [
+  ['off', 'Foco desactivado', 'Ves todo mientras trabaja: cada paso, cada comando y su resultado. Podés frenarlo a tiempo.'],
+  ['on', 'Foco activado', 'Solo ves tu prompt, un resumen y la respuesta final: los pasos quedan ocultos.']
+]
+const FOCUS_COLOR = '#74c0fc'
+/** How often `~/.claude.json` is read, so /focus typed by hand shows in the footer too. */
+const FOCUS_FOLLOW_MS = 2000
+
+/** Whether the focus view is on, from `~/.claude.json` as Claude Code writes it: `briefTranscript` true; off otherwise. */
+export function focusOf (json: string): 'on' | 'off' {
+  try {
+    return (JSON.parse(json) as { briefTranscript?: unknown }).briefTranscript === true ? 'on' : 'off'
+  } catch {
+    return 'off'
+  }
+}
+
+/** Reads the focus view where Claude Code keeps it, and redraws the footer when it changed. */
+async function followFocus ($: EngineInterface) {
+  const now = focusOf(await $.fs.read(await homeFile($, '.claude.json')).catch(() => ''))
+  if (now !== (await read($, focusView))) {
+    await update($, focusView, () => now)
+    $.ui.invalidate('ui.render')
+  }
+}
+
+/** Turns the focus view on or off, as the person typing /focus on or /focus off; Claude Code keeps it for the next sessions. */
+async function setFocus ($: EngineInterface, target: 'on' | 'off') {
+  await closeMenu($, 'focus')
+  const ran = await $.command.run({ command: 'focus', args: target }).then(() => true, () => false)
+  if (!ran) $.ui.toast(`speedy-code: no pude cambiar el foco; escribí /focus ${target}.`)
+  await followFocus($)
+}
+
+/** The focus view's menu: off and on, each with what it shows; a click on one changes to it. */
+async function focusMenu ($: EngineInterface, e: Drawn) {
+  const { Box, Button, Text } = glyphed($.ui.resolve(e))
+  const current = await read($, focusView)
+  return (
+    <Box flexDirection="column">
+      {FOCUS_STATES.map(([id, name, what]) => (
+        <Box key={`focus:${id}`} flexDirection="column">
+          <Button key={`focus-set:${id}`} plain onPress={() => { void setFocus($, id) }}>
+            <Text>
+              <Text bold color={id === current ? '#51cf66' : '#868e96'}>{id === current ? ' ● ' : ' ○ '}</Text>
+              <Text bold color={id === 'on' ? FOCUS_COLOR : '#e9ecef'}>{name}</Text>
+              {id === current ? <Text dimColor>{'  (en uso)'}</Text> : null}
+            </Text>
+          </Button>
+          <Text dimColor>{`    ${what}`}</Text>
+        </Box>
+      ))}
+      <Box marginTop={1}>
+        <Text dimColor>{'  /focus también lo cambia, y Claude Code lo guarda para las próximas sesiones.'}</Text>
+      </Box>
+    </Box>
+  )
+}
 
 /** The words the line under the prompt names each mode with. */
 const MODE_WORDS: ReadonlyArray<readonly [string, Exclude<PermissionMode, ''>]> = [
@@ -3011,7 +3076,7 @@ async function followModel ($: EngineInterface) {
  */
 const FOOTER_RANKS: Record<string, number> = {
   shot: 0, copy: 0, paste: 0, image: 0, polish: 0, send: 0, new: 0, clear: 0, model: 0, voice: 0, compact: 0, exit: 0,
-  closeall: 1, mode: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
+  closeall: 1, mode: 1, focus: 1, settings: 1, reload: 2, mic: 3, narrator: 4, socials: 5
 }
 /**
  * The groups always drawn that give way, in this order, when even their short forms do not fit: they
@@ -5461,6 +5526,9 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const modeName = modeNow?.[2] ?? 'Modo'
   const modeColor = modeNow?.[3] ?? '#adb5bd'
   const modeText = ` ${modeName} ▾ `
+  const isFocused = (await read($, focusView)) === 'on'
+  const focusText = isFocused ? ' Foco: sí ▾ ' : ' Foco: no ▾ '
+  const focusColor = isFocused ? FOCUS_COLOR : '#adb5bd'
   const voiceShort = ` 🗣  ${active.toUpperCase()} ▾`
   // The bar between the tools and the model, as the networks have theirs.
   const bar = <Text dimColor>│</Text>
@@ -5554,6 +5622,13 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
       node: <Box key="group:mode" flexShrink={0}>{control('speedy:mode', modeText, modeColor, true, 'modo de permisos')}</Box>,
       panel: [control('speedy:mode', ` Modo: ${modeName} `, modeColor, true)],
       labels: [cells(` modo: ${modeName} `)]
+    },
+    {
+      name: 'focus',
+      width: cells(focusText),
+      node: <Box key="group:focus" flexShrink={0}>{control('speedy:focus', focusText, focusColor, true, 'modo foco')}</Box>,
+      panel: [control('speedy:focus', isFocused ? ' Foco: activado ' : ' Foco: desactivado ', focusColor, true)],
+      labels: [cells(isFocused ? ' Foco: activado ' : ' Foco: desactivado ')]
     },
     namedGroup('narrator'),
     // Dictate, clean up, send: the three in the order they are used, before reload.
@@ -5700,7 +5775,7 @@ const MORE_COLUMNS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['VOZ', ['voice', 'narrator']],
   ['DICTADO', ['mic', 'polish']],
   ['PROMPT', ['shot', 'copy', 'paste', 'image', 'clear', 'send']],
-  ['SESIÓN', ['model', 'mode', 'reload', 'settings', 'closeall']]
+  ['SESIÓN', ['model', 'mode', 'focus', 'reload', 'settings', 'closeall']]
 ]
 
 /** The color of an effort level: its traffic-light color in EFFORTS, gray for one it does not list. */
@@ -6630,6 +6705,9 @@ export const register: Register = on => {
     })
     // Code Mode's switch says where it stands from the start, a reload included: not "leyendo…".
     void switchCodeMode($, 'status')
+    // The focus view as Claude Code keeps it, now and every two seconds: /focus typed by hand shows too.
+    void followFocus($)
+    $.clock.every(FOCUS_FOLLOW_MS, () => followFocus($))
     // The explorer is open from the start, on the session's folder.
     if (e.isInteractive) void showExplorer($).catch(() => undefined)
     return next(e)
@@ -6847,6 +6925,9 @@ export const register: Register = on => {
     } else if (e.element === 'speedy:mode') {
       await closeMenu($, 'more')
       await openMenu($, 'mode')
+    } else if (e.element === 'speedy:focus') {
+      await closeMenu($, 'more')
+      await openMenu($, 'focus')
     } else if (e.element === 'speedy:sessions') {
       await closeMenu($, 'more')
       await openMenu($, 'sessions')
@@ -7015,8 +7096,8 @@ export const register: Register = on => {
         : ''
       // Each menu's title as its control's label reads.
       // The voice's and the model's carry what is in use, written as it is.
-      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'models' ? `Modelo de Claude (${inUse})` : labelCase(shown === 'mic' ? 'Micrófono' : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Historial de Audios' : shown === 'socials' ? 'Redes Sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de Permisos' : shown === 'texts' ? '📥 Historial de Textos' : shown === 'copied' ? '🖼️ Historial de Imágenes' : 'Configuración')} `
-      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
+      const title = ` ${shown === 'voices' ? voiceTitle(chosen) : shown === 'models' ? `Modelo de Claude (${inUse})` : labelCase(shown === 'mic' ? 'Micrófono' : shown === 'more' ? 'Más' : shown === 'history' ? '📎 Historial de Audios' : shown === 'socials' ? 'Redes Sociales' : shown === 'new' ? '+ Nuevo Chat' : shown === 'sessions' ? 'Historial de Chats' : shown === 'mode' ? 'Modo de Permisos' : shown === 'focus' ? 'Modo Foco' : shown === 'texts' ? '📥 Historial de Textos' : shown === 'copied' ? '🖼️ Historial de Imágenes' : 'Configuración')} `
+      const color = shown === 'voices' ? languageColor(chosen.active ?? DEFAULT_LANG) : shown === 'mic' ? MIC_COLORS.on : shown === 'models' ? MODEL_COLOR : shown === 'history' ? '#ffd43b' : shown === 'socials' ? SOCIALS_COLOR : shown === 'new' ? NEW_COLOR : shown === 'sessions' ? SESSIONS_COLOR : shown === 'mode' ? MODE_COLOR : shown === 'focus' ? FOCUS_COLOR : shown === 'texts' ? TEXTS_COLOR : shown === 'copied' ? COPIED_COLOR : '#adb5bd'
       // A frame around the menu, its title in the middle of the top border and the close button at
       // its right end. Absolute positions are clipped, so the title row comes after the frame in the
       // tree (drawn over it) and column-reverse puts it on top, pulled one row down onto the border:
@@ -7025,7 +7106,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column-reverse" width={width}>
           <Box flexDirection="column" width={width} borderStyle="single" borderColor={color} paddingX={1} paddingTop={1}>
-            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'texts' ? await textsMenu($, e, width) : shown === 'copied' ? await copiedMenu($, e, width) : await settingsMenu($, e, width, e.props.maxRows)}
+            {shown === 'voices' ? await voiceMenu($, e, width, e.props.maxRows) : shown === 'mic' ? await micMenu($, e) : shown === 'models' ? await modelMenu($, e, width) : shown === 'more' ? await moreMenu($, e, width) : shown === 'history' ? await historyMenu($, e, width) : shown === 'socials' ? await socialsMenu($, e, width) : shown === 'new' ? await newMenu($, e) : shown === 'sessions' ? await sessionsMenu($, e, width) : shown === 'mode' ? await modeMenu($, e) : shown === 'focus' ? await focusMenu($, e) : shown === 'texts' ? await textsMenu($, e, width) : shown === 'copied' ? await copiedMenu($, e, width) : await settingsMenu($, e, width, e.props.maxRows)}
           </Box>
           <Box flexDirection="row" width={width} marginBottom={-1}>
             <Box flexGrow={1} justifyContent="center">

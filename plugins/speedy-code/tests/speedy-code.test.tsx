@@ -11,12 +11,14 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { DEFAULT_SOCIALS, MAC, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
 const TOASTS: string[] = []
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
+/** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
+const FOCUS = { json: '{}' }
 /** What code_mode.py keeps in the user's settings, and each action it was run with. */
 const CODE_MODE = { on: false, ran: [] as string[] }
 /** The files the explorer put on the clipboard and sent to the trash, by Windows PowerShell. */
@@ -200,6 +202,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   const ran: string[][] = []
   on('fs.read', (_, e) => {
     if (COPIES.history && e.path.replace(/\\/g, '/').endsWith('speedy-code/clipboard/history.json')) return { value: COPIES.history }
+    if (e.path.replace(/\\/g, '/').endsWith('/.claude.json')) return { value: FOCUS.json }
     throw new Error('missing')
   })
   // What is installed beside the code: all of it, unless the test says nothing is.
@@ -819,7 +822,7 @@ test('a dim bar sets the footer’s parts off: before the model, the narrator, t
   const drawn = (await ui.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : element.type === 'Text' && element.text === '│' ? ['│'] : [])
   const before = (key: string) => drawn[drawn.indexOf(key) - 1]
   expect(before('speedy:model')).toBe('│')
-  expect(drawn.slice(drawn.indexOf('speedy:mode'), drawn.indexOf('speedy:mode') + 3)).toEqual(['speedy:mode', '│', 'speedy:switch'])
+  expect(drawn.slice(drawn.indexOf('speedy:mode'), drawn.indexOf('speedy:mode') + 4)).toEqual(['speedy:mode', 'speedy:focus', '│', 'speedy:switch'])
   expect(drawn.slice(drawn.indexOf('speedy:mics'), drawn.indexOf('speedy:mics') + 3)).toEqual(['speedy:mics', '│', 'speedy:polish'])
   // Send, the chats kept, /compact and a new chat, in that order, then the bar before reload.
   expect(drawn.slice(drawn.indexOf('speedy:send'), drawn.indexOf('speedy:send') + 6)).toEqual(['speedy:send', 'speedy:sessions', 'speedy:compact', 'speedy:new', '│', 'speedy:reload'])
@@ -2906,6 +2909,48 @@ test('DESKTOP_FONT_LINES: ⚙ says the Nerd Font Claude Desktop\'s terminal need
   // The name stands alone after where it goes, so a click on it (or on Copiar) copies the name and nothing else.
   expect(DESKTOP_FONT_LINES[1]).toBe(DESKTOP_FONT_WHERE + DESKTOP_FONT)
   expect(DESKTOP_FONT_COPIED).toContain('«JetBrainsMono NF» copiado')
+})
+
+test('focusOf: the focus view is on while ~/.claude.json has briefTranscript true; off by default', () => {
+  expect(focusOf('{"briefTranscript": true, "numStartups": 3}')).toBe('on')
+  expect(focusOf('{"numStartups": 3}')).toBe('off')
+  expect(focusOf('{"briefTranscript": false}')).toBe('off')
+  expect(focusOf('')).toBe('off')
+  expect(focusOf('{ roto')).toBe('off')
+  // Off first: the default, as the menu lists it; each with what it shows.
+  expect(FOCUS_STATES.map(([id, name]) => [id, name])).toEqual([['off', 'Foco desactivado'], ['on', 'Foco activado']])
+  expect(FOCUS_STATES.every(([, , what]) => what.length > 20)).toBe(true)
+})
+
+test('Foco ▾ beside the mode opens its menu; a choice runs /focus on or off, and the footer follows ~/.claude.json', { timeoutMs: 30000 }, async ($, on) => {
+  const commands: Array<[string, string | undefined]> = []
+  on('command.run', (_, e) => { commands.push([e.command, e.args]); return { text: '' } })
+  FOCUS.json = '{}'
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await w.clock.advance(100)
+    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: no ▾ ')
+    await ui.post({ isClicked: true }, { in: 'speedy:focus' })
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: 'Text', text: / Modo Foco / })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /Foco desactivado/ })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /Foco activado/ })).toBeDefined()
+    expect(await band.find({ type: 'Text', text: /\(en uso\)/ })).toBeDefined()
+    await band.press({ key: 'focus-set:on' })
+    await band.unmount()
+    expect(commands).toContainEqual(['focus', 'on'])
+    // Claude Code wrote it: the footer says so.
+    FOCUS.json = '{"briefTranscript": true}'
+    await w.clock.advance(2500)
+    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: sí ▾ ')
+    // Typed by hand, /focus off shows too.
+    FOCUS.json = '{}'
+    await w.clock.advance(2500)
+    expect((await ui.find({ type: 'Text', in: 'speedy:focus' }))?.text).toBe(' Foco: no ▾ ')
+    await ui.unmount()
+  } finally {
+    FOCUS.json = '{}'
+  }
 })
 
 test('newestCommit: the newest of both clones\' commits, so Claude Code, OpenCode and agy show one version', () => {

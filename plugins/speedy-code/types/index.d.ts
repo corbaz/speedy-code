@@ -16,7 +16,7 @@ export type Heard = { number: number; text: string }
 /** A menu shown above the prompt: none, the voices, the microphones, the settings, the Claude models, the
  * more panel, the narrations kept (📎), or the texts and the images
  * copied to the clipboard (the arrows beside paste and paste image). */
-export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'socials' | 'new' | 'sessions' | 'mode' | 'texts' | 'copied'
+export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'history' | 'socials' | 'new' | 'sessions' | 'mode' | 'focus' | 'texts' | 'copied'
 
 /** A text copied to the clipboard, as clipboard.py keeps it: its number, the text and when (`yyyy-mm-dd hh:mm`). */
 export type CopiedText = { id: number; text: string; at: string }
