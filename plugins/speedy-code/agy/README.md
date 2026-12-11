@@ -46,7 +46,7 @@ What the bar has nothing to add to goes straight to agy, with no host in between
 (`agy.cmd`, and `agy` for Git Bash, on Windows; `agy` on macOS) and puts that folder first on the PATH:
 on Windows in the user's Path, on macOS in `~/.zshrc` (and `~/.bash_profile` when there is one), between a
 comment line naming the script and the `export PATH=…` line. The launcher runs `host.py` of the clone at
-`~/.claude/local-mods`, so `git pull` (or `sc claude`) updates it with nothing to install again. The host
+`~/.claude/local-mods`, so a `git pull` updates it with nothing to install again. The host
 finds agy itself by its own path (`%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bin/agy`, else the next
 `agy` on the PATH), never the launcher, so agy's own updates are not touched.
 
@@ -61,6 +61,21 @@ own shift+tab modes: the host presses shift+tab until agy's log names the one pi
 `--dangerously-skip-permissions`, which agy only takes as it starts, so picking YOLO (or leaving it) runs
 `/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). agy
 always opens in YOLO; `agy --mode plan` (or `accept-edits`, `auto`) typed at the shell opens in that mode instead.
+
+## A panel of agy open
+
+A button of the bar works with one of agy's own panels open (`/model`, `/resume`, `/config`…): the host
+presses Esc until agy's prompt is back, then does the button's work (× leaves, 📥 pastes, ⏎ sends…). While agy
+asks something only the person may answer (a permission, whether to trust a folder), no Esc is sent and the bar
+says so. A menu of the host's own closes when another button is pressed, or on a click outside it, which then
+does its own work.
+
+## The explorer and agy's prompt
+
+The explorer, at the right, ends on the row above the line that opens agy's prompt, as in Claude Code: the
+prompt's lines, the status line and the bar go on to the window's edge under it, and as the prompt grows the
+explorer gets shorter. agy draws its screen at one width, so the text typed in the prompt still wraps where the
+explorer begins.
 
 ## Limits on the status line (5hs, semana)
 
@@ -91,7 +106,9 @@ session, and the version matches on Windows and on macOS once both are updated.
   PRIORIDAD AL ACHICARSE (▲ ▼), and **Restaurar los valores por defecto**.
 - **Redes Sociales**: the table Red / Usuario / Link; **+** adds an account of a network, **−** removes an added one,
   a click on a user name types it (Enter keeps it, Esc leaves it). The Redes ▾ menu of the bar updates at once.
-- **agy**: **🔧 Configuración de agy**, agy's own `/config`.
+- **agy**: **🔧 Configuración de agy**, agy's own `/config`; then Claude Desktop's terminal: the font it needs for
+  the icons (`JetBrainsMono NF`, in Desktop's Settings → Appearance → Code font family) and **Copiar**, which puts
+  the name on the clipboard (a click on the name does too).
 
 Levels, priority, font, size and accounts are written to Claude Code's store (`~/.claude/plugins/store/speedy-code_*`)
 and the levels and priority to `~/.claude/speedy-code/levels.json`, so Claude Code and agy share them. Every row is a
@@ -107,7 +124,7 @@ table (name 28 cells, state 27, then its buttons) and each icon is a single-cell
   prompt (Windows does). The clipboard's history (▾ menus) keeps only what the bar's buttons keep: there is
   no watcher of the Mac's clipboard yet.
 
-To get it on the Mac after a pull (`sc claude`), run the setup once, which installs ptyprocess and the
+To get it on the Mac after a `git pull`, run the setup once, which installs ptyprocess and the
 `agy` command: `bash ~/.claude/local-mods/plugins/speedy-code/setup/install.sh`, then open a new terminal.
 
 ## Files

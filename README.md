@@ -68,6 +68,18 @@ claude plugin marketplace update speedy-code
 
 Then restart Claude Code (or 🔄 in the footer). `agy` runs the clone's host, so the pull updates it too.
 
+speedy-code shows one version, `vyy.mmdd(hhmm)`, at the end of the status line of Claude Code, OpenCode and
+agy: the moment of the newest commit of this clone and OpenCode's
+(`~/.config/opencode/plugins/speedy-code`), so with both up to date every app, on Windows and on macOS, shows
+the same one.
+
+### Claude Desktop's terminal
+
+Claude Desktop (Claude's desktop app) has a terminal of its own, which does not take the font speedy sets for
+the other terminals: the Nerd Fonts icons show as empty boxes there. In Claude Desktop: Settings → Appearance →
+**Code font family**: `JetBrainsMono NF`, and the size in **Code font size**. ⚙️ → **Claude Code** says the
+same, and a click on the name (or on **Copiar**) copies it.
+
 ### From GitHub, without a clone
 
 In Claude Code: `/plugin marketplace add corbaz/speedy-code`, then `/plugin install speedy-code@speedy-code`,
@@ -75,17 +87,8 @@ restart, and click ⚙️ → Instalación → **Instalar / reparar todo**.
 
 ### For an AI agent installing it
 
-Do these steps in order, without asking; each is safe to run again.
-
-1. Check that `claude --version` and `git --version` work. If `claude` is missing, stop and tell the user.
-2. Detect the system: Windows (PowerShell, `$env:OS -eq 'Windows_NT'`) or macOS (`uname` prints `Darwin`).
-3. If `~/.claude/local-mods/.git` exists, run `git -C ~/.claude/local-mods pull`; otherwise clone as above.
-   Do not clone anywhere else: the update commands assume this folder.
-4. Run the installer for the system (`install.ps1` on Windows, `bash install.sh` on macOS) from the clone and
-   read its output: every line marked ✘ is a step that failed, with the reason after it.
-   `Clave de Groq` failing is optional (only 🖋️ needs it); any other ✘ needs fixing before you finish.
-5. Tell the user to restart Claude Code. On macOS also tell them to allow their terminal under
-   Accessibility. Never ask for or print the Groq key yourself.
+Read [INSTALL-AI.md](INSTALL-AI.md): the steps, in order, for Claude Code, agy and OpenCode, how to read the
+installers' output, how to check that every app shows the same version, and what is left to the person.
 
 The setup also sets `defaultToAgentsView: false` in `~/.claude.json`, so `claude` opens a normal session
 (a copy of the file as it was is kept as `~/.claude.json.bak`).
@@ -102,6 +105,7 @@ menu, dictation, settings, privacy.
 plugins/speedy-code/              the plugin: what Claude Code copies and runs
   hooks/register.tsx                the mod: footer, menus, narration, dictation, settings
   hooks/control.tsx                 a footer control with no hover background
+  hooks/thumb.tsx                   a kept image's preview drawn in the terminal's cells
   hooks/tree.tsx                    the explorer's tree: its rows, the row selected, a row's menu
   hooks/scrollbar.tsx               the explorer's scroll bar
   hooks/crumbs.tsx                  the explorer's path: each folder down to the row selected
@@ -117,12 +121,15 @@ plugins/speedy-code/              the plugin: what Claude Code copies and runs
   setup/extras.py                   the setup's checks: ffmpeg, git, the other machines, Accessibility
   setup/uninstall.ps1, uninstall.sh removes what the setup installed, and nothing of the person's
   setup/claude_prefs.py             Claude Code preferences the setup sets
+  setup/nerd_font.py                the icons' font, installed and added to Windows Terminal
+  setup/terminal_font.py            ⚙️ → Fuente de la terminal: JetBrains Mono or Meslo in each terminal
   setup/agy_command.py              the `agy` command: agy with the bar, first on the PATH
   agy/                              speedy-code for the Antigravity CLI: the host, its explorer, its tests
-  statusline/                       the colored status line (statusline.ps1, statusline.py)
+  statusline/                       the colored status line (statusline.py) and its switch (switch.py)
   tests/speedy-code.test.tsx        the tests
   types/index.d.ts                  the state contract
 install.ps1, install.sh           install from a clone (Windows, macOS)
+INSTALL-AI.md                     the install steps for an AI agent (Claude Code, agy and OpenCode)
 docs/architecture.md              how it works inside, and what was learned building it
 ```
 

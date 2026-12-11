@@ -137,6 +137,12 @@ terminal's settings change, and each file keeps a copy as it first was (`.speedy
 Warp, WezTerm, Alacritty and editors take the font, `JetBrainsMono NF` or `MesloLGS Nerd Font`, in
 their own settings. The setup installs both, and ⚙️ → Instalación says whether they are there.
 
+Claude Desktop (Claude's desktop app) has a terminal of its own, xterm.js inside the app: it takes no
+terminal settings file, so the font above does not reach it, and its default font has no Nerd Fonts icons
+(they show as empty boxes). In Claude Desktop: Settings → Appearance → **Code font family**: `JetBrainsMono NF`,
+and the size in **Code font size**. ⚙️ → **Claude Code** says it, and a click on the name or on **Copiar**
+copies it. speedy cannot set it: Desktop keeps it in its own storage.
+
 In VS Code (and its forks) the window's zoom must be a whole level (`window.zoomLevel` 0, 1, 2…): at a fractional one the terminal places the clicks in the wrong cells, and the footer's controls do not answer or answer for their neighbor. A terminal opened before the zoom changed keeps the old measures: open a new one.
 
 ## Status line
@@ -202,7 +208,10 @@ leaves the machine. ▾ picks the microphone; the choice is kept.
   removes an added one (a network always keeps its first). Click a user name to edit it, Enter keeps
   it. An added account left empty goes when the settings close. When the accounts do not fit, they
   go in pages (◀ 1/2 ▶).
-- **Claude Code:** switches Claude Code's experimental Code Mode on or off (off unless switched on).
+- **Claude Code:** **🔧 Configuración de Claude Code** opens Claude Code's own `/config`, as 🔧 on the footer
+  does (⚙️ → OpenCode and ⚙️ → agy open theirs). Then Claude Desktop's terminal: the font it needs for the
+  icons (`JetBrainsMono NF`) and where Desktop sets it; a click on the name or on **Copiar** puts it on the
+  clipboard. And the switch of Claude Code's experimental Code Mode (off unless switched on).
   On, it sets `env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` to `"1"` in `~/.claude/settings.json`; off, it
   removes it. Claude Code reads it when it starts: the next session asks once whether to turn Code Mode
   on. In Code Mode Claude writes JavaScript that calls its tools instead of calling them one at a time;

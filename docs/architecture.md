@@ -17,7 +17,11 @@ looks odd in the code is the answer to something that broke.
 | `hooks/tts.py` | Python, started by `speak.ps1` | the audio files it writes |
 | `hooks/listen.py` | Python, one per dictation | stdout lines; a stop file |
 | `hooks/polish.py` | Python, one per 🖋️ click | stdin and stdout, JSON in ASCII |
-| `setup/install.ps1` | PowerShell, from ⚙️ → Instalación or `install.ps1` | stdout lines |
+| `hooks/thumb.tsx` | a `Client` surface module, a kept image's preview in the ▾ menu beside 🖼️ | `surface.post({ isClicked })` → `ui.message` |
+| `hooks/speak.py`, `play.py` | Python, macOS's narration (`afplay`) | stdout lines; a pause file |
+| `statusline/statusline.py` | Python, run by Claude Code for its status line | stdout: the line; reads `levels.json` |
+| `setup/install.ps1`, `install.sh` | PowerShell or bash, from ⚙️ → Instalación or the repository's installer | stdout lines |
+| `agy/host.py` | Python, the `agy` command: agy in a pseudo console with speedy around it | — (its own process; shares the store and `levels.json`) |
 
 Every Python script runs in one environment of the mod's own, `~/.claude/speedy-code/venv`, Python
 3.12. The data folder
@@ -132,18 +136,24 @@ times the settings opened, so each opening starts from what is saved.
 
 ## Status line
 
-`statusline/statusline.ps1` reads the JSON Claude Code sends on stdin: `model`, `effort.level`, `version`,
-`cost`, `context_window` (`used_percentage`, `context_window_size`, `current_usage`) and
-`rate_limits`. The tokens the context holds are `input + cache_creation + cache_read` of the last
-request. The yellow and red levels come from `~/.claude/speedy-code/levels.json`, which the
-⚙️ → Barra de estado tab writes; a missing or broken file falls back to the defaults (context 60/80,
-limits 75/90). The status line is plain text: it takes no clicks, so the footer is where the model
-and effort are changed.
+`statusline/statusline.py` (Windows and macOS alike, run with the mod's Python) reads the JSON Claude Code
+sends on stdin: `version`, `cost`, `context_window` (`used_percentage`, `context_window_size`,
+`current_usage`) and `rate_limits`. The tokens the context holds are `input + cache_creation + cache_read` of
+the last request. The yellow and red levels, the parts' priority, the icon set and speedy-code's version come
+from `~/.claude/speedy-code/levels.json`, which the mod writes; a missing or broken file falls back to the
+defaults (context 60/80, limits 75/90). A model's own weekly limit is asked of Anthropic apart from the line and
+kept in `usage.json`. The only clicks it takes are links (OSC 8, Ctrl+click): Claude Code's notes and the
+account's usage page; the footer is where the model and effort are changed. `statusline/switch.py` points
+`settings.json`'s `statusLine` at it, or gives back the one the person had.
+
+speedy-code's version is `vyy.mmdd(hhmm)`, the newest commit of the two clones (this one and OpenCode's), in
+Buenos Aires time: Claude Code's mod (`versionNow`), OpenCode's port and agy's host (`speedy.version_now`) each
+ask git for both and take the newest, so the three apps show one version.
 
 ## Narrow terminals
 
-The status line reads its width from `$env:COLUMNS`, which Claude Code sets (`[Console]::WindowWidth`
-fails there: no console handle). Its parts are taken by rank in their short form until one does not
+The status line reads its width from the `COLUMNS` environment variable, which Claude Code sets (a
+program it runs has no console of its own to ask). Its parts are taken by rank in their short form until one does not
 fit, then the limits get their reset time back while there is room; a lower rank never takes a higher
 one's place. The footer reads `e.viewport.columns`, which every drawing carries and which a resize
 redraws. `footerGroups()` builds the controls in groups with their widths; `footerFit()` picks those
@@ -163,12 +173,11 @@ the very same Clients, so a click there runs the footer's own handler.
   saved as UTF-8 with BOM, and set `[Console]::OutputEncoding` to UTF-8.
 - PowerShell 5.1 turns a native program's stderr into errors under `$ErrorActionPreference = 'Stop'`
   (uv writes its notes there): run such programs with it set to `Continue`, and judge by exit code.
-- PowerShell variables are case-insensitive: `$PARTS` and `$parts` are one variable. It bit the
-  status line twice: a color `$MODEL` was the model's name `$model`, and a parameter `$label` was
-  the color `$LABEL`. Its colors are named `$C_…` for that.
-- The status line Claude Code runs is a copy, at `~/.claude/speedy-code/statusline.ps1`. Each
+- PowerShell variables are case-insensitive: `$PARTS` and `$parts` are one variable. It bit the old
+  PowerShell status line twice: a color `$MODEL` was the model's name `$model`, and a parameter `$label` was
+  the color `$LABEL`. Name colors `$C_…` in any script.
+- The status line Claude Code runs is a copy, at `~/.claude/speedy-code/statusline.py`. Each
   session start copies it again when it is switched on, so a new version of the mod reaches it.
-  It keeps its UTF-8 BOM: PowerShell 5.1 reads a file without one as ANSI.
 - In the hooks module, every function that takes `$` is declared at the top of the file; the
   validator refuses one declared inside `register`.
 - A test that mocks `state.get` must seed every atom a drawing reads.
