@@ -58,6 +58,13 @@ line, as `claude` opens Claude Code with its footer: open a new terminal and typ
 `-p` and pipes go to agy alone. See [plugins/speedy-code/agy/README.md](plugins/speedy-code/agy/README.md).
 Windows and macOS.
 
+### Pi and Gentle Shell
+
+speedy-code also runs inside the Pi coding agent (`pi`) and Gentle Shell's CLI (`gentle-shell`), as an
+extension that lives in OpenCode's repository: the same bar, status line, narrator, dictation, histories, ⚙
+and explorer. Its install and what differs there are in
+[speedy-code-opencode](https://github.com/corbaz/speedy-code-opencode#pi-and-gentle-shell).
+
 ### Update
 
 ```bash
@@ -87,7 +94,7 @@ restart, and click ⚙️ → Instalación → **Instalar / reparar todo**.
 
 ### For an AI agent installing it
 
-Read [INSTALL-AI.md](INSTALL-AI.md): the steps, in order, for Claude Code, agy and OpenCode, how to read the
+Read [INSTALL-AI.md](INSTALL-AI.md): the steps, in order, for Claude Code, agy, OpenCode, Pi and Gentle Shell, how to read the
 installers' output, how to check that every app shows the same version, and what is left to the person.
 
 The setup also sets `defaultToAgentsView: false` in `~/.claude.json`, so `claude` opens a normal session
