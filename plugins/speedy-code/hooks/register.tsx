@@ -3964,12 +3964,20 @@ export function scrollThumb (total: number, top: number, room: number) {
   return { start, size }
 }
 
+/**
+ * The first row shown once the wheel moved the tree `by` rows from `top`, kept within the tree. Never before
+ * the first row: a negative one asks windowTop for the session's folder in the middle.
+ */
+export function wheeledTop (rows: readonly TreeRow[], top: number, by: number, room: number) {
+  return windowTop(rows, Math.max(0, windowTop(rows, top, room) + by), room)
+}
+
 /** The wheel or the keys over the explorer: its tree moves under the disks, which stay. */
 async function scrollExplorer ($: EngineInterface, by: number, bodyRows: number) {
   const state = await read($, explorer)
   const rows = treeRows(state)
   const room = explorerRoom(bodyRows)
-  const top = windowTop(rows, windowTop(rows, state.top, room) + by, room)
+  const top = wheeledTop(rows, state.top, by, room)
   if (top !== state.top) await update($, explorer, now => ({ ...now, top }))
 }
 

@@ -1242,7 +1242,8 @@ class Explorer:
     def scroll_by(self, by):
         rows = self.rows()
         room = self.room()
-        top = window_top(rows, window_top(rows, -1 if self.centered else self.scroll, room) + by, room)
+        # Never before the first row: a negative one asks for the session's folder in the middle.
+        top = window_top(rows, max(0, window_top(rows, -1 if self.centered else self.scroll, room) + by), room)
         self.centered = False
         self.scroll = top
 

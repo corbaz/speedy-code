@@ -319,6 +319,18 @@ class ExplorerTest(unittest.TestCase):
             self.ex.click(LEFT + 5, 10, 64)
         self.assertEqual(self.ex.scroll, 0)
 
+    def test_the_wheel_up_near_the_top_stops_at_the_first_row(self):
+        """One or two rows from the top, a step up asked for a row before the first: that is what the tree
+        takes for "put the session's folder in the middle", and it jumped back down there."""
+        self.many(60)
+        # A short panel, so the middle is rows down from the top whatever the depth of the test's folder.
+        self.ex.draw(LEFT, 9, WIDTH)
+        self.assertGreater(explorer.window_top(self.ex.rows(), -1, self.ex.room()), 2)
+        for start in (1, 2):
+            self.ex.centered, self.ex.scroll = False, start
+            self.ex.click(LEFT + 5, 8, 64)
+            self.assertEqual(self.ex.scroll, 0)
+
     def test_the_selection_is_scrolled_into_view(self):
         self.many(60)
         self.assertIn('many', ''.join(self.texts()))
