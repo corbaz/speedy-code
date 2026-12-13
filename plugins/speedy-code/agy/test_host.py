@@ -938,6 +938,31 @@ class Guards(unittest.TestCase):
         mirror.feed('\x1b[H' + '\r\n'.join(['─' * 40, '> hola', '─' * 40]))
         self.assertEqual(mirror.draft(), 'hola')
 
+    def test_mirror_follows_a_tab_backwards(self):
+        """agy's renderer steps back to a tab stop (CSI Z) as it edits a long prompt."""
+        mirror = host.Mirror(3, 40)
+
+        def row(y):
+            return ''.join(mirror.screen.buffer[y][x].data for x in range(40))
+        mirror.feed('\x1b[1;38H\x1b[Zab')
+        self.assertEqual(row(0), ' ' * 32 + 'ab' + ' ' * 6)
+        # Two stops back, then no further than the row's start.
+        mirror.feed('\x1b[2Zcd\x1b[9Ze')
+        self.assertEqual(row(0), 'e' + ' ' * 23 + 'cd' + ' ' * 6 + 'ab' + ' ' * 6)
+        self.assertEqual(row(1).strip(), '')
+
+    def test_the_prompts_box_is_still_found_after_a_tab_backwards(self):
+        """A copy that ignored the step wrote the next words too far right: they wrapped onto the rule under
+        the prompt, no box was found any more, and the explorer was drawn over the prompt."""
+        mirror = host.Mirror(6, 40)
+        rule = '─' * 40
+        mirror.feed('\x1b[H' + '\r\n'.join(['', '', rule, '> hola', rule]))
+        self.assertEqual(mirror.prompt_box()[0], 3)
+        mirror.feed('\x1b[4;38H\x1b[Z' + 'x' * 8)
+        box = mirror.prompt_box()
+        self.assertIsNotNone(box)
+        self.assertEqual((box[0], box[1]), (3, [3, 5]))
+
     def test_output_error_ends_this_agy(self):
         one = self.fake()
         one.done = threading.Event()
@@ -1257,6 +1282,103 @@ class ExplorerPanel(unittest.TestCase):
         drawn[:] = []
         one.panel()
         self.assertEqual(drawn, [(agy + 1, 29, width)])
+
+    def reads(self, one, chunks):
+        """agy's output read as its pty gives it: each of `chunks`, then its end."""
+        chunks = list(chunks)
+
+        def read(size):
+            if not chunks:
+                raise EOFError
+            return chunks.pop(0)
+        one.pty = type('Pty', (), {'read': lambda self, size: read(size), 'isalive': lambda self: False})()
+        one.filter, one.tail, one.conversation, one.heard = host.OutputFilter(), '', None, {}
+        one.notices_on = one.status_on = False
+        one.copy_output()
+
+    def window(self):
+        """A window's row 30 cells wide: agy's 20 columns, then 10 of the explorer's panel."""
+        import pyte
+        screen = pyte.Screen(30, 2)
+        stream = pyte.Stream(screen)
+        stream.feed('abcdefghijklmnopqrst' + 'PANEL-ROW!')
+        return stream, lambda: ''.join(screen.buffer[0][x].data for x in range(30)), screen
+
+    def test_agy_deleting_characters_does_not_pull_the_panel_into_its_columns(self):
+        """Unfenced, the delete moved the whole row left: the panel's first cells came into agy's columns,
+        where agy takes them for empty, and a file's name stayed there, left of the panel."""
+        stream, row, screen = self.window()
+        stream.feed(host.fenced('\x1b[1;3H\x1b[4P', 21))
+        # agy's columns as it has them, and the panel from its own first column still.
+        self.assertEqual((row()[:20], row()[20:26]), ('abghijklmnopqrst    ', 'PANEL-'))
+        self.assertEqual((screen.cursor.y, screen.cursor.x), (0, 2))
+        # One with no count, and one of more cells than agy has left: its row empties, the panel stays out.
+        stream, row, _ = self.window()
+        stream.feed(host.fenced('\x1b[1;3H\x1b[P', 21))
+        self.assertEqual((row()[:20], row()[20:29]), ('abdefghijklmnopqrst ', 'PANEL-ROW'))
+        stream, row, _ = self.window()
+        stream.feed(host.fenced('\x1b[1;3H\x1b[50P', 21))
+        self.assertEqual(row()[:20], 'ab' + ' ' * 18)
+
+    def test_agy_inserting_characters_does_not_push_its_own_into_the_panel(self):
+        stream, row, screen = self.window()
+        stream.feed(host.fenced('\x1b[1;3H\x1b[4@', 21))
+        self.assertEqual((row()[:20], row()[20:26]), ('ab    cdefghijklmnop', 'PANEL-'))
+        self.assertEqual((screen.cursor.y, screen.cursor.x), (0, 2))
+
+    def test_only_deletes_and_inserts_of_characters_are_fenced(self):
+        text = 'hola\x1b[4X\x1b[2K\x1b[3M\x1b[2L\x1bPq\x1b\\\x1b[1;2H'
+        self.assertEqual(host.fenced(text, 21), text)
+
+    def test_agys_deletes_reach_the_window_fenced_and_its_copy_as_they_came(self):
+        one = self.fake()
+        one.explorer = type('Explorer', (), {'draw': lambda self, left, height, width: '<panel>'})()
+        agy = one.agy_cols()
+        one.mirror = host.Mirror(29, agy)
+        self.reads(one, ['\x1b[1;1Habcdef\x1b[1;3H\x1b[2P'])
+        self.assertIn('\x1b7\x1b[%dG\x1b[2@\x1b8\x1b[2P' % (agy + 1), ''.join(one.written))
+        self.assertEqual(''.join(one.mirror.screen.buffer[0][x].data for x in range(6)), 'abef  ')
+        # With the explorer closed agy has the whole row: its delete goes as it came.
+        one.explorer, one.mirror = None, host.Mirror(29, 160)
+        one.written[:] = []
+        self.reads(one, ['\x1b[2P'])
+        self.assertEqual(''.join(one.written), '\x1b[2P')
+
+    def test_the_panel_follows_agys_prompt_in_the_read_that_moved_it(self):
+        """Drawn only before the copy had the read, the panel kept the box of the read before: a prompt
+        grown by two rows had the tree's last names beside it until agy wrote again."""
+        one = self.fake()
+        heights = []
+        one.explorer = type('Explorer', (), {
+            'draw': lambda self, left, height, width: heights.append(height) or '<panel>'})()
+        agy = one.agy_cols()
+        one.mirror = host.Mirror(29, agy)
+        rule = '─' * agy
+        first = '\x1b[H' + '\r\n'.join([''] * 26 + [rule, '> ', rule])
+        second = '\x1b[25;1H' + '\r\n'.join([rule, '> uno', '  dos', '  tres', rule])
+        self.reads(one, [first, second, '\x1b[1;1Hhola'])
+        # Each read draws the panel at once, where the box was; then again only when the read moved the box.
+        self.assertEqual(heights, [29, 26, 26, 24, 24])
+
+    def test_the_explorers_cross_takes_the_panel_away_and_agy_is_as_wide_as_the_window(self):
+        folder = tempfile.mkdtemp()
+        try:
+            one = self.fake()
+            saved = os.getcwd()
+            os.chdir(folder)
+            try:
+                one.toggle_explorer()
+            finally:
+                os.chdir(saved)
+            self.assertEqual(one.explorer.click(159, 1, 0), ('close',))
+            one.mouse(0, 159, 1, True, '')
+            deadline = time.time() + 5
+            while one.explorer is not None and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertIsNone(one.explorer)
+            self.assertEqual(sizes_last(one), (29, 160))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_folder_on_the_bar_closes_and_opens_the_panel_and_agy_gets_the_rest(self):
         folder = tempfile.mkdtemp()

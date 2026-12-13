@@ -77,6 +77,15 @@ prompt's lines, the status line and the bar go on to the window's edge under it,
 explorer gets shorter. agy draws its screen at one width, so the text typed in the prompt still wraps where the
 explorer begins.
 
+**✕**, alone at the right of the explorer's first row (grey, over ↗, as in Claude Code), closes the explorer,
+as 📁 on the bar does: agy gets the whole width back.
+
+The host keeps a copy of agy's screen (pyte) to know where the prompt is. agy edits a long prompt with a tab
+backwards (`CSI Z`), which pyte does not know: the copy is taught it (`mirror_parts`), or the prompt was lost
+and the explorer drawn over it. And agy's deletes and inserts of characters (`CSI P`, `CSI @`) move the rest
+of the window's row, which holds the explorer too: they reach the window fenced (`fenced`), so the panel's
+names never slide into agy's columns.
+
 ## Foco (right of the mode)
 
 The same **Foco** as Claude Code's bar, on agy's transcript verbosity: `Foco: on ▾` (green) is `low`, only the

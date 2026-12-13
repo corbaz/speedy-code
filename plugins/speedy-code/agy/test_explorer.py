@@ -16,6 +16,8 @@ import speedy  # noqa: E402
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]|\x1b[78]')
 LEFT, HEIGHT, WIDTH = 101, 20, 44
+# The header's rows in what texts() gives: the cross is the first.
+DISKS, PATH, FIELD, RULE = 1, 2, 3, 4
 
 
 def b64(text):
@@ -152,25 +154,25 @@ class ExplorerTest(unittest.TestCase):
             self.assertEqual(column, LEFT)
             self.assertEqual(explorer.cells(text), WIDTH)
 
-    def test_draw_head_is_four_rows_as_claudes_with_no_title_nor_cross(self):
+    def test_draw_head_is_five_rows_as_claudes_with_its_cross_and_no_title(self):
         rows = [text for _, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH))]
         self.assertNotIn('Explorador', ''.join(rows))
-        self.assertNotIn('✕', ''.join(rows))
-        self.assertTrue(rows[0].startswith(' %s ' % explorer.drive_label(self.ex.drive)))
-        self.assertTrue(rows[0].rstrip().endswith('⊟   ↗'))
-        self.assertIn('proj', rows[1])
-        self.assertIn('›', rows[1])
-        self.assertTrue(rows[2].startswith(' 🔎filtrar *.pdf o pegar una ruta'))
+        self.assertEqual(rows[0].strip(), '✕')
+        self.assertTrue(rows[1].startswith(' %s ' % explorer.drive_label(self.ex.drive)))
+        self.assertTrue(rows[1].rstrip().endswith('⊟   ↗'))
+        self.assertIn('proj', rows[2])
+        self.assertIn('›', rows[2])
+        self.assertTrue(rows[3].startswith(' 🔎filtrar *.pdf o pegar una ruta'))
         for control in (' ⏎ ', '&& ', '|| '):
-            self.assertIn(control, rows[2])
-        self.assertEqual(rows[3], '─' * WIDTH)
+            self.assertIn(control, rows[3])
+        self.assertEqual(rows[4], '─' * WIDTH)
         # The first row of the tree is the disk itself.
-        self.assertTrue(rows[4].startswith('▾ ' + explorer.root_label(self.ex.drive)))
+        self.assertTrue(rows[5].startswith('▾ ' + explorer.root_label(self.ex.drive)))
 
     def test_the_disk_tabs_are_filled_when_shown_and_dim_otherwise(self):
         self.ex.drives = ['C:\\', 'D:\\']
         self.ex.drive = 'C:\\'
-        first = self.ex.draw(LEFT, HEIGHT, WIDTH).split('\x1b[2;')[0]
+        first = self.ex.draw(LEFT, HEIGHT, WIDTH).split('\x1b[2;')[1].split('\x1b[3;')[0]
         self.assertIn('\x1b[0;1;38;2;26;26;26;48;2;95;215;255m C: ', first)
         self.assertIn('\x1b[0;2m D: ', first)
         # ⊟ is blue and ↗ grey, with no fill: the terminal's own background shows.
@@ -184,7 +186,7 @@ class ExplorerTest(unittest.TestCase):
             deep = os.path.join(deep, name)
         os.makedirs(deep)
         self.ex.navigate(deep)
-        row = self.texts()[1]
+        row = self.texts()[PATH]
         self.assertIn('…', row)
         self.assertTrue(row.rstrip().endswith('proyecto-final'))
 
@@ -256,22 +258,38 @@ class ExplorerTest(unittest.TestCase):
         self.assertIsNone(self.press(readme, col=tree - 20))
         self.assertIsNone(self.ex.menu)
 
-    def test_a_click_on_the_title_row_does_nothing_and_there_is_no_cross(self):
-        self.assertIsNone(self.ex.click(LEFT + WIDTH - 2, 4, 0))
+    def test_the_cross_on_its_own_row_closes_the_panel(self):
+        """As Claude Code's explorer: ✕ alone on the first row, at the right, over ↗."""
+        rows = self.texts()
+        self.assertEqual(rows[0].rstrip(), ' ' * (WIDTH - 2) + '\u2715')
+        self.assertEqual(rows[0].index('\u2715'), rows[1].index('\u2197'))
+        self.assertIn('\x1b[0;38;2;153;153;153m \u2715 ', self.ex.draw(LEFT, HEIGHT, WIDTH))
+        self.assertEqual(self.ex.click(LEFT + WIDTH - 2, 1, 0), ('close',))
+        # The rest of its row does nothing, nor the right button on it, nor the rule over the tree.
         self.assertIsNone(self.ex.click(LEFT + 3, 1, 0))
+        self.assertIsNone(self.ex.click(LEFT + WIDTH - 2, 1, 2))
+        self.assertIsNone(self.ex.click(LEFT + WIDTH - 2, explorer.HEAD_ROWS, 0))
+
+    def test_the_cross_is_named_on_the_path_row_under_the_pointer(self):
+        self.assertTrue(self.ex.pointer(LEFT + WIDTH - 2, 1))
+        path = [text for row, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH)) if row == 3][0]
+        self.assertTrue(path.endswith(' cerrar '), path)
+        # Off it the name goes.
+        self.assertTrue(self.ex.pointer(LEFT + 3, 1))
+        self.assertNotIn('cerrar', self.ex.draw(LEFT, HEIGHT, WIDTH))
 
     def test_the_open_arrow_reveals_the_folder_shown(self):
         tab = next(one for one in self.ex.tabs(WIDTH) if one[2] == 'reveal')
-        self.assertEqual(self.ex.click(LEFT + tab[0] + 1, 1, 0), ('reveal', self.cwd))
+        self.assertEqual(self.ex.click(LEFT + tab[0] + 1, 2, 0), ('reveal', self.cwd))
         self.ex.selected = self.path('proj', 'readme.md')
-        self.assertEqual(self.ex.click(LEFT + tab[0] + 1, 1, 0), ('reveal', self.cwd))
+        self.assertEqual(self.ex.click(LEFT + tab[0] + 1, 2, 0), ('reveal', self.cwd))
 
     def test_collapse_all_keeps_the_sessions_folder_open_and_closes_the_rest(self):
         sub = self.path('proj', 'sub')
         self.press(sub, col=2 * self.row_of(sub)[0]['depth'])
         self.assertTrue(self.row_of(sub)[0]['open'])
         tab = next(one for one in self.ex.tabs(WIDTH) if one[2] == 'collapse')
-        self.assertIsNone(self.ex.click(LEFT + tab[0] + 1, 1, 0))
+        self.assertIsNone(self.ex.click(LEFT + tab[0] + 1, 2, 0))
         self.assertFalse(self.row_of(sub)[0]['open'])
         rows = self.ex.rows()
         self.assertEqual(rows[0]['path'], self.ex.drive)
@@ -281,7 +299,7 @@ class ExplorerTest(unittest.TestCase):
 
     def test_a_click_on_a_crumb_goes_to_that_folder_and_marks_it_found(self):
         piece = next(one for one in self.ex.crumbs(WIDTH) if one['text'] == os.path.basename(self.root))
-        self.assertIsNone(self.ex.click(LEFT + piece['at'] + 1, 2, 0))
+        self.assertIsNone(self.ex.click(LEFT + piece['at'] + 1, 3, 0))
         self.assertEqual(self.ex.selected, self.root)
         self.assertTrue(self.row_of(self.root)[0]['open'])
         self.assertTrue(self.row_of(self.root)[0]['found'])
@@ -313,9 +331,9 @@ class ExplorerTest(unittest.TestCase):
 
     def test_a_click_on_the_field_gives_it_the_keyboard_and_another_takes_it_back(self):
         self.assertFalse(self.ex.focused)
-        self.assertIsNone(self.ex.click(LEFT + 10, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + 10, 4, 0))
         self.assertTrue(self.ex.focused)
-        self.ex.click(LEFT + 10, 8, 0)
+        self.ex.click(LEFT + 10, 9, 0)
         self.assertFalse(self.ex.focused)
 
     def test_keys_go_nowhere_when_the_field_is_not_focused(self):
@@ -328,7 +346,7 @@ class ExplorerTest(unittest.TestCase):
             self.ex.key(key)
         self.ex.key('d e\r\n')
         self.assertEqual(self.ex.text, 'abd e')
-        self.assertIn('abd e', self.texts()[2])
+        self.assertIn('abd e', self.texts()[FIELD])
         self.ex.key('\x1b[D')
         self.assertEqual(self.ex.text, 'abd e')
 
@@ -388,21 +406,21 @@ class ExplorerTest(unittest.TestCase):
         self.assertNotIn('b.pdf', names)
         self.assertNotIn('readme.md', names)
         self.assertEqual(names[0], explorer.root_label(self.ex.drive))
-        self.assertIn(' *.txt: 2 archivos ', self.texts()[3])
-        self.assertTrue(self.texts()[3].startswith('─ *.txt: 2 archivos ─'))
-        self.assertIn('×', self.texts()[2])
-        self.assertIn(' ‖ ', self.texts()[2])
+        self.assertIn(' *.txt: 2 archivos ', self.texts()[RULE])
+        self.assertTrue(self.texts()[RULE].startswith('─ *.txt: 2 archivos ─'))
+        self.assertIn('×', self.texts()[FIELD])
+        self.assertIn(' ‖ ', self.texts()[FIELD])
         self.changed.assert_called()
 
     def test_the_rule_says_what_the_filter_found_while_it_searches_and_when_it_is_paused(self):
         self.search('*.txt', self.found(self.path('other', 'c.txt'), done=False))
         self.ex.filter.update(done=False, seen=12345, pattern='a')
-        self.assertIn(' a: 1 archivo, buscando… (12.345 vistos) ', self.texts()[3])
+        self.assertIn(' a: 1 archivo, buscando… (12.345 vistos) ', self.texts()[RULE])
         self.ex.filter.update(paused=True)
-        self.assertIn(' a: 1 archivo, en pausa ', self.texts()[3])
-        self.assertIn(' ▸ ', self.texts()[2])
+        self.assertIn(' a: 1 archivo, en pausa ', self.texts()[RULE])
+        self.assertIn(' ▸ ', self.texts()[FIELD])
         self.ex.filter.update(done=True, paused=False, cut=True)
-        self.assertIn(' a: 1 archivo ', self.texts()[3])
+        self.assertIn(' a: 1 archivo ', self.texts()[RULE])
         self.assertIn('… hay más: son los primeros 1', [row['name'] for row in self.ex.rows()])
 
     def test_the_note_counts_files_and_folders_singular_and_plural(self):
@@ -420,11 +438,11 @@ class ExplorerTest(unittest.TestCase):
         file = self.ex.filter['hold']['file']
         self.addCleanup(lambda: os.path.exists(file) and os.remove(file))
         tab = self.ex.field_geometry(WIDTH)
-        self.assertIsNone(self.ex.click(LEFT + WIDTH - 5, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + WIDTH - 5, 4, 0))
         self.assertTrue(self.ex.filter['paused'])
         with open(file, encoding='ascii') as held:
             self.assertEqual(held.read(), '1')
-        self.assertIsNone(self.ex.click(LEFT + WIDTH - 5, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + WIDTH - 5, 4, 0))
         with open(file, encoding='ascii') as held:
             self.assertEqual(held.read(), '0')
         self.assertEqual(tab[3], ' ‖ ')
@@ -448,7 +466,7 @@ class ExplorerTest(unittest.TestCase):
 
     def test_the_cross_clears_the_filter(self):
         self.search('*.txt', self.found(self.path('other', 'c.txt')))
-        self.assertIsNone(self.ex.click(LEFT + WIDTH - 2, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + WIDTH - 2, 4, 0))
         self.assertIsNone(self.ex.filter)
         self.assertEqual(self.ex.text, '')
         self.assertIn('readme.md', [row['name'] for row in self.ex.rows()])
@@ -744,7 +762,7 @@ class ExplorerTest(unittest.TestCase):
         self.assertTrue(self.ex.pointer(1, 1))
         self.assertNotIn('48;2;116;192;252', self.ex.draw(LEFT, HEIGHT, WIDTH))
         piece = next(one for one in self.ex.crumbs(WIDTH) if one['text'] == 'proj')
-        self.assertTrue(self.ex.pointer(LEFT + piece['at'] + 1, 2))
+        self.assertTrue(self.ex.pointer(LEFT + piece['at'] + 1, 3))
         self.assertIn('\x1b[0;4;38;2;116;192;252mproj', self.ex.draw(LEFT, HEIGHT, WIDTH))
 
     def test_the_rows_are_made_again_only_when_what_they_show_changed(self):
@@ -768,17 +786,17 @@ class ExplorerTest(unittest.TestCase):
 
     def test_a_header_control_under_the_pointer_is_named_on_the_path_row(self):
         collapse = next(one for one in self.ex.tabs(WIDTH) if one[2] == 'collapse')
-        self.assertTrue(self.ex.pointer(LEFT + collapse[0] + 1, 1))
-        row2 = [text for row, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH)) if row == 2][0]
+        self.assertTrue(self.ex.pointer(LEFT + collapse[0] + 1, 2))
+        row2 = [text for row, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH)) if row == 3][0]
         self.assertTrue(row2[:collapse[1]].endswith(' colapsar '), row2)
         _, _, at, _ = self.ex.field_geometry(WIDTH)
         for offset, name in ((0, 'buscar'), (3, 'y (&&)'), (6, 'o (||)')):
-            self.assertTrue(self.ex.pointer(LEFT + at + offset + 1, 3))
-            row2 = [text for row, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH)) if row == 2][0]
+            self.assertTrue(self.ex.pointer(LEFT + at + offset + 1, 4))
+            row2 = [text for row, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH)) if row == 3][0]
             self.assertIn(' %s ' % name, row2)
         # ⚙ → Etiquetas off: no name.
         self.ex.labels = False
-        self.assertTrue(self.ex.pointer(LEFT + collapse[0] + 1, 1))
+        self.assertTrue(self.ex.pointer(LEFT + collapse[0] + 1, 2))
         self.assertNotIn('colapsar', self.ex.draw(LEFT, HEIGHT, WIDTH))
 
     def test_a_row_under_the_pointer_stays_as_it_is_while_a_dialog_is_up(self):
@@ -812,12 +830,12 @@ class ExplorerTest(unittest.TestCase):
     def test_and_and_or_join_patterns_in_the_field_and_give_it_the_keys(self):
         self.ex.text = 'boca'
         at = self.ex.field_geometry(WIDTH)[2]
-        self.assertIsNone(self.ex.click(LEFT + at + 3, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + at + 3, 4, 0))
         self.assertEqual((self.ex.text, self.ex.focused), ('boca && ', True))
         self.assertIn('\x1b[0;1;38;2;81;207;102m&& ', self.ex.draw(LEFT, HEIGHT, WIDTH))
         self.ex.focused = False
         at = self.ex.field_geometry(WIDTH)[2]
-        self.assertIsNone(self.ex.click(LEFT + at + 6, 3, 0))
+        self.assertIsNone(self.ex.click(LEFT + at + 6, 4, 0))
         self.assertEqual((self.ex.text, self.ex.focused), ('boca || ', True))
         self.assertEqual(explorer.joined_field('', '&&'), '')
         self.assertEqual(explorer.joined_field('a  ||', '&&'), 'a && ')
@@ -831,7 +849,7 @@ class ExplorerTest(unittest.TestCase):
             spawned.append(env)
             return Fake(self.found(self.path('other', 'c.txt')))
         with mock.patch.object(speedy, 'spawn', spawn):
-            self.assertIsNone(self.ex.click(LEFT + at + 1, 3, 0))
+            self.assertIsNone(self.ex.click(LEFT + at + 1, 4, 0))
             self.ex.thread.join(5)
         self.assertEqual(spawned[0]['SPEEDY_PATTERN'], '*.txt')
         self.assertIsNotNone(self.ex.filter)
@@ -897,7 +915,7 @@ class ExplorerTest(unittest.TestCase):
         framed = [line for line in lines if '╭' in line]
         self.assertEqual(len(framed), 1)
         self.assertIn('╭' + '─' * (box['width'] - 2) + '╮', framed[0])
-        self.assertNotIn('✕', '\n'.join(lines))
+        self.assertNotIn('✕', '\n'.join(framed))
         self.assertTrue(any('│ 📂  Abrir archivo' in line for line in lines))
 
     def test_the_menu_opens_under_a_row_with_room_and_the_dots_put_it_at_the_right_edge(self):
@@ -952,8 +970,8 @@ class ExplorerTest(unittest.TestCase):
     def test_the_nerd_glyphs_replace_the_emoji_of_the_header_and_the_menu(self):
         self.ex.icons = 'nerd'
         rows = [text for _, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH))]
-        self.assertIn('\uf066', rows[0])
-        self.assertIn('\uf002', rows[2])
+        self.assertIn('\uf066', rows[DISKS])
+        self.assertIn('\uf002', rows[FIELD])
         self.press(self.path('proj', 'readme.md'), col=12, button=2)
         self.assertIn('\uf0c5', '\n'.join(self.texts()))
 
@@ -1035,7 +1053,7 @@ class MacTest(unittest.TestCase):
 
     def press_tab(self, kind, argument=None):
         tab = next(one for one in self.ex.tabs(WIDTH) if one[2] == kind and one[3] == argument)
-        return self.ex.click(LEFT + tab[0] + 1, 1, 0)
+        return self.ex.click(LEFT + tab[0] + 1, 2, 0)
 
     def texts(self):
         return [text for _, _, text in visible(self.ex.draw(LEFT, HEIGHT, WIDTH))]
@@ -1043,7 +1061,7 @@ class MacTest(unittest.TestCase):
     def test_each_machine_remote_names_is_a_disk_tab_after_this_ones(self):
         self.assertEqual(self.ex.drives[-1], 'mac:/')
         self.assertEqual(explorer.drive_label('mac:/'), 'mac')
-        self.assertIn(' mac ', self.texts()[0])
+        self.assertIn(' mac ', self.texts()[DISKS])
         self.assertIn(('hosts', '', ''), self.fake.calls)
         self.changed.assert_called()
 
@@ -1058,8 +1076,8 @@ class MacTest(unittest.TestCase):
         self.assertEqual(names[names.index('docs'):], ['docs', 'nota 2.txt', 'nota 10.txt'])
         self.assertIn(('list', 'mac', '/'), self.fake.calls)
         self.assertIn(('home', 'mac', '/'), self.fake.calls)
-        self.assertIn('mac', self.texts()[1])
-        self.assertIn('ana', self.texts()[1])
+        self.assertIn('mac', self.texts()[PATH])
+        self.assertIn('ana', self.texts()[PATH])
 
     def test_a_machine_that_does_not_answer_says_so(self):
         self.fake.reach = False

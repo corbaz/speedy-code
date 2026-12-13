@@ -166,6 +166,24 @@ class OutputFilter:
         return bool(self.mouse & {'9', '1000', '1002', '1003'})
 
 
+# agy's deletes (CSI n P) and inserts (CSI n @) of characters: they move the rest of the window's row.
+SHIFTS = re.compile(r'\x1b\[(\d*)([P@])')
+
+
+def fenced(text, edge):
+    """agy's output with its deletes and inserts of characters kept inside its columns, for a window whose
+    rows go on past them with the explorer's panel, from column `edge`. A delete moves the rest of the
+    window's row left: the panel's first cells came into agy's columns, where agy takes them for empty and
+    never draws over them. So as many cells open at `edge` before a delete, and they are the ones it pulls
+    in; and after an insert, the cells it pushed past `edge` are deleted there. The panel's last cells go
+    with either: it is drawn again after the read."""
+    def kept(found):
+        count, deletes = found.group(1) or '1', found.group(2) == 'P'
+        there = '\x1b7\x1b[%dG\x1b[%s%s\x1b8' % (edge, count, '@' if deletes else 'P')
+        return there + found.group() if deletes else found.group() + there
+    return SHIFTS.sub(kept, text)
+
+
 # ---- agy's prompt, read from a copy of its screen ------------------------------------------------------
 
 # Sequences pyte does not know and would print as text: private markers < = > (kitty keyboard, modifyOtherKeys)
@@ -185,15 +203,32 @@ RULE = '─'
 ATTACHED = re.compile(r'(\d+) media attached')
 
 
+def mirror_parts():
+    """pyte's screen and its parser, taught the tab backwards (CSI Z) agy's renderer steps with as it edits
+    a prompt. Left unknown, the words written after it went too far right in the copy and wrapped a row
+    down, over the rule under the prompt: no box was found any more, and the explorer was drawn over it."""
+    import pyte
+
+    class Screen(pyte.Screen):
+        def cursor_back_tab(self, count=None):
+            for _ in range(count or 1):
+                self.cursor.x = max((stop for stop in self.tabstops if stop < self.cursor.x), default=0)
+
+    class Stream(pyte.Stream):
+        csi = dict(pyte.Stream.csi, Z='cursor_back_tab')
+
+    return Screen, Stream
+
+
 class Mirror:
     """A copy of agy's screen, kept by pyte from what agy writes, to read what its prompt holds: a button
     types a command only in an empty prompt, so nobody's text is ever sent by one."""
 
     def __init__(self, rows, cols):
-        import pyte
+        screen, stream = mirror_parts()
         self.lock = threading.Lock()
-        self.screen = pyte.Screen(cols, rows)
-        self.stream = pyte.Stream(self.screen)
+        self.screen = screen(cols, rows)
+        self.stream = stream(self.screen)
 
     def feed(self, text):
         with self.lock:
@@ -1822,7 +1857,7 @@ class Host:
                 self.mirror.feed(out)
                 continue
             with self.lock:
-                self.console.write(out)
+                self.console.write(fenced(out, self.agy_cols() + 1) if self.exploring() else out)
                 if again:
                     # Setting the region puts the cursor home: saved and put back, as agy goes on drawing
                     # from where it left it (an agy that clears below as its status line comes, mid-draw).
@@ -1839,8 +1874,12 @@ class Host:
             if self.filter.answers:
                 self.answer(''.join(self.filter.answers))
                 self.filter.answers = []
-            # After the window has it: the copy is only read when a button is pressed.
+            # After the window has it, so agy's words are never late for the copy.
             self.mirror.feed(out)
+            # The panel above was drawn with agy's prompt where the copy had it before this read: one that
+            # moved the prompt has the panel drawn again, down to where the prompt is now.
+            if self.exploring() and self.mirror.prompt_box() != getattr(self, 'boxed', None):
+                self.draw_explorer()
 
     def pump_input(self):
         while not self.closing.is_set():
@@ -2384,7 +2423,7 @@ class Host:
         explorer.labels, explorer.tip_case = getattr(settings, 'labels', True), label_case
         # As Claude Code's explorer: down to agy's prompt, whose box goes on under it to the window's edge, so
         # the prompt, the status line and the bar read as wide as the window.
-        box = self.mirror.prompt_box() if getattr(self, 'mirror', None) is not None else None
+        box = self.boxed = self.mirror.prompt_box() if getattr(self, 'mirror', None) is not None else None
         height = self.agy_rows() if box is None else max(1, box[0] - 1)
         out = [explorer.draw(left, height, width)]
         if box is not None:

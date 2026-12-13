@@ -30,7 +30,8 @@ DOUBLE_CLICK = 0.5
 SEARCH_MOST = '50000'
 CHANGED_EVERY = 0.25
 WHEEL_STEP = 3
-HEAD_ROWS = 4  # the disks, the path, the field and its rule: the tree starts under them
+HEAD_ROWS = 5  # the cross, the disks, the path, the field and its rule: the tree starts under them
+CLOSE_ROW, DISKS_ROW, PATH_ROW, FIELD_ROW = 1, 2, 3, 4  # the header's rows, as the window counts them
 BAR_WIDTH = 2  # an empty cell and the scroll bar
 FLASH_SECONDS = 1.0
 MENU_EDGE = 8  # the cells a menu takes beside its texts: the frame's two, a space, the icon's two, two spaces, one
@@ -50,6 +51,8 @@ FRAME_COLOR = '#868e96'
 TRACK_COLOR = '#3a3a3a'
 JOIN_COLOR = '#a5d8ff'
 CLOSE_COLOR = '#ff6b6b'
+# ✕ closes the panel, alone on the first row at the right: grey, as Claude Code draws its explorer's.
+CLOSE_MARK, CLOSE_MARK_COLOR = ' \u2715 ', '#999999'
 UNFILTER_IDLE_COLOR = '#868e96'
 LABEL_FILL = '#ffd43b'
 DARK = '#1a1a1a'
@@ -1020,7 +1023,9 @@ class Explorer:
         timer.start()
 
     def head_lines(self, width):
-        """The four rows over the tree: the disks, the path, the field and the rule that says what it found."""
+        """The five rows over the tree: the cross that closes the panel, the disks, the path, the field and
+        the rule that says what it found."""
+        cross = paint([(' ' * (width - cells(CLOSE_MARK)), {}), (CLOSE_MARK, {'fg': CLOSE_MARK_COLOR})], width)
         parts = []
         at = 0
         for start, end, kind, argument, text in self.tabs(width):
@@ -1053,7 +1058,7 @@ class Explorer:
             start = max(0, end - cells(text))
             crumbs = splice(fill_parts(crumbs, width), start, end - start,
                             [(text, {'fg': DARK, 'bg': LABEL_FILL, 'bold': True})], width)
-        return [disks, paint(crumbs, width), paint(self.field_parts(width), width), self.rule_row(width)]
+        return [cross, disks, paint(crumbs, width), paint(self.field_parts(width), width), self.rule_row(width)]
 
     def field_geometry(self, width):
         """The field's row: the cells of the magnifier, of the field, where ⏎ && || stand, and ‖ then ×."""
@@ -1301,16 +1306,18 @@ class Explorer:
             return None
         if button not in (0, 2):
             return None
-        if y != 3:
+        if y != FIELD_ROW:
             self.focused = False
         if y <= HEAD_ROWS:
             if button != 0:
                 return None
-            if y == 1:
+            if y == CLOSE_ROW:
+                return ('close',) if col >= self.width - cells(CLOSE_MARK) else None
+            if y == DISKS_ROW:
                 return self.press_tab(col)
-            if y == 2:
+            if y == PATH_ROW:
                 return self.press_crumb(col)
-            if y == 3:
+            if y == FIELD_ROW:
                 return self.press_field(col)
             return None
         if col >= self.tree_width():
@@ -1487,9 +1494,9 @@ class Explorer:
         found = None
         col = x - self.left
         if 1 <= y <= self.height and 0 <= col < self.width and not self.holds:
-            if y in (1, 3) and self.labels:
+            if y in (CLOSE_ROW, DISKS_ROW, FIELD_ROW) and self.labels:
                 found = self.tip_at(col, y)
-            elif y == 2:
+            elif y == PATH_ROW:
                 for index, piece in enumerate(self.crumbs(self.width)):
                     if piece['path'] is not None and piece['at'] <= col < piece['at'] + piece['width']:
                         found = ('crumb', index)
@@ -1512,7 +1519,9 @@ class Explorer:
     def tip_at(self, col, y):
         """('tip', name, end) for the header control under cell `col` of row `y` (⚙ → Etiquetas): its name is
         shown on the path's row, ending where the control ends, as Claude Code's explorer names them."""
-        if y == 1:
+        if y == CLOSE_ROW:
+            return ('tip', 'cerrar', self.width) if col >= self.width - cells(CLOSE_MARK) else None
+        if y == DISKS_ROW:
             names = {'collapse': 'colapsar', 'reveal': 'Abrir con ' + SYSTEM_NAME}
             for start, end, kind, _, _ in self.tabs(self.width):
                 if kind in names and start <= col < end:
