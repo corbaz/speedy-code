@@ -2775,7 +2775,8 @@ async function restartListening ($: EngineInterface) {
       isStarted = true
     }
   } catch {
-    // A stop that could not be written, or a run that failed: the button below tells what is left.
+    // A stop that could not be written, or a run that failed: the capture goes on with the old device.
+    $.ui.toast('speedy-code: no se pudo reiniciar el dictado; el micrófono elegido se usará la próxima vez que lo enciendas')
   } finally {
     // Always back, or a later pick could never restart and the capture's end would leave the button as it is.
     isListenRestarting = false

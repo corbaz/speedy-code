@@ -22,7 +22,7 @@ const TOASTS: string[] = []
  */
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false }
-const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[] }
+const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
 const FOCUS = { json: '{}' }
@@ -249,6 +249,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // The commits the 📎 menu lists: git as it answers in a repository, in an empty one, or outside any.
     if (e.argv[0] === 'git' && COMMITS.mode && (e.argv.includes('--max-count=20') || e.argv.includes('rev-parse'))) {
       COMMITS.asked.push(e.argv[e.argv.indexOf('-C') + 1] ?? '')
+      COMMITS.inits.push(e.init)
       const answer = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
       // No git to run: the run itself fails.
       if (COMMITS.mode === 'missing') throw new Error('spawn git ENOENT')
@@ -1341,12 +1342,15 @@ test('a restart whose stop cannot be written leaves the microphone as it was, re
   await ui.post({ isClicked: true }, { in: 'speedy:mic' })
   await w.clock.advance(200)
   STOP_WRITE.fails = true
+  TOASTS.length = 0
   try {
     await pickMicOf($, w, ui, G432)
     await w.clock.advance(500)
   } finally {
     STOP_WRITE.fails = false
   }
+  // The person is told the capture goes on with the old device.
+  expect(TOASTS).toContain('speedy-code: no se pudo reiniciar el dictado; el micrófono elegido se usará la próxima vez que lo enciendas')
   // The capture under way was never ended: it is still there, and the button says so, not blue forever.
   expect(w.listened.length).toBe(1)
   expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
@@ -1497,7 +1501,12 @@ test('a git that cannot be run, or that fails in a repository, says so: it is ne
     await w.clock.advance(200)
   }
   // The date is the committer's.
-  expect(w.ran.filter(argv => argv[0] === 'git' && argv.includes('--max-count=20')).every(argv => argv.some(arg => arg.includes('%ct')))).toBe(true)
+  const logs = w.ran.filter(argv => argv[0] === 'git' && argv.includes('--max-count=20'))
+  expect(logs.length).toBeGreaterThan(0)
+  expect(logs.every(argv => argv.some(arg => arg.includes('%ct')))).toBe(true)
+  // Every git run of the list has its 3 seconds and git's words in English.
+  expect(COMMITS.inits.length).toBeGreaterThan(0)
+  expect(COMMITS.inits.every(init => init?.timeoutMs === 3000 && init?.env?.LC_ALL === 'C')).toBe(true)
   await band.unmount()
   await ui.unmount()
 })
