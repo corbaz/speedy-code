@@ -3513,6 +3513,9 @@ test('nerdText: an emoji gives way to its Nerd Fonts glyph and the label keeps i
     expect(code >= 0xe000 && code <= 0xf8ff).toBe(true)
   }
   expect(nerdText(' 📋 ')).toBe(' \uf0c5\u00a0 ')
+  // The commits row's sign has its glyph too: with glyphs its name starts where the rows of ▶ and ✦ start theirs.
+  expect(nerdText(' ≡ ')).toBe(' \uf03a\u00a0 ')
+  for (const sign of [' ▶ ', ' ✦ ']) expect(cells(nerdText(' ≡ '))).toBe(cells(nerdText(sign)))
   expect(nerdText(' 🖼️ imagen ')).toBe(' \uf03e\u00a0 imagen ')
   expect(nerdText(' × ')).toBe(' \uea76\u00a0')
   expect(nerdText(' ⏸︎ ')).toBe(' \uf04c\u00a0 ')

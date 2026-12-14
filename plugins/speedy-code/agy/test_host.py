@@ -1430,6 +1430,11 @@ class Places(unittest.TestCase):
         self.assertNotIn('branch', bare)
         self.assertEqual(bare['place'].label, ' ~\\cli ')
 
+    def test_the_commits_row_sign_is_as_wide_as_the_play_signs_with_glyphs(self):
+        self.assertEqual(host.nerd_text(' ≡ '), ' \uf03a' + host.GLYPH_GAP + ' ')
+        for sign in (' ▶ ', ' ✦ '):
+            self.assertEqual(len(host.nerd_text(' ≡ ')), len(host.nerd_text(sign)))
+
     def test_nerd_glyphs_for_the_voice_closer_and_branch(self):
         found = {one.key: one.label for group in host.buttons({}, 'nerd', self.LIVE) for one in group if one != '|'}
         self.assertTrue(found['voice'].startswith(' \uf075'))

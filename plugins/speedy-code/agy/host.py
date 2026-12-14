@@ -589,6 +589,8 @@ NERD_ICONS = {
 NERD_ICONS.update({'🔵': '', '🔴': ''})
 # The voice, 🧹 and the branch (register.tsx: NERD_ICONS, the branch's sign).
 NERD_ICONS.update({'🗣': '\uf075', '🧹': '\uede4', '⎇': '\uf126', '🔧': '\uf0ad'})
+# The folder's commits, in the audios' history (register.tsx: NERD_ICONS).
+NERD_ICONS.update({'≡': '\uf03a'})
 # The microphone off, loading its model, listening (register.tsx: MIC_GLYPHS, MIC_COLORS).
 MIC_GLYPHS = {'off': '🎙️', 'loading': '🔵', 'on': '🔴'}
 MIC_COLORS = {'off': '#adb5bd', 'loading': '#748ffc', 'on': '#ff6b6b'}
