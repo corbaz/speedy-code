@@ -57,19 +57,24 @@ first_install() {
   fi
 }
 
-# Brings a clone up to date, once per run: pulled where it is, cloned and installed where it is not.
+# Brings a clone up to date, once per run: pulled where it is, cloned and installed where it is not. A clone
+# just made is marked until its installer ends well, so an install that failed is tried again by the next run
+# instead of passing for an update.
 bring() {
-  local state dir
+  local state dir pending
   eval "state=\$brought_$1"
   if [ -z "$state" ]; then
     dir="$(clone_dir "$1")"
-    if [ -d "$dir/.git" ]; then
-      if git -C "$dir" pull --ff-only; then state=ok; else state='git pull'; fi
-    elif git clone "$(clone_url "$1")" "$dir" && first_install "$1"; then
-      state=ok
-    else
-      state='la instalación'
+    pending="$dir/.git/speedy-first-install"
+    if [ ! -d "$dir/.git" ]; then
+      if git clone "$(clone_url "$1")" "$dir"; then : > "$pending"; else state='la instalación'; fi
+    elif ! git -C "$dir" pull --ff-only; then
+      state='git pull'
     fi
+    if [ -z "$state" ] && [ -f "$pending" ]; then
+      if first_install "$1"; then rm -f "$pending"; else state='la instalación'; fi
+    fi
+    [ -z "$state" ] && state=ok
     eval "brought_$1=\$state"
   fi
   [ "$state" = ok ]
@@ -127,10 +132,10 @@ main() {
   # First the clones of the harnesses that are installed and asked for.
   while IFS='|' read -r key name open clone <&3; do
     id="$(echo "$key" | tr - _)"
-    if [ -n "$wanted" ] && [ "${wanted#* $key }" = "$wanted" ]; then
-      eval "said_$id='no pedido'"
-    elif ! "installed_$id"; then
+    if ! "installed_$id"; then
       eval "said_$id='no está instalado'"
+    elif [ -n "$wanted" ] && [ "${wanted#* $key }" = "$wanted" ]; then
+      eval "said_$id='no pedido'"
     else
       eval "said_$id=pending"
       eval "state=\$brought_$clone"
