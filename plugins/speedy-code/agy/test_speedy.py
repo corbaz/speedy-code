@@ -104,6 +104,51 @@ class Texts(unittest.TestCase):
         self.assertEqual(speedy.shot_said('error sin pantalla'), ('error', 'sin pantalla'))
 
 
+class ConversationFolders(unittest.TestCase):
+    ID = '3f52e0a3-789d-4497-a2f5-b333a1f2b392'
+
+    def test_the_conversation_a_command_line_names(self):
+        for argv in (['--conversation', self.ID], ['--conversation=' + self.ID], ['-r', self.ID], ['--resume', self.ID],
+                     ['-c', '--resume=' + self.ID]):
+            self.assertEqual(speedy.conversation_in(argv), self.ID, argv)
+        self.assertIsNone(speedy.conversation_in(['--mode', 'plan']))
+        self.assertIsNone(speedy.conversation_in(['--conversation', 'not-an-id']))
+        self.assertIsNone(speedy.conversation_in(['--conversation']))
+
+    def test_the_command_line_without_its_conversation(self):
+        self.assertEqual(speedy.without_conversation(['-c', '--conversation', self.ID, '--x', '--resume=' + self.ID,
+                                                      '-r', self.ID, 'hola']), ['-c', '--x', 'hola'])
+        self.assertEqual(speedy.without_conversation(['--mode', 'plan']), ['--mode', 'plan'])
+
+    def test_the_record_keeps_the_folder_of_each_conversation_and_the_newest_200(self):
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(speedy.recorded_folder(state, self.ID), '')
+            speedy.record_folder(state, self.ID, folder)
+            self.assertEqual(speedy.recorded_folder(state, self.ID), folder)
+            with open(os.path.join(state, speedy.FOLDERS_FILE), encoding='utf-8') as file:
+                self.assertEqual(json.load(file), {self.ID: folder})
+            # Not overwritten when asked not to, overwritten otherwise.
+            speedy.record_folder(state, self.ID, 'C:/other', overwrite=False)
+            self.assertEqual(speedy.recorded_folder(state, self.ID), folder)
+            for number in range(250):
+                speedy.record_folder(state, 'id-%d' % number, folder)
+            with open(os.path.join(state, speedy.FOLDERS_FILE), encoding='utf-8') as file:
+                kept = json.load(file)
+            self.assertEqual(len(kept), speedy.FOLDERS_KEPT)
+            self.assertIn('id-249', kept)
+            self.assertNotIn(self.ID, kept)
+
+    def test_a_recorded_folder_that_is_gone_is_ignored_and_a_broken_file_reads_as_empty(self):
+        with tempfile.TemporaryDirectory() as state:
+            speedy.record_folder(state, self.ID, os.path.join(state, 'gone'))
+            self.assertEqual(speedy.recorded_folder(state, self.ID), '')
+            with open(os.path.join(state, speedy.FOLDERS_FILE), 'w', encoding='utf-8') as file:
+                file.write('{broken')
+            self.assertEqual(speedy.recorded_folder(state, self.ID), '')
+            speedy.record_folder(state, self.ID, state)
+            self.assertEqual(speedy.recorded_folder(state, self.ID), state)
+
+
 class Switch(unittest.TestCase):
     def test_narrator_switch_kept_in_agys_folder(self):
         with tempfile.TemporaryDirectory() as folder:

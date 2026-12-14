@@ -1231,6 +1231,132 @@ class CommitHistory(unittest.TestCase):
         self.assertTrue(lines[3].endswith('26-12-08_20-05-09'))
 
 
+class ConversationFolder(unittest.TestCase):
+    """The folder each conversation works in: kept, moved to at the start, asked at 📍."""
+    ID = '3f52e0a3-789d-4497-a2f5-b333a1f2b392'
+    OTHER = '0a1b2c3d-1111-4222-8333-444455556666'
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.here, self.there = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.was = os.getcwd()
+        os.chdir(self.here)
+        patch = mock.patch.object(host, 'state_dir', lambda: self.state)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.one = object.__new__(host.Host)
+        self.one.argv, self.one.yolo, self.one.start_mode, self.one.started, self.one.status_file = [], False, '', 0, None
+        self.one.log = type('Log', (), {'state': {}, 'path': 'x.log'})()
+        self.one.conversation, self.one.fresh, self.one.restart, self.one.signed = None, False, False, None
+        self.one.explorer, self.one.menu = None, None
+        self.one.commands, self.one.notes = [], []
+        self.one.command = lambda key, text: self.one.commands.append((key, text)) or True
+        self.one.say = self.one.notes.append
+        self.one.close_menu = lambda: setattr(self.one, 'menu', None)
+        self.one.show_menu = lambda key=None: None
+
+    def tearDown(self):
+        os.chdir(self.was)
+        for folder in (self.state, self.here, self.there):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def same(self, a, b):
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+    def test_a_conversation_named_at_the_start_opens_in_the_folder_it_was_moved_to(self):
+        self.one.argv = ['--conversation', self.ID]
+        host.speedy.record_folder(self.state, self.ID, self.there)
+        note = self.one.start_folder()
+        self.assertTrue(self.same(os.getcwd(), self.there))
+        self.assertEqual(note, 'esta conversación sigue en %s' % self.there)
+
+    def test_named_with_no_record_it_stays_and_records_the_folder_it_ends_up_in(self):
+        self.one.argv = ['-r', self.ID]
+        self.assertEqual(self.one.start_folder(), '')
+        self.assertTrue(self.same(os.getcwd(), self.here))
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.here))
+
+    def test_a_recorded_folder_that_is_gone_is_ignored_and_a_start_with_no_conversation_does_nothing(self):
+        self.one.argv = ['--conversation=' + self.ID]
+        host.speedy.record_folder(self.state, self.ID, os.path.join(self.there, 'gone'))
+        self.assertEqual(self.one.start_folder(), '')
+        self.assertTrue(self.same(os.getcwd(), self.here))
+        self.one.argv = []
+        self.assertEqual(self.one.start_folder(), '')
+        self.assertEqual(list(host.speedy.read_folders(self.state)), [self.ID])
+
+    def test_a_conversation_agy_names_that_was_not_known_is_recorded_where_it_is(self):
+        self.one.know(self.ID)
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.here))
+        # Known already: its folder stays, whatever folder the host is in now.
+        os.chdir(self.there)
+        self.one.know(self.ID)
+        self.one.know('not an id')
+        self.one.know(None)
+        self.assertEqual(list(host.speedy.read_folders(self.state)), [self.ID])
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.here))
+
+    def test_pin_with_a_conversation_under_way_asks_the_two_rows_of_claude_codes_pin(self):
+        self.one.conversation = self.ID
+        self.one.change_workspace(self.there)
+        self.assertEqual((self.one.restart, self.one.commands), (False, []))
+        self.assertTrue(self.same(os.getcwd(), self.here))
+        rows = self.one.menu.build(80)
+        self.assertEqual([''.join(part[0] for part in row.parts).strip() for row in rows if row.action],
+                         ['Nuevo Chat', 'Seguir esta'])
+        self.assertEqual([row.parts[0][1] for row in rows if row.action], ['#51cf66', '#74c0fc'])
+
+    def test_seguir_esta_goes_on_with_the_conversation_there_and_records_the_folder(self):
+        self.one.log.state['conversation'] = self.ID
+        self.one.change_workspace(self.there)
+        [row for row in self.one.menu.build(80) if row.action][1].action()
+        self.assertTrue(self.same(os.getcwd(), self.there))
+        self.assertEqual((self.one.fresh, self.one.restart, self.one.commands), (False, True, [('reload', '/exit')]))
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.there))
+        argv = self.one.restart_argv()
+        self.assertEqual(argv[-2:], ['--conversation', self.ID])
+
+    def test_nuevo_chat_starts_a_new_conversation_there_and_leaves_the_old_one_where_it_was(self):
+        self.one.conversation = self.ID
+        host.speedy.record_folder(self.state, self.ID, self.here)
+        self.one.change_workspace(self.there)
+        [row for row in self.one.menu.build(80) if row.action][0].action()
+        self.assertTrue(self.same(os.getcwd(), self.there))
+        self.assertEqual((self.one.fresh, self.one.restart), (True, True))
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.here))
+        self.assertNotIn('--conversation', self.one.restart_argv())
+
+    def test_with_no_conversation_to_go_on_with_pin_starts_a_new_one_without_asking(self):
+        self.one.change_workspace(self.there)
+        self.assertIsNone(self.one.menu)
+        self.assertTrue(self.same(os.getcwd(), self.there))
+        self.assertEqual((self.one.fresh, self.one.restart, self.one.commands), (True, True, [('reload', '/exit')]))
+
+    def test_the_restart_never_names_the_conversation_twice(self):
+        self.one.argv = ['--conversation', self.ID, '-c']
+        self.one.conversation = self.OTHER
+        argv = self.one.restart_argv()
+        self.assertEqual(argv[-3:], ['-c', '--conversation', self.OTHER])
+        self.assertEqual(argv.count('--conversation'), 1)
+        self.assertNotIn(self.ID, argv)
+        # A new conversation drops the one the command line named.
+        self.one.fresh = True
+        argv = self.one.restart_argv()
+        self.assertNotIn('--conversation', argv)
+        self.assertFalse(self.one.fresh)
+        self.assertEqual(argv[-1], '-c')
+
+    def test_reload_still_opens_the_same_conversation_in_the_same_folder(self):
+        self.one.argv = ['-c']
+        self.one.log.state['conversation'] = self.ID
+        argv = self.one.restart_argv()
+        self.assertEqual(argv[-3:], ['-c', '--conversation', self.ID])
+        self.assertTrue(self.same(os.getcwd(), self.here))
+        # And with nothing known, agy starts as it first did.
+        self.one.log.state.clear()
+        self.assertEqual(self.one.restart_argv()[-1], '-c')
+
+
 class Places(unittest.TestCase):
     LIVE = {'socials': True, 'voice': ('es', 'es-AR-TomasNeural'), 'place': '~\\cli', 'branch': 'main'}
 

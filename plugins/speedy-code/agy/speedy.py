@@ -457,6 +457,77 @@ def list_clips(folder=AUDIO_DIR):
     return [os.path.join(folder, name) for name in names[:HISTORY_LENGTH]]
 
 
+FOLDERS_FILE = 'conversations.json'
+FOLDERS_KEPT = 200
+CONVERSATION_ID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+CONVERSATION_FLAGS = ('--conversation', '--resume', '-r')
+
+
+def conversation_in(argv):
+    """The conversation a command line names (`--conversation <id>`, `--conversation=<id>`, `-r <id>`,
+    `--resume <id>`); None when it names none."""
+    for index, arg in enumerate(argv):
+        for flag in CONVERSATION_FLAGS:
+            if arg == flag and index + 1 < len(argv):
+                found = argv[index + 1]
+            elif arg.startswith(flag + '=') and flag != '-r':
+                found = arg[len(flag) + 1:]
+            else:
+                continue
+            if CONVERSATION_ID.fullmatch(found):
+                return found
+    return None
+
+
+def without_conversation(argv):
+    """`argv` with the flags that name a conversation, and the id after each, taken out."""
+    out, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg in CONVERSATION_FLAGS:
+            skip = True
+        elif not any(arg.startswith(flag + '=') for flag in CONVERSATION_FLAGS if flag != '-r'):
+            out.append(arg)
+    return out
+
+
+def read_folders(state):
+    """The record of conversation id -> the folder it works in, from the host's state folder `state`."""
+    try:
+        with open(os.path.join(state, FOLDERS_FILE), encoding='utf-8') as file:
+            found = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    return {key: value for key, value in found.items() if isinstance(value, str)} if isinstance(found, dict) else {}
+
+
+def recorded_folder(state, conversation):
+    """The folder `conversation` was last in, '' when none is recorded or it no longer exists."""
+    folder = read_folders(state).get(conversation or '', '')
+    return folder if folder and os.path.isdir(folder) else ''
+
+
+def record_folder(state, conversation, folder, overwrite=True):
+    """Records that `conversation` works in `folder`, the newest FOLDERS_KEPT kept; an id already recorded stays
+    as it is with `overwrite` off. Whether it could be written."""
+    found = read_folders(state)
+    if not conversation or (conversation in found and not overwrite):
+        return False
+    found.pop(conversation, None)
+    found[conversation] = folder
+    while len(found) > FOLDERS_KEPT:
+        found.pop(next(iter(found)))
+    path = os.path.join(state, FOLDERS_FILE)
+    try:
+        with open(path + '.tmp', 'w', encoding='utf-8') as file:
+            json.dump(found, file, ensure_ascii=False)
+        os.replace(path + '.tmp', path)
+    except OSError:
+        return False
+    return True
+
+
 COMMITS_SHOWN = 20
 
 

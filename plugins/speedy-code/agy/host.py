@@ -1123,6 +1123,10 @@ def action(text, back, work):
 # ---- The session's state, from agy's log --------------------------------------------------------------
 
 
+def same_folder(one, other):
+    return os.path.normcase(os.path.abspath(one)) == os.path.normcase(os.path.abspath(other))
+
+
 def state_dir():
     folder = os.path.join(speedy.LOCAL, 'agy')
     os.makedirs(folder, exist_ok=True)
@@ -1615,13 +1619,52 @@ class Host:
         self.version = ''
         self.noted = 0
 
-    def agy_argv(self):
+    def agy_argv(self, conversation=None, fresh=False):
         """agy as it starts: YOLO_FLAG while YOLO is on, else the mode it had (its log's, or the one it was asked
-        for), flags before the person's arguments."""
+        for), flags before the person's arguments. With a `conversation` it goes on with that one, and `fresh` opens
+        a new one: either way the conversation the person's arguments name is left out, so none is named twice."""
         mode = self.log.state.get('cycle_mode') or self.start_mode
         own = [YOLO_FLAG] if self.yolo else (['--mode', mode] if mode and mode != 'default' else [])
         return ([real_agy(), '--settings', agy_settings(self.started, self.status_file), '--log-file', self.log.path]
-                + own + self.argv)
+                + own + (speedy.without_conversation(self.argv) if conversation or fresh else self.argv)
+                + (['--conversation', conversation] if conversation else []))
+
+    def restart_argv(self):
+        """agy as 🔄 (or a mode, or 📍) starts it again: on the conversation it named as it ended, or else the one
+        its log named; a new one after 📍's Nuevo Chat."""
+        fresh, self.fresh = self.fresh, False
+        conversation = None if fresh else self.conversation or self.log.state.get('conversation')
+        return self.agy_argv(conversation, fresh)
+
+    def start_folder(self):
+        """As the host starts: a conversation the command line names goes on in the folder it was last moved to
+        (the host moves there before anything reads the folder); else its folder is recorded. The note to say,
+        '' when the host did not move."""
+        named = speedy.conversation_in(getattr(self, 'argv', []))
+        if not named:
+            return ''
+        note = ''
+        there = speedy.recorded_folder(state_dir(), named)
+        if there and not same_folder(there, os.getcwd()):
+            try:
+                os.chdir(there)
+                note = 'esta conversación sigue en %s' % there
+            except OSError:
+                pass
+        speedy.record_folder(state_dir(), named, os.getcwd())
+        self.known = getattr(self, 'known', set()) | {named}
+        return note
+
+    def know(self, conversation):
+        """A conversation agy names (its log, or its exit line): the folder it is in now is recorded, unless the
+        host knew it already."""
+        known = getattr(self, 'known', None)
+        if known is None:
+            known = self.known = set()
+        if not conversation or conversation in known or not CONVERSATION_ID.fullmatch(conversation):
+            return
+        known.add(conversation)
+        speedy.record_folder(state_dir(), conversation, os.getcwd(), overwrite=False)
 
     def mode_now(self):
         if getattr(self, 'yolo', False):
@@ -1849,6 +1892,7 @@ class Host:
             named = resume_id(self.tail, text)
             if named:
                 self.conversation = named
+                self.know(named)
             self.tail = text[-120:]
             out, again = self.filter.feed(text)
             if getattr(self, 'frozen', False):
@@ -1921,6 +1965,7 @@ class Host:
     def follow_answers(self):
         """Each answer agy ends is the one ⏵ reads again, and the narrator, on, reads it as it ends."""
         had = bool(self.answers.last)
+        self.know(self.log.state.get('conversation'))
         self.answers.follow(self.log.state.get('conversation'))
         said = self.answers.poll()
         for answer in said:
@@ -2600,19 +2645,43 @@ class Host:
             self.paste(path)
         self.say('la ruta %s está en el prompt%s' % (path, ' y en el portapapeles' if copied else ''))
 
-    def change_workspace(self, folder):
-        """📍: agy starts again in `folder`, a new conversation there; the explorer follows it."""
+    def change_workspace(self, folder, keep=None):
+        """📍: agy starts again in `folder`, the explorer following it. With a conversation under way it asks, as
+        Claude Code's 📍 does, whether to go on with it there (`keep`) or start a new one; with none, a new one."""
         if not os.path.isdir(folder):
+            return
+        conversation = self.conversation or self.log.state.get('conversation')
+        if keep is None and conversation:
+            self.workspace_to = folder
+            self.close_menu()
+            self.menu = Menu('workspace', '📍 Trabajar en', '#51cf66', self.workspace_rows)
+            self.show_menu()
             return
         os.chdir(folder)
         self.signed = None
-        self.fresh = True
+        self.fresh = not keep
+        if keep:
+            speedy.record_folder(state_dir(), conversation, os.getcwd())
         if self.explorer is not None:
             self.explorer.close()
             self.explorer = self.new_explorer(folder)
         self.restart = True
         if not self.command('reload', '/exit'):
             self.restart = self.fresh = False
+
+    def workspace_rows(self, width):
+        """📍's question, as Claude Code's: its two buttons, Nuevo Chat (a new conversation in the folder) and Seguir
+        esta (this one goes on there)."""
+        folder = getattr(self, 'workspace_to', '')
+        return [Row([(text_line(' Trabajar en: %s' % folder, width), '#e9ecef', False)]),
+                Row([(' Nuevo Chat ', '#51cf66', True)], lambda: self.pick_workspace(False)),
+                Row([(' Seguir esta ', '#74c0fc', True)], lambda: self.pick_workspace(True))]
+
+    def pick_workspace(self, keep):
+        folder, self.workspace_to = getattr(self, 'workspace_to', ''), ''
+        self.close_menu()
+        if folder:
+            self.change_workspace(folder, keep)
 
     # -- Redes, as Claude Code's speedy has them
 
@@ -3961,10 +4030,13 @@ class Host:
                 self.watcher = speedy.watch_clipboard()
             except OSError as error:
                 debug('watcher', repr(error))
+            moved = self.start_folder()
             argv = self.agy_argv()
             threading.Thread(target=self.follow_usage, daemon=True).start()
             # The explorer is open from the start, as Claude Code's is: agy is started already narrowed.
             self.open_explorer()
+            if moved:
+                self.say(moved)
             while True:
                 self.done.clear()
                 self.restart = False
@@ -3985,9 +4057,7 @@ class Host:
                 if not self.restart:
                     break
                 # 🔄 starts agy again on the conversation it named as it ended, or else the one its log named.
-                conversation = None if self.fresh else self.conversation or self.log.state.get('conversation')
-                self.fresh = False
-                argv = self.agy_argv() + (['--conversation', conversation] if conversation else [])
+                argv = self.restart_argv()
         finally:
             self.closing.set()
             self.release()
