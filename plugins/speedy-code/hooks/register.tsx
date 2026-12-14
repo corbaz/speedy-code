@@ -358,7 +358,7 @@ const clips = atom({ plugin: 'speedy-code', key: 'clips' } as const, [] as Histo
 /** A commit of the folder, as the 📎 menu lists it: its short hash, when it was made, its subject and its whole message. */
 export type Commit = { hash: string; stamp: string; subject: string; message: string }
 /** The 📎 menu's list of commits: whether it shows instead of the audios, and what the folder holds (`none`: no repository). */
-const commitView = atom({ plugin: 'speedy-code', key: 'commitView' } as const, { isOpen: false, kind: 'list' as 'list' | 'empty' | 'none', list: [] as Commit[] })
+const commitView = atom({ plugin: 'speedy-code', key: 'commitView' } as const, { isOpen: false, kind: 'list' as 'list' | 'empty' | 'none' | 'failed', list: [] as Commit[] })
 const sessionRows = atom({ plugin: 'speedy-code', key: 'sessionRows' } as const, [] as SessionRow[])
 const isLoadingSessions = atom({ plugin: 'speedy-code', key: 'isLoadingSessions' } as const, false)
 const permissionMode = atom({ plugin: 'speedy-code', key: 'permissionMode' } as const, '' as PermissionMode)
@@ -1602,6 +1602,8 @@ async function readPending ($: EngineInterface, row: ReadRow) {
 
 /** The most commits the 📎 menu lists. */
 const COMMITS_SHOWN = 20
+/** The most each git run of the commits list may take, in milliseconds. */
+const COMMITS_GIT_MS = 3000
 
 /**
  * The commits `git log --format=%H%x1f%ct%x1f%s%x1f%b%x1e` printed, in its order: each with its short hash (7), the
@@ -1619,12 +1621,21 @@ export function commitsOf (log: string): Commit[] {
 /** Reads the last commits of the session's folder, newest first, into the 📎 menu's list, which then shows instead of the audios. */
 async function showCommits ($: EngineInterface) {
   const folder = ((await $.session.root().catch(() => '')) || (await $.session.cwd().catch(() => ''))).replace(/\\/g, '/')
-  const git = (args: string[]) => $.process.run(['git', '-C', folder, ...args]).catch(() => undefined)
+  // A git that cannot be run or does not answer in 3 s gives nothing (undefined); git's own words are read in English.
+  const git = (args: string[]) => $.process.run(['git', '-C', folder, ...args], { env: { LC_ALL: 'C' }, timeoutMs: COMMITS_GIT_MS }).catch(() => undefined)
+  const said = (run: { stderr: string } | undefined, words: string) => run?.stderr.toLowerCase().includes(words) === true
   const asked = folder ? await git(['-c', 'i18n.logOutputEncoding=UTF-8', 'log', `--max-count=${COMMITS_SHOWN}`, '--format=%H%x1f%ct%x1f%s%x1f%b%x1e']) : undefined
   const list = asked?.exitCode === 0 ? commitsOf(asked.stdout) : []
-  // A log that says nothing is a repository with no commits, or no repository at all.
-  const inside = list.length === 0 && folder ? await git(['rev-parse', '--is-inside-work-tree']) : undefined
-  const kind = list.length > 0 ? 'list' : inside?.exitCode === 0 ? 'empty' : 'none'
+  let kind: 'list' | 'empty' | 'none' | 'failed' = 'list'
+  if (list.length === 0) {
+    // A log that gives nothing: say why only when git said it. A run that failed otherwise is a failure, not "no repository".
+    if (!folder || !asked) kind = 'failed'
+    else if (said(asked, 'does not have any commits')) kind = 'empty'
+    else {
+      const inside = await git(['rev-parse', '--is-inside-work-tree'])
+      kind = said(inside, 'not a git repository') ? 'none' : inside?.exitCode === 0 && asked.exitCode === 0 ? 'empty' : 'failed'
+    }
+  }
   await update($, commitView, () => ({ isOpen: true, kind, list }))
 }
 
@@ -1752,6 +1763,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
         {named('speedy:clip-commits-back', ' ‹ volver al historial', '#ffd43b')}
         {commits.kind === 'none' ? <Text dimColor>{'  Esta carpeta no es un repositorio git.'}</Text> : null}
         {commits.kind === 'empty' ? <Text dimColor>{'  Esta carpeta no tiene commits.'}</Text> : null}
+        {commits.kind === 'failed' ? <Text dimColor>{'  No se pudieron leer los commits de esta carpeta.'}</Text> : null}
         {commits.list.map((commit, index) => {
           const isHere = playing === `${COMMIT_SOURCE}${commit.hash}`
           const isBusy = isHere && (now === 'playing' || now === 'thinking')

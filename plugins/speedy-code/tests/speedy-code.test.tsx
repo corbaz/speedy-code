@@ -22,7 +22,7 @@ const TOASTS: string[] = []
  */
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false }
-const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none', log: '', asked: [] as string[] }
+const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[] }
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
 const FOCUS = { json: '{}' }
@@ -250,8 +250,11 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (e.argv[0] === 'git' && COMMITS.mode && (e.argv.includes('--max-count=20') || e.argv.includes('rev-parse'))) {
       COMMITS.asked.push(e.argv[e.argv.indexOf('-C') + 1] ?? '')
       const answer = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+      // No git to run: the run itself fails.
+      if (COMMITS.mode === 'missing') throw new Error('spawn git ENOENT')
       if (COMMITS.mode === 'none') return answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n')
       if (e.argv.includes('rev-parse')) return answer(0, 'true\n', '')
+      if (COMMITS.mode === 'failed') return answer(128, '', 'fatal: bad object HEAD\n')
       return COMMITS.mode === 'empty' ? answer(128, '', "fatal: your current branch 'main' does not have any commits yet\n") : answer(0, COMMITS.log, '')
     }
     if (e.argv[0] === 'git' && GIT.aborts > 0) { GIT.aborts -= 1; throw new Error('$.process.run(git) aborted') }
@@ -1411,7 +1414,7 @@ function commitLog (count: number, subjects: string[] = []) {
 const hasKey = (band: { find: (query: { type: string; in: string }) => Promise<unknown> }, key: string) => band.find({ type: 'Text', in: key }).then(() => true, () => false)
 
 /** A footer session whose folder is `/work/app`, git answering as `mode` says, and its 📎 menu open. */
-async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean } } = {}) {
+async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none' | 'failed' | 'missing', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean } } = {}) {
   on('session.cwd', () => ({ value: '/work/app' }))
   on('session.root', () => ({ value: '/work/app' }))
   on('ui.selection', () => ({ value: undefined }))
@@ -1477,6 +1480,24 @@ test('leer los últimos commits says so where the folder is no git repository, o
     await w.clock.advance(200)
   }
   COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a git that cannot be run, or that fails in a repository, says so: it is neither no repository nor no commits', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, band } = await commitsSession($, on, 'failed')
+  for (const mode of ['failed', 'missing'] as const) {
+    COMMITS.mode = mode
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    expect((await band.find({ type: 'Text', text: '  No se pudieron leer los commits de esta carpeta.' }))?.text).toBe('  No se pudieron leer los commits de esta carpeta.')
+    expect(await band.findAll({ type: 'Text', text: /no es un repositorio|no tiene commits/ })).toEqual([])
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commits-back' }))?.text).toBe(' ‹ volver al historial')
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits-back' })
+    await w.clock.advance(200)
+  }
+  // The date is the committer's.
+  expect(w.ran.filter(argv => argv[0] === 'git' && argv.includes('--max-count=20')).every(argv => argv.some(arg => arg.includes('%ct')))).toBe(true)
   await band.unmount()
   await ui.unmount()
 })
