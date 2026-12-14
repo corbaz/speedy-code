@@ -16,6 +16,11 @@ import { DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternS
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
 const TOASTS: string[] = []
+/**
+ * What `git` says for the commits menu, as it does in a folder that is a repository with commits (`list`, `log`
+ * holding what `git log` prints), one with none (`empty`), or no repository (`none`); `asked` is each folder it was asked in.
+ */
+const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none', log: '', asked: [] as string[] }
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
 const FOCUS = { json: '{}' }
@@ -188,7 +193,7 @@ test('idle, the footer switches the narrator off and on', async ($, on) => {
 const wakeKey = (path: string) => asWritten(path).replace(/^[A-Za-z]:/, '')
 const asWritten = (path: string) => path.replace(/\\/g, '/').replace(/^\/.*?\/(?=[A-Za-z]:(\/|$))/, '').replace(/^([A-Za-z]:)$/, '$1/')
 
-function world (on: On, store: Record<string, unknown>, reply = '', talks = { on: false }, clipboard = '', mic = { on: false }, polish = { reply: '', sent: [] as string[] }, installed = true, line = { on: false }, system: 'windows' | 'mac' = 'windows') {
+function world (on: On, store: Record<string, unknown>, reply = '', talks = { on: false }, clipboard = '', mic = { on: false } as { on: boolean; endsOnStop?: boolean }, polish = { reply: '', sent: [] as string[] }, installed = true, line = { on: false }, system: 'windows' | 'mac' = 'windows') {
   const clock = mock.clock(on, { now: 0 })
   const kept: Record<string, unknown> = { ...store }
   const prompts: string[] = []
@@ -236,6 +241,14 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     // macOS: pbpaste answers the clipboard; System Events presses the keys.
     // git says when the clone's last commit was made: the footer's version.
     // A run cut off, as a reload of the plugin cuts the runs under way.
+    // The commits the 📎 menu lists: git as it answers in a repository, in an empty one, or outside any.
+    if (e.argv[0] === 'git' && COMMITS.mode && (e.argv.includes('--max-count=20') || e.argv.includes('rev-parse'))) {
+      COMMITS.asked.push(e.argv[e.argv.indexOf('-C') + 1] ?? '')
+      const answer = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+      if (COMMITS.mode === 'none') return answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n')
+      if (e.argv.includes('rev-parse')) return answer(0, 'true\n', '')
+      return COMMITS.mode === 'empty' ? answer(128, '', "fatal: your current branch 'main' does not have any commits yet\n") : answer(0, COMMITS.log, '')
+    }
     if (e.argv[0] === 'git' && GIT.aborts > 0) { GIT.aborts -= 1; throw new Error('$.process.run(git) aborted') }
     // GitHub as the update check sees it: commits on origin/main the clone lacks, and the merge that takes them.
     if (e.argv[0] === 'git' && e.argv.includes('fetch')) return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -523,7 +536,9 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       yield { stream: 'stdout' as const, text: 'ready\npartial 1 Hola quiero\ntext 1  Hola, quiero hacer un\n' }
       yield { stream: 'stdout' as const, text: 'partial 2 refactor del en\n' }
       // A microphone left on stops between the preview of phrase 2 and its text.
-      while (mic.on) await clock.sleep(100)
+      // `endsOnStop`: the capture ends once its control file says `stop`, as listen.py does.
+      const stopFile = asWritten(e.argv.at(-2) ?? '')
+      while (mic.on && !(mic.endsOnStop && written.some(one => one.path === stopFile && one.text === 'stop'))) await clock.sleep(100)
       yield { stream: 'stdout' as const, text: 'text 2  refactor del end\ntext 2 point.\n' }
       return { value: { code: 0, signal: null } }
     }
@@ -714,8 +729,8 @@ for (const row of BUTTONS) {
 }
 
 /** A session with the footer drawn, the voice done talking at once. */
-async function footerSession ($: Engine, on: On, store: Record<string, unknown>, clipboard = '', mic = { on: false }, polish = { reply: '', sent: [] as string[] }, system: 'windows' | 'mac' = 'windows', talks = { on: false }) {
-  const w = world(on, store, '', talks, clipboard, mic, polish, true, { on: false }, system)
+async function footerSession ($: Engine, on: On, store: Record<string, unknown>, clipboard = '', mic = { on: false } as { on: boolean; endsOnStop?: boolean }, polish = { reply: '', sent: [] as string[] }, system: 'windows' | 'mac' = 'windows', talks = { on: false }, reply = '') {
+  const w = world(on, store, reply, talks, clipboard, mic, polish, true, { on: false }, system)
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>modes</Text> })
   on('ui.toast', (_, e) => { TOASTS.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
@@ -1259,6 +1274,219 @@ test('above the prompt, what is heard shows while it is said, and leaves once it
   expect(await after.find({ type: 'Text', text: /escuchando|refactor/ })).toBeUndefined()
   await after.unmount()
   await ui.unmount()
+})
+
+/** Opens the microphone menu of a footer session and presses the device `name` in it. */
+async function pickMicOf ($: Engine, w: { clock: { advance: (ms: number) => Promise<unknown> } }, ui: { post: (...args: any[]) => Promise<unknown> }, name: string, isChosen = false) {
+  await ui.post({ isClicked: true }, { in: 'speedy:mics' })
+  await w.clock.advance(200)
+  const menu = await $.ui.mount(BAND)
+  // The device in use is drawn as the chosen one, a Client; the others are Buttons.
+  if (isChosen) await menu.post({ isClicked: true }, { in: `speedy:chosen:mic:${name}` })
+  else await menu.press({ key: `mic:${name}` })
+  await menu.unmount()
+}
+
+test('a microphone picked while the dictation is on ends the capture and starts it again with that device, still red', { timeoutMs: 30000 }, async ($, on) => {
+  const mic = { on: true, endsOnStop: true }
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, mic: JBL }, '', mic)
+  await w.clock.advance(200)
+  await ui.post({ isClicked: true }, { in: 'speedy:mic' })
+  await w.clock.advance(200)
+  expect(w.listened.length).toBe(1)
+  expect(w.listened[0]?.at(-1)).toBe(JBL)
+  TOASTS.length = 0
+  await pickMicOf($, w, ui, G432)
+  // The message stays as it was, and the microphone is red the whole time.
+  expect(TOASTS).toEqual(['speedy-code: dicto con G432 Gaming Headset'])
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  await w.clock.advance(500)
+  expect(w.listened.length).toBe(2)
+  expect(w.listened[1]?.at(-1)).toBe(G432)
+  // The capture under way was ended through its own file, and the new one has a file of its own.
+  const first = w.listened[0]?.at(-2)?.split('\\').join('/') ?? ''
+  expect(w.written.filter(one => one.path === first).map(one => one.text)).toEqual(['listen', 'stop'])
+  expect(w.listened[1]?.at(-2)).not.toBe(w.listened[0]?.at(-2))
+  expect(w.kept.mic).toBe(G432)
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.text).toBe(' 🔴')
+  // Clicked off once, it ends for good: the restart did not leave it recording.
+  await ui.post({ isClicked: true }, { in: 'speedy:mic' })
+  await w.clock.advance(500)
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#adb5bd')
+  expect(w.listened.length).toBe(2)
+  await ui.unmount()
+})
+
+test('a microphone picked while the dictation is off is only kept: nothing starts', { timeoutMs: 30000 }, async ($, on) => {
+  const mic = { on: false, endsOnStop: true }
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, mic: JBL }, '', mic)
+  await w.clock.advance(200)
+  await pickMicOf($, w, ui, G432)
+  await w.clock.advance(500)
+  expect(w.kept.mic).toBe(G432)
+  expect(w.listened).toEqual([])
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#adb5bd')
+  await ui.unmount()
+})
+
+test('picking the microphone already in use while the dictation is on does not restart it', { timeoutMs: 30000 }, async ($, on) => {
+  const mic = { on: true, endsOnStop: true }
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, mic: JBL }, '', mic)
+  await w.clock.advance(200)
+  await ui.post({ isClicked: true }, { in: 'speedy:mic' })
+  await w.clock.advance(200)
+  await pickMicOf($, w, ui, JBL, true)
+  await w.clock.advance(500)
+  expect(w.listened.length).toBe(1)
+  expect(w.written.filter(one => one.text === 'stop')).toEqual([])
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  mic.on = false
+  await w.clock.advance(200)
+  await ui.unmount()
+})
+
+/**
+ * What `git log --format=%H%x1f%ct%x1f%s%x1f%b%x1e` prints for `count` commits (`change 1` … `change <count>`, one a
+ * day at 10:20:30 local time, the newest, `change <count>`, with a body unless `subjects` names them), newest first as git lists them, and the
+ * hash of each.
+ */
+function commitLog (count: number, subjects: string[] = []) {
+  const rows = Array.from({ length: count }, (_, index) => {
+    const n = count - index
+    const hash = n.toString(16).padStart(2, '0').repeat(20)
+    const when = Math.floor(new Date(2026, 2, n, 10, 20, 30).getTime() / 1000)
+    return { hash, text: `${hash}\x1f${when}\x1f${subjects[n - 1] ?? `change ${n}`}\x1f${n === count && subjects.length === 0 ? 'The body says more.\n' : ''}\x1e\n` }
+  })
+  return { log: rows.map(row => row.text).join(''), hashes: rows.map(row => row.hash) }
+}
+
+/** Whether the drawing holds a control keyed `key`: asking for one that is not there is an error. */
+const hasKey = (band: { find: (query: { type: string; in: string }) => Promise<unknown> }, key: string) => band.find({ type: 'Text', in: key }).then(() => true, () => false)
+
+/** A footer session whose folder is `/work/app`, git answering as `mode` says, and its 📎 menu open. */
+async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean } } = {}) {
+  COMMITS.mode = mode
+  COMMITS.log = log
+  COMMITS.asked = []
+  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.root', () => ({ value: '/work/app' }))
+  on('ui.selection', () => ({ value: undefined }))
+  const { labels, reply, talks } = extra
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, ...(labels === false ? { labels: false } : {}) }, '', undefined, undefined, 'windows', talks, reply)
+  await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+  await w.clock.advance(200)
+  return { w, ui, band: await $.ui.mount(BAND) }
+}
+
+test('the 📎 menu has a fourth row, leer los últimos commits, with the colors of the rows beside it and its tip with labels on', { timeoutMs: 30000 }, async ($, on) => {
+  const { ui, band } = await commitsSession($, on, 'list', commitLog(1).log)
+  const row = async (key: string) => (await band.find({ type: 'Text', in: key }))
+  expect([(await row('speedy:clip-commits'))?.text, (await row('speedy:clip-name:commits'))?.text]).toEqual([' ≡ ', ' leer los últimos commits'])
+  expect([(await row('speedy:clip-commits'))?.props.color, (await row('speedy:clip-name:commits'))?.props.color]).toEqual([(await row('speedy:clip-read-summary'))?.props.color, (await row('speedy:clip-name:read-summary'))?.props.color])
+  expect(Boolean(await band.find({ type: 'Text', text: ' Muestra los Commits de Esta Carpeta, del Último al Primero ' }))).toBe(true)
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('pressed, leer los últimos commits lists the commits of the folder, newest first, each with ▶, subject, short hash and date; ‹ volver al historial goes back', { timeoutMs: 60000 }, async ($, on) => {
+  const { log, hashes } = commitLog(20)
+  const { w, ui, band } = await commitsSession($, on, 'list', log)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await w.clock.advance(500)
+  const names = await Promise.all(Array.from({ length: 20 }, async (_, index) => (await band.find({ type: 'Text', in: `speedy:clip-name:commit:${index}` }))?.text))
+  // Only the last 20 are listed.
+  expect(await hasKey(band, 'speedy:clip-name:commit:20')).toBe(false)
+  expect(names[0]).toMatch(new RegExp(`^ change 20\\s+${hashes[0]!.slice(0, 7)} 26-03-20_10-20-30$`))
+  expect(names[19]).toMatch(new RegExp(`^ change 1\\s+${hashes[19]!.slice(0, 7)} 26-03-01_10-20-30$`))
+  // Every stamp starts in one column, the audios' own.
+  expect(new Set(names.map(name => name?.length)).size).toBe(1)
+  expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.text).toBe(' ▶ ')
+  // Asked in the folder the session works in, the last 20 only.
+  expect(COMMITS.asked.every(folder => folder === '/work/app')).toBe(true)
+  expect(w.ran.some(argv => argv[0] === 'git' && argv.includes('--max-count=20'))).toBe(true)
+  // The audios are not listed meanwhile.
+  expect(await hasKey(band, 'speedy:clip-name:read')).toBe(false)
+  expect((await band.find({ type: 'Text', in: 'speedy:clip-commits-back' }))?.text).toBe(' ‹ volver al historial')
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits-back' })
+  await w.clock.advance(200)
+  expect((await band.find({ type: 'Text', in: 'speedy:clip-name:read' }))?.text).toBe(' leer selección')
+  expect(await hasKey(band, 'speedy:clip-commit:0')).toBe(false)
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('leer los últimos commits says so where the folder is no git repository, or has no commits', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, band } = await commitsSession($, on, 'none')
+  for (const [mode, said] of [['none', '  Esta carpeta no es un repositorio git.'], ['empty', '  Esta carpeta no tiene commits.']] as const) {
+    COMMITS.mode = mode
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    expect((await band.find({ type: 'Text', text: said }))?.text).toBe(said)
+    expect(await hasKey(band, 'speedy:clip-commit:0')).toBe(false)
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commits-back' }))?.text).toBe(' ‹ volver al historial')
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits-back' })
+    await w.clock.advance(200)
+  }
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('▶ on a commit reads its whole message through the translating path, an English one in Spanish even when short; its row shows ⏸ while it sounds, and the audio is kept', { timeoutMs: 60000 }, async ($, on) => {
+  const talks = { on: true }
+  // `change 1` and its body have too few common words for their language to be told: still asked to be translated.
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1).log, { reply: 'cambio 1. El cuerpo dice más.', talks })
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await w.clock.advance(500)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+  await w.clock.advance(500)
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]).toContain('Translate this reply into Spanish')
+  expect(w.prompts[0]).toContain('change 1')
+  expect(w.prompts[0]).toContain('The body says more.')
+  expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual(['cambio 1. El cuerpo dice más.'])
+  expect(w.spoken[0]?.NARRATOR_SAVE_AS).toMatch(/\.mp3$/)
+  expect(w.spoken[0]?.NARRATOR_VOICE).toBe('es-AR-ElenaNeural')
+  expect([(await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.text, (await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.props.color]).toEqual([' ⏸︎ ', '#ffd43b'])
+  talks.on = false
+  await w.clock.advance(500)
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a commit already in the narrator’s language is read as it is, with no model call; its text takes the press as its ▶ does', { timeoutMs: 60000 }, async ($, on) => {
+  const message = 'arreglar la rueda del explorador cuando está cerca de la raíz del árbol'
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1, [message]).log)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await w.clock.advance(500)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-name:commit:0' })
+  await w.clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual([message])
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('narrationAsk for a commit asks for a translation unless it is known to be in the narrator’s language; the other modes read as before', () => {
+  expect(narrationAsk('fix login', 'es', 'Spanish', 'commit')).toContain('Translate this reply into Spanish')
+  expect(narrationAsk('arreglar la rueda del explorador cuando está cerca de la raíz del árbol', 'es', 'Spanish', 'commit')).toBeUndefined()
+  expect(narrationAsk('fix login', 'es', 'Spanish', 'whole')).toBeUndefined()
+  expect(narrationAsk('fix login', 'es', 'Spanish')).toBeUndefined()
 })
 
 test('the prompt buttons copy the draft, paste the clipboard and clear it all', { timeoutMs: 30000 }, async ($, on) => {

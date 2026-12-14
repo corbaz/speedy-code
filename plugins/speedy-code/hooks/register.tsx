@@ -355,6 +355,10 @@ const isShooting = atom({ plugin: 'speedy-code', key: 'isShooting' } as const, f
 const SHOT_COLOR = '#ffa8a8'
 const menu = atom({ plugin: 'speedy-code', key: 'menu' } as const, '' as Menu)
 const clips = atom({ plugin: 'speedy-code', key: 'clips' } as const, [] as HistoryClip[])
+/** A commit of the folder, as the 📎 menu lists it: its short hash, when it was made, its subject and its whole message. */
+export type Commit = { hash: string; stamp: string; subject: string; message: string }
+/** The 📎 menu's list of commits: whether it shows instead of the audios, and what the folder holds (`none`: no repository). */
+const commitView = atom({ plugin: 'speedy-code', key: 'commitView' } as const, { isOpen: false, kind: 'list' as 'list' | 'empty' | 'none', list: [] as Commit[] })
 const sessionRows = atom({ plugin: 'speedy-code', key: 'sessionRows' } as const, [] as SessionRow[])
 const isLoadingSessions = atom({ plugin: 'speedy-code', key: 'isLoadingSessions' } as const, false)
 const permissionMode = atom({ plugin: 'speedy-code', key: 'permissionMode' } as const, '' as PermissionMode)
@@ -587,6 +591,8 @@ async function openMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
   if (which === 'history') {
     const found = await listClips($)
     await update($, clips, () => withStarted(found))
+    // It opens on the audios, whatever it showed last.
+    await update($, commitView, now => ({ ...now, isOpen: false }))
   }
   // The copies kept, read as the menu opens: clipboard.py writes them as they are copied.
   if (which === 'texts' || which === 'copied') await readCopies($)
@@ -1098,9 +1104,10 @@ async function stop ($: EngineInterface, isMarkKept = false) {
 
 /**
  * How a text is narrated: an answer as it always was (read as it is when short, told in a few sentences when
- * long); a text a 📎 row reads, whole (`whole`); or told in a few sentences, whatever its length (`summary`).
+ * long); a text a 📎 row reads, whole (`whole`); told in a few sentences, whatever its length (`summary`); or a
+ * commit's message, whole and always in the narrator's language (`commit`).
  */
-type NarrationMode = 'answer' | 'whole' | 'summary'
+type NarrationMode = 'answer' | 'whole' | 'summary' | 'commit'
 
 /**
  * The most a 📎 row reads whole, in characters: the voice engine is handed the text in one environment
@@ -1120,13 +1127,15 @@ export function cutWhole (text: string, limit = WHOLE_READ) {
  * What Haiku is asked so `text` can be narrated in `lang` (`target` its name), or nothing when it is read as
  * it is: an answer short and in that language, or whose language cannot be told (a phrase of few words: asked
  * to translate that, a model answers about it instead of reading it); a whole text in that language, whatever
- * its length. A whole text in another is translated whole; a summary is always asked for.
+ * its length. A whole text in another is translated whole; a summary is always asked for. A commit's message is
+ * short and often in English with few words to tell it by: it is translated unless it is known to be in `lang`.
  */
 export function narrationAsk (text: string, lang: string, target: string, mode: NarrationMode = 'answer') {
   const guessed = guessLanguage(text)
   const isOwn = guessed === lang || guessed === ''
   const isShort = text.length <= SHORT_ANSWER
   if (mode === 'whole' && isOwn) return undefined
+  if (mode === 'commit' && guessed === lang) return undefined
   if (mode === 'answer' && isShort && isOwn) return undefined
   return mode === 'summary' || (mode === 'answer' && !isShort)
     ? `Say what this reply tells, in ${target}, in two to four short sentences, in first person, speaking to the reader:\n\n${text}`
@@ -1135,7 +1144,7 @@ export function narrationAsk (text: string, lang: string, target: string, mode: 
 
 /** Writes the narration of `answer` in the language narrated in, as `mode` tells: as it is, or by Haiku. */
 async function narrationOf ($: EngineInterface, answer: string, lang: string, signal: AbortSignal, mode: NarrationMode = 'answer') {
-  const text = mode === 'whole' ? cutWhole(plain(answer)) : plain(answer)
+  const text = mode === 'whole' || mode === 'commit' ? cutWhole(plain(answer)) : plain(answer)
   if (!text) return ''
   const prompt = narrationAsk(text, lang, language(lang)?.[2] ?? 'Spanish', mode)
   if (!prompt) return text
@@ -1143,7 +1152,7 @@ async function narrationOf ($: EngineInterface, answer: string, lang: string, si
     model: 'haiku',
     effort: 'low',
     // A whole text translated is as long as it is: up to WHOLE_READ characters, some 2500 words.
-    maxTokens: mode === 'whole' ? 4000 : 2000,
+    maxTokens: mode === 'whole' || mode === 'commit' ? 4000 : 2000,
     system: 'You turn an assistant reply into text a speech synthesizer reads aloud. Plain sentences only: no markdown, lists, emojis or code; no URLs, file paths or hashes spelled out. Answer with the text alone.',
     prompt
   }, { signal })
@@ -1158,6 +1167,9 @@ async function narrationOf ($: EngineInterface, answer: string, lang: string, si
 type ReadRow = 'selection' | 'clipboard' | 'summary'
 const READ_ROWS: readonly string[] = ['selection', 'clipboard', 'summary']
 
+/** What `clipNow` holds, before the commit's hash, while a commit of the 📎 menu's list is read: its row shows ⏸ and ⏵. */
+const COMMIT_SOURCE = 'commit:'
+
 /**
  * Reads `answer` aloud: ends any narration under way first. `source` marks the 📎 row it plays from, if any.
  * `inPopup`, for an answer: where there is the viewer's popup the narration is made first, whole, and then
@@ -1165,7 +1177,7 @@ const READ_ROWS: readonly string[] = ['selection', 'clipboard', 'summary']
  */
 async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer') {
   // A 📎 row that reads shows its ⏸ from the press: it is not blinked off here.
-  const isRead = READ_ROWS.includes(source)
+  const isRead = READ_ROWS.includes(source) || source.startsWith(COMMIT_SOURCE)
   await stop($, isRead)
   if (isRead) {
     await update($, clipNow, () => source)
@@ -1534,6 +1546,54 @@ async function readPending ($: EngineInterface, row: ReadRow) {
   void narrate($, text, row, true, row === 'summary' ? 'summary' : 'whole')
 }
 
+/** The most commits the 📎 menu lists. */
+const COMMITS_SHOWN = 20
+
+/**
+ * The commits `git log --format=%H%x1f%ct%x1f%s%x1f%b%x1e` printed, in its order: each with its short hash (7), the
+ * moment it was made as the audios' stamp, its subject, and its whole message (subject, then body).
+ */
+export function commitsOf (log: string): Commit[] {
+  return log.split('\x1e').map(record => record.trim()).filter(Boolean).flatMap(record => {
+    const [hash = '', when = '', subject = '', ...rest] = record.split('\x1f')
+    if (!hash) return []
+    const body = rest.join('\x1f').trim()
+    return [{ hash: hash.slice(0, 7), stamp: stampOf(new Date(Number(when) * 1000)), subject, message: body ? `${subject}\n\n${body}` : subject }]
+  })
+}
+
+/** Reads the last commits of the session's folder, newest first, into the 📎 menu's list, which then shows instead of the audios. */
+async function showCommits ($: EngineInterface) {
+  const folder = ((await $.session.root().catch(() => '')) || (await $.session.cwd().catch(() => ''))).replace(/\\/g, '/')
+  const git = (args: string[]) => $.process.run(['git', '-C', folder, ...args]).catch(() => undefined)
+  const asked = folder ? await git(['-c', 'i18n.logOutputEncoding=UTF-8', 'log', `--max-count=${COMMITS_SHOWN}`, '--format=%H%x1f%ct%x1f%s%x1f%b%x1e']) : undefined
+  const list = asked?.exitCode === 0 ? commitsOf(asked.stdout) : []
+  // A log that says nothing is a repository with no commits, or no repository at all.
+  const inside = list.length === 0 && folder ? await git(['rev-parse', '--is-inside-work-tree']) : undefined
+  const kind = list.length > 0 ? 'list' : inside?.exitCode === 0 ? 'empty' : 'none'
+  await update($, commitView, () => ({ isOpen: true, kind, list }))
+}
+
+/**
+ * ▶ on a commit of the list: reads its whole message (subject, then body) in the narrator's language, translated
+ * when it is in another. Its ⏸, pressed while it is made or sounds, ends it, as a row that reads does.
+ */
+async function readCommit ($: EngineInterface, index: number) {
+  const commit = (await read($, commitView)).list[index]
+  if (!commit) return
+  const source = `${COMMIT_SOURCE}${commit.hash}`
+  if ((await read($, clipNow)) === source && (await read($, speech)) !== 'idle') {
+    await stop($)
+    return
+  }
+  await stop($, true)
+  readRun += 1
+  await update($, clipNow, () => source)
+  await update($, speech, () => 'thinking')
+  lastAnswer = commit.message
+  void narrate($, commit.message, source, true, 'commit')
+}
+
 /** The 📎 menu's keys that read, each a row's sign or its name, and the row they read from. */
 const READ_KEYS: Readonly<Record<string, ReadRow>> = {
   'speedy:clip-read': 'selection',
@@ -1571,6 +1631,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   const list = await read($, clips)
   const playing = await read($, clipNow)
   const now = await read($, speech)
+  const commits = await read($, commitView)
   // The description takes the room left after the ▶ and the stamp, so every stamp starts in one column.
   const descriptionWidth = Math.max(10, width - 12 - 18)
   // Clients, not Buttons: no fill under the pointer, as the footer's controls. A click posts to the
@@ -1587,8 +1648,8 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
   // audio is made, then ⏸ and ⏵ as it plays. With ⚙ → Ver labels on, the
   // pointer on it shows what it does after its name: the sign and the name share a hover group.
   const isLabeled = await read($, hasLabels)
-  const readRow = (row: ReadRow, idle: string, name: string, tip: string) => {
-    const keys = row === 'selection' ? ['speedy:clip-read', 'speedy:clip-name:read'] : [`speedy:clip-read-${row}`, `speedy:clip-name:read-${row}`]
+  const readRow = (row: ReadRow | 'commits', idle: string, name: string, tip: string) => {
+    const keys = row === 'selection' ? ['speedy:clip-read', 'speedy:clip-name:read'] : row === 'commits' ? ['speedy:clip-commits', 'speedy:clip-name:commits'] : [`speedy:clip-read-${row}`, `speedy:clip-name:read-${row}`]
     const isHere = playing === row
     const glyph = isHere ? ({ idle, thinking: '⏸︎', playing: '⏸︎', paused: '⏵' } as const)[now] : idle
     const scope = `tip:read:${row}`
@@ -1609,12 +1670,35 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
       </Box>
     )
   }
+  // The folder's commits, instead of the audios: back, then one row per commit as an audio's row is, with the
+  // short hash after the subject, inside the description's column so the stamps keep theirs.
+  if (commits.isOpen) {
+    return (
+      <Box flexDirection="column">
+        {named('speedy:clip-commits-back', ' ‹ volver al historial', '#ffd43b')}
+        {commits.kind === 'none' ? <Text dimColor>{'  Esta carpeta no es un repositorio git.'}</Text> : null}
+        {commits.kind === 'empty' ? <Text dimColor>{'  Esta carpeta no tiene commits.'}</Text> : null}
+        {commits.list.map((commit, index) => {
+          const isHere = playing === `${COMMIT_SOURCE}${commit.hash}`
+          const isBusy = isHere && (now === 'playing' || now === 'thinking')
+          const glyph = isBusy ? '⏸︎' : isHere && now === 'paused' ? '⏵' : '▶'
+          return (
+            <Box key={`commit:${commit.hash}:${index}`} flexDirection="row">
+              {action(`speedy:clip-commit:${index}`, ` ${glyph} `, isBusy ? '#ffd43b' : '#63e6be')}
+              {named(`speedy:clip-name:commit:${index}`, ` ${fit(commit.subject, descriptionWidth - 8)} ${commit.hash} ${commit.stamp}`)}
+            </Box>
+          )
+        })}
+      </Box>
+    )
+  }
   return (
     <Box flexDirection="column">
       {/* The rows that read play as the narrations below do: their sign in the same column, ⏸ from the press. */}
       {readRow('selection', '▶', 'leer selección', 'lee todo lo marcado')}
       {readRow('clipboard', '▶', 'leer portapapeles', 'lee todo lo último copiado')}
       {readRow('summary', '✦', 'resumir selección', 'lo resume en pocas oraciones')}
+      {readRow('commits', '≡', 'leer los últimos commits', 'muestra los commits de esta carpeta, del último al primero')}
       {list.length === 0
         ? <Text dimColor>{'  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o una selección.'}</Text>
         : list.map((clip, index) => {
@@ -2492,16 +2576,28 @@ async function copiedMenu ($: EngineInterface, e: Drawn, width: number) {
 
 /** The stop file of the dictation under way. */
 let listenFile = ''
+/** The dictation under way, until its process has ended and its last phrases are written. */
+let listenRun: Promise<void> = Promise.resolve()
+/** Whether the dictation under way was asked to end: a microphone picked then has nothing to restart. */
+let isListenStopping = false
+/** Whether the dictation under way is ending to start again with another microphone: the mic stays red meanwhile. */
+let isListenRestarting = false
+/** The restart under way, by number: ending the dictation by hand cancels it. */
+let restartRun = 0
 
-/** The microphone button: listens, and appends each phrase said to the prompt as it is written. */
-async function listen ($: EngineInterface) {
+/**
+ * The microphone button: listens, and appends each phrase said to the prompt as it is written. `isRestart`: it
+ * goes on from a dictation that ended to change microphone, so the button stays red instead of turning blue.
+ */
+async function listen ($: EngineInterface, isRestart = false) {
   // The voice would be heard by a microphone near the speakers: it pauses.
   if ((await read($, speech)) === 'playing') await control($, 'pause')
   const lang = (await read($, picks)).active ?? DEFAULT_LANG
   const file = await homeFile($, `${CONTROL_DIR}/listen-${crypto.randomUUID()}.txt`)
   listenFile = file
+  isListenStopping = false
   await $.fs.write(file, 'listen')
-  await update($, listening, () => 'loading')
+  if (!isRestart) await update($, listening, () => 'loading')
   let pending = ''
   try {
     const listener = $.process.spawn({
@@ -2545,14 +2641,20 @@ async function listen ($: EngineInterface) {
   } finally {
     if (listenFile === file) {
       listenFile = ''
-      await update($, listening, () => 'off')
-      await update($, heard, () => [])
+      isListenStopping = false
+      // Ended to start again: the button stays as it is, and the restart takes it from here.
+      if (!isListenRestarting) {
+        await update($, listening, () => 'off')
+        await update($, heard, () => [])
+      }
     }
   }
 }
 
 /** Ends the dictation: what is being said is still written out. */
 async function stopListening ($: EngineInterface) {
+  // Ended by hand while it was restarting: it does not start again.
+  restartRun += 1
   // No dictation under way here, yet the footer shows one: a reload of the plugin ended it, and its end was
   // never written. The click puts the footer back in step instead of doing nothing.
   if (!listenFile) {
@@ -2560,9 +2662,29 @@ async function stopListening ($: EngineInterface) {
     await update($, heard, () => [])
     return
   }
+  isListenStopping = true
   await $.fs.write(listenFile, 'stop')
   // Blue again while the last phrases are written: it ends, and turns gray, once they are in the prompt.
   await update($, listening, () => 'loading')
+}
+
+/**
+ * Ends the dictation under way, what it already heard still written out, and starts it again at once: the device
+ * is read once, as a dictation starts, so a microphone picked meanwhile is only taken by a new one. The button
+ * stays red. Nothing starts if the dictation was ended by hand meanwhile.
+ */
+async function restartListening ($: EngineInterface) {
+  const run = ++restartRun
+  isListenRestarting = true
+  await $.fs.write(listenFile, 'stop')
+  await listenRun
+  isListenRestarting = false
+  if (run !== restartRun) {
+    await update($, listening, () => 'off')
+    await update($, heard, () => [])
+    return
+  }
+  listenRun = listen($, true)
 }
 
 /**
@@ -2718,12 +2840,17 @@ async function switchLabels ($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
-/** The microphone dictation listens to, kept for the next sessions. */
+/**
+ * The microphone dictation listens to, kept for the next sessions. A different one picked while the dictation is
+ * on takes over at once: the capture under way ends and starts again with it.
+ */
 async function pickMic ($: EngineInterface, name: string) {
+  const isOther = name !== (await read($, mic))
   await update($, mic, () => name)
   await $.store.set('mic', name)
   $.ui.toast(`speedy-code: dicto con ${name ? micName(name) : `el micrófono predeterminado de ${systemName(await osNow($))}`}`)
   await closeMenu($, 'mic')
+  if (isOther && listenFile && !isListenStopping && !isListenRestarting) void restartListening($)
 }
 
 /** `text` with every character past ASCII escaped as JSON reads it: nothing on the way can break it. */
@@ -7002,6 +7129,13 @@ export const register: Register = on => {
       else $.ui.toast('speedy-code: esa imagen ya no está guardada.')
     } else if (Object.hasOwn(READ_KEYS, e.element)) {
       await readPending($, READ_KEYS[e.element] ?? 'selection')
+    } else if (e.element === 'speedy:clip-commits' || e.element === 'speedy:clip-name:commits') {
+      await showCommits($)
+    } else if (e.element === 'speedy:clip-commits-back') {
+      await update($, commitView, now => ({ ...now, isOpen: false }))
+    } else if (e.element.startsWith('speedy:clip-commit:') || e.element.startsWith('speedy:clip-name:commit:')) {
+      // A commit's ▶ or its text: its number is what follows the last `:`.
+      await readCommit($, Number(e.element.slice(e.element.lastIndexOf(':') + 1)))
     } else if (e.element === 'speedy:clip-clear') {
       await clearClips($)
     } else if (e.element.startsWith('speedy:clip-play:') || e.element.startsWith('speedy:clip-name:')) {
@@ -7085,7 +7219,7 @@ export const register: Register = on => {
       void loadMics($)
       await openMenu($, 'mic')
     } else if (e.element === 'speedy:mic') {
-      if ((await read($, listening)) === 'off') void listen($)
+      if ((await read($, listening)) === 'off') listenRun = listen($)
       else await stopListening($)
     } else if (e.element === 'speedy:clip') {
       // The selection is taken as 📎 is pressed, before the menu opens, so it is not lost to the menu.
