@@ -2660,7 +2660,8 @@ class Host:
             self.menu = Menu('workspace', '📍 Trabajar en', '#51cf66', self.workspace_rows)
             self.show_menu()
             return
-        self.moved_from = os.getcwd()
+        # Only a conversation left behind (Nuevo Chat) worked in the folder before; the one followed is in the new.
+        self.moved_from = None if keep else os.getcwd()
         os.chdir(folder)
         self.signed = None
         self.fresh = not keep

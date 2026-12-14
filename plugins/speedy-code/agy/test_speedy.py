@@ -99,13 +99,24 @@ class Texts(unittest.TestCase):
             with unittest.mock.patch.object(speedy, 'run_status', lambda *a, **k: (-1, '')):
                 self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
 
+    def test_the_error_output_of_a_script_comes_back_only_when_asked(self):
+        argv = [sys.executable, '-c', 'import sys; print("out"); print("bad", file=sys.stderr); sys.exit(3)']
+        self.assertEqual(speedy.run_status(argv, timeout=20), (3, 'out' + os.linesep))
+        code, said = speedy.run_status(argv, timeout=20, errors=True)
+        self.assertEqual(code, 3)
+        self.assertIn('bad', said)
+        self.assertIn('out', said)
+
     def test_a_repository_whose_branch_cannot_be_read_is_unreadable_not_empty(self):
         with tempfile.TemporaryDirectory() as folder:
             git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
             subprocess.run(git[:3] + ['init', '-q'], check=True)
             self.assertEqual(speedy.commit_list(folder), [])
             subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'one'], check=True)
-            branch = subprocess.run(git + ['symbolic-ref', 'HEAD'], capture_output=True, text=True).stdout.strip()
+            branch = subprocess.run(git + ['symbolic-ref', 'HEAD'], capture_output=True, text=True,
+                                    check=True).stdout.strip()
+            if not os.path.isdir(os.path.join(folder, '.git', 'refs', 'heads')):
+                self.skipTest('this git does not keep its branches as loose ref files')
             # The ref points at an object that does not exist, then holds garbage.
             for content in ('1' * 40 + '\n', 'garbage\n'):
                 with open(os.path.join(folder, '.git', *branch.split('/')), 'w') as file:
@@ -509,15 +520,30 @@ print('done', flush=True)
         self.dictation.start = lambda lang, mic='': (starts.append((lang, mic)), real(lang, mic))[1]
         self.dictation.start('es', 'JBL')
         self.wait(lambda: self.dictation.state == 'on')
+        # The capture is held open (its stop word not written) until restart() was asked: no timing involved.
+        real_halt = self.dictation.halt
+        self.dictation.halt = lambda: None
         self.dictation.stop()
         self.dictation.restart('es', 'G432')
+        self.assertEqual((starts, self.dictation.pending, self.dictation.state), ([('es', 'JBL')], None, 'on'))
+        self.dictation.halt = real_halt
+        self.dictation.halt()
         self.wait(lambda: self.dictation.state == 'off')
-        time.sleep(0.2)
         self.assertEqual((starts, self.dictation.state), ([('es', 'JBL')], 'off'))
         # Off again for good: a later start and restart work as ever.
         self.dictation.restart('es', 'G432')
         self.assertEqual(starts[-1], ('es', 'G432'))
         self.wait(lambda: self.dictation.state == 'on')
+
+    def test_a_start_clears_a_stop_that_never_reached_its_end(self):
+        self.dictation.stopping = True
+        self.dictation.start('es', 'JBL')
+        self.assertFalse(self.dictation.stopping)
+        self.wait(lambda: self.dictation.state == 'on')
+        self.dictation.restart('es', 'G432')
+        self.assertIsNotNone(self.dictation.pending)
+        self.dictation.stop()
+        self.wait(lambda: self.dictation.state == 'off')
 
     def test_restart_while_off_just_starts_and_stop_cancels_a_restart(self):
         starts = []

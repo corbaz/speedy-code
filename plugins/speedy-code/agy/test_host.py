@@ -1375,6 +1375,13 @@ class ConversationFolder(unittest.TestCase):
         self.one.know(self.OTHER)
         self.assertIn(self.OTHER, host.speedy.read_folders(self.state))
 
+    def test_followed_conversation_belongs_to_the_new_folder_even_if_the_write_failed(self):
+        self.one.conversation = self.ID
+        with mock.patch.object(host.speedy, 'record_folder', lambda *args, **kw: False):
+            self.one.change_workspace(self.there, True)
+        self.one.know(self.ID)
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.there))
+
     def test_the_restart_never_names_the_conversation_twice(self):
         self.one.argv = ['--conversation', self.ID, '-c']
         self.one.conversation = self.OTHER

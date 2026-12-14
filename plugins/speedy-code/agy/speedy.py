@@ -1218,6 +1218,7 @@ class Dictation:
     def start(self, lang, mic=''):
         if self.state != 'off':
             return
+        self.stopping = False
         os.makedirs(CONTROL_DIR, exist_ok=True)
         self.control = os.path.join(CONTROL_DIR, 'listen-%s.txt' % uuid.uuid4())
         with open(self.control, 'w', encoding='utf-8') as file:
