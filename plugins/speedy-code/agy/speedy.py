@@ -538,19 +538,28 @@ def record_folder(state, conversation, folder, overwrite=True):
 
 
 COMMITS_SHOWN = 20
+# What commit_list gives when git cannot be run, fails or takes too long: not the same as no repository.
+COMMITS_UNREADABLE = object()
 
 
 def commit_list(folder):
     """The last COMMITS_SHOWN commits of the git repository `folder` is in, newest first, as dicts of `hash` (7),
     `stamp` (as the audios' rows stamp theirs), `subject` and the whole `message`; None when it is not a
-    repository, [] when it has no commits."""
+    repository, [] when it has no commits, COMMITS_UNREADABLE when git could not be run, failed or timed out."""
     code, _ = run_status(['git', '-C', folder, 'rev-parse', '--is-inside-work-tree'], timeout=3)
+    if code == -1:
+        return COMMITS_UNREADABLE
     if code != 0:
-        return None
+        # git's own answer outside a repository is 128.
+        return None if code == 128 else COMMITS_UNREADABLE
     code, out = run_status(['git', '-C', folder, '-c', 'i18n.logOutputEncoding=UTF-8', 'log', '-n', str(COMMITS_SHOWN),
                             '--format=%H%x1f%ct%x1f%s%x1f%B%x1e'], timeout=3)
+    if code != 0:
+        # No commits yet makes `log` fail too: told by HEAD, which then names nothing.
+        head, _ = run_status(['git', '-C', folder, 'rev-parse', '--verify', '-q', 'HEAD'], timeout=3)
+        return [] if head == 1 else COMMITS_UNREADABLE
     found = []
-    for record in out.split('\x1e') if code == 0 else []:
+    for record in out.split('\x1e'):
         parts = record.strip('\r\n').split('\x1f', 3)
         if len(parts) == 4 and parts[1].isdigit():
             found.append({'hash': parts[0][:7], 'stamp': stamp_of(datetime.datetime.fromtimestamp(int(parts[1]))),

@@ -3721,6 +3721,9 @@ class Host:
         state, source = self.narrator.state, self.narrator.source
         busy_signs = {'thinking': '⏸︎', 'playing': '⏸︎', 'paused': '⏵'}
         rows = [Row([(' ‹ volver al historial', CLIPS_COLOR, True)], self.close_commits)]
+        if self.commits is speedy.COMMITS_UNREADABLE:
+            rows.append(Row([('  No se pudieron leer los commits de esta carpeta.', MUTED, False)]))
+            return rows
         if self.commits is None:
             rows.append(Row([('  Esta carpeta no es un repositorio git.', MUTED, False)]))
         elif not self.commits:

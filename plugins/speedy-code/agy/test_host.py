@@ -1225,6 +1225,12 @@ class CommitHistory(unittest.TestCase):
             self.assertEqual(self.texts(self.one.clip_rows(80))[1], said)
             self.one.clip_rows(80)[0].action()
 
+    def test_a_git_that_failed_says_so_under_the_way_back(self):
+        self.found = host.speedy.COMMITS_UNREADABLE
+        self.open_commits()
+        lines = self.texts(self.one.clip_rows(80))
+        self.assertEqual(lines, [' ‹ volver al historial', '  No se pudieron leer los commits de esta carpeta.'])
+
     def test_play_reads_the_whole_message_through_the_translating_mode_and_shows_its_state(self):
         self.open_commits()
         self.one.clip_rows(80)[1].action()

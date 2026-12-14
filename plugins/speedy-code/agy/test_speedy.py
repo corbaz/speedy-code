@@ -84,6 +84,21 @@ class Texts(unittest.TestCase):
             self.assertEqual(newest['message'], 'Fix número 22\n\nThe body says more.')
             self.assertEqual(newest['stamp'], '26-12-22_10-30-45')
 
+    def test_a_git_that_cannot_be_run_or_fails_is_told_from_no_repository_and_no_commits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
+            subprocess.run(git[:3] + ['init', '-q'], check=True)
+            subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'one'], check=True)
+            real = speedy.run_status
+            for broken in ('log', 'rev-parse'):
+                def fake(argv, env=None, timeout=None, broken=broken):
+                    return (1, '') if broken in argv else real(argv, env, timeout)
+                with unittest.mock.patch.object(speedy, 'run_status', fake):
+                    self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
+            # A timeout or a missing git is run_status's -1.
+            with unittest.mock.patch.object(speedy, 'run_status', lambda *a, **k: (-1, '')):
+                self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
+
     def test_commits_are_stamped_with_the_committer_date_and_git_gets_little_time(self):
         with tempfile.TemporaryDirectory() as folder:
             git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
