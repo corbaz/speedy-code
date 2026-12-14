@@ -385,6 +385,11 @@ def narration_ask(text, lang, target, mode='answer'):
     """What the model is asked so `text` is narrated in `lang` (`target` its name); None when it is read as it
     is (register.tsx: narrationAsk)."""
     guessed = guess_language(text)
+    if mode == 'commit':
+        # A commit message is often too short to tell its language: unless it is the narrator's for sure, the
+        # model is asked, and it leaves the text as it is when it already is in the narrator's language.
+        return None if guessed == lang else ('Translate this reply into %s, faithfully and completely. If it is '
+                                             'already in %s, answer with it unchanged:\n\n%s' % (target, target, text))
     is_own = guessed in (lang, '')
     is_short = len(text) <= SHORT_ANSWER
     if mode == 'whole' and is_own:
@@ -412,7 +417,7 @@ def ask_groq(system, text, timeout=90):
 def narration_of(text, lang, mode='answer'):
     """What the voice reads for `text`: as it is, or translated or told short by the model. Read as it is when
     the model cannot be asked (as OpenCode's speedy does)."""
-    spoken = cut_whole(plain(text)) if mode == 'whole' else plain(text)
+    spoken = cut_whole(plain(text)) if mode in ('whole', 'commit') else plain(text)
     if not spoken:
         return ''
     ask = narration_ask(spoken, lang, LANGUAGES.get(lang, 'Spanish'), mode)
@@ -450,6 +455,27 @@ def list_clips(folder=AUDIO_DIR):
         return []
     names.sort(key=lambda name: history_split(name)[1], reverse=True)
     return [os.path.join(folder, name) for name in names[:HISTORY_LENGTH]]
+
+
+COMMITS_SHOWN = 20
+
+
+def commit_list(folder):
+    """The last COMMITS_SHOWN commits of the git repository `folder` is in, newest first, as dicts of `hash` (7),
+    `stamp` (as the audios' rows stamp theirs), `subject` and the whole `message`; None when it is not a
+    repository, [] when it has no commits."""
+    code, _ = run_status(['git', '-C', folder, 'rev-parse', '--is-inside-work-tree'], timeout=10)
+    if code != 0:
+        return None
+    code, out = run_status(['git', '-C', folder, '-c', 'i18n.logOutputEncoding=UTF-8', 'log', '-n', str(COMMITS_SHOWN),
+                            '--format=%H%x1f%at%x1f%s%x1f%B%x1e'], timeout=15)
+    found = []
+    for record in out.split('\x1e') if code == 0 else []:
+        parts = record.strip('\r\n').split('\x1f', 3)
+        if len(parts) == 4 and parts[1].isdigit():
+            found.append({'hash': parts[0][:7], 'stamp': stamp_of(datetime.datetime.fromtimestamp(int(parts[1]))),
+                          'subject': parts[2], 'message': parts[3].strip()})
+    return found
 
 
 def clear_clips(folder=AUDIO_DIR):
@@ -1091,6 +1117,7 @@ class Dictation:
         self.state = 'off'
         self.control = ''
         self.process = None
+        self.pending = None
 
     def set(self, state):
         if state != self.state:
@@ -1130,8 +1157,21 @@ class Dictation:
         process.wait()
         self.end()
 
+    def restart(self, lang, mic=''):
+        """Ends the capture under way, its phrase written out first, and starts another with `mic` as soon as it
+        has ended, the state never showing off in between; as `start` when it is off."""
+        if self.state == 'off':
+            self.start(lang, mic)
+            return
+        self.pending = (lang, mic)
+        self.halt()
+
     def stop(self):
         """Ends the dictation: the phrase under way is written out first."""
+        self.pending = None
+        self.halt()
+
+    def halt(self):
         if self.control:
             try:
                 with open(self.control, 'w', encoding='utf-8') as file:
@@ -1146,10 +1186,16 @@ class Dictation:
             except OSError:
                 pass
         self.control, self.process = '', None
+        pending, self.pending = self.pending, None
+        if pending:
+            self.state = 'off'
+            self.start(*pending)
+            return
         self.set('off')
 
     def close(self):
         """As the host ends: the dictation with it, at once."""
+        self.pending = None
         kill(self.process)
 
 

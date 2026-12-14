@@ -1049,6 +1049,7 @@ class Dictation(unittest.TestCase):
         one.refresh = lambda: None
         one.closed = []
         one.close_menu = lambda: one.closed.append(1)
+        one.dictation = type('Dictation', (), {'state': 'off'})()
         return one
 
     def test_mic_button_shows_what_the_dictation_does(self):
@@ -1108,6 +1109,36 @@ class Dictation(unittest.TestCase):
         self.assertEqual(one.mic_rows(60)[0].parts[0][0], ' ● Predeterminado de Windows ')
 
 
+    def pick(self, state, current, picked):
+        """pick_mic(`picked`) with the dictation `state` and `current` the saved microphone: what it did."""
+        one = self.fake()
+        calls = []
+        one.dictation = type('Dictation', (), {'state': state,
+                                               'restart': lambda self, lang, mic: calls.append(('restart', lang, mic)),
+                                               'start': lambda self, lang, mic: calls.append(('start', lang, mic))})()
+        saved_mic = []
+        one.settings = type('Settings', (), {'mic': current, '__setattr__': lambda self, k, v: saved_mic.append(v)})()
+        saved = host.speedy.voice_now
+        host.speedy.voice_now = lambda: ('es', 'es-AR-TomasNeural')
+        try:
+            one.pick_mic(picked)
+        finally:
+            host.speedy.voice_now = saved
+        return calls, saved_mic, one.notes
+
+    def test_picking_another_microphone_while_on_restarts_the_capture_with_it(self):
+        for state in ('on', 'loading'):
+            calls, saved, notes = self.pick(state, 'Micrófono (JBL)', 'Micrófono (G432 Gaming Headset)')
+            self.assertEqual(calls, [('restart', 'es', 'Micrófono (G432 Gaming Headset)')])
+            self.assertEqual(saved, ['Micrófono (G432 Gaming Headset)'])
+            self.assertEqual(notes, ['dicto con G432 Gaming Headset'])
+
+    def test_picking_a_microphone_while_off_or_the_one_in_use_starts_nothing(self):
+        calls, saved, notes = self.pick('off', 'Micrófono (JBL)', 'Micrófono (G432 Gaming Headset)')
+        self.assertEqual((calls, saved, notes), ([], ['Micrófono (G432 Gaming Headset)'], ['dicto con G432 Gaming Headset']))
+        calls, saved, notes = self.pick('on', 'Micrófono (JBL)', 'Micrófono (JBL)')
+        self.assertEqual((calls, saved, notes), ([], ['Micrófono (JBL)'], ['dicto con JBL']))
+
     def test_words_still_guessed_shown_over_agys_last_row_then_given_back(self):
         one = self.fake()
         written = []
@@ -1120,6 +1151,84 @@ class Dictation(unittest.TestCase):
         self.assertIn('🎙️ hola que', written[-1])
         one.heard_now(1, None)
         self.assertIn('fila de agy', written[-1])
+
+
+class CommitHistory(unittest.TestCase):
+    """📎's row that reads the working folder's last commits."""
+    COMMITS = [{'hash': 'abc1234', 'stamp': '26-12-14_10-30-45', 'subject': 'Fix the wheel at the top',
+                'message': 'Fix the wheel at the top\n\nIt stops at the first row.'},
+               {'hash': 'def5678', 'stamp': '26-12-13_09-00-00', 'subject': 'Add the row', 'message': 'Add the row'}]
+
+    def setUp(self):
+        self.one = object.__new__(host.Host)
+        self.narrated, self.shown = [], []
+        self.one.say = lambda text: None
+        self.one.show_menu = lambda key=None: self.shown.append(1)
+        self.one.narrator = type('Voice', (), {
+            'state': 'idle', 'source': '', 'narrate': lambda me, *args: self.narrated.append(args),
+            'pause': lambda me: self.narrated.append('pause')})()
+        self.found = self.COMMITS
+        patches = (mock.patch.object(host.speedy, 'list_clips', lambda: []),
+                   mock.patch.object(host.speedy, 'commit_list', lambda folder: self.found))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def texts(self, rows):
+        return [''.join(part[0] for part in row.parts) for row in rows]
+
+    def test_the_history_has_a_row_for_commits_after_the_rows_that_read(self):
+        rows = self.one.clip_rows(96)
+        top = self.texts(rows)[:3]
+        self.assertEqual(top[0], ' ▶  leer portapapeles')
+        self.assertEqual(top[1], ' ✦  resumir portapapeles')
+        self.assertTrue(top[2].startswith(' ≡  leer los últimos commits'), top[2])
+        self.assertIn('muestra los commits de esta carpeta, del último al primero', top[2])
+        parts = rows[2].parts
+        self.assertEqual((parts[0][1], parts[0][3], parts[1][1]), (rows[0].parts[0][1], True, rows[0].parts[1][1]))
+
+    def open_commits(self):
+        self.one.clip_rows(80)[2].action()
+
+    def test_pressed_it_lists_the_commits_newest_first_with_a_way_back(self):
+        self.open_commits()
+        self.assertTrue(self.shown)
+        rows = self.one.clip_rows(80)
+        lines = self.texts(rows)
+        self.assertEqual(lines[0], ' ‹ volver al historial')
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(lines[1].startswith(' ▶ '))
+        self.assertIn('Fix the wheel at the top', lines[1])
+        self.assertTrue(lines[1].endswith('abc1234 26-12-14_10-30-45'), lines[1])
+        self.assertTrue(lines[2].endswith('def5678 26-12-13_09-00-00'), lines[2])
+        # The stamp sits in the column the audios' rows give it.
+        self.assertEqual(host.cells(lines[1]), host.cells(lines[2]))
+        rows[0].action()
+        self.assertIn('leer portapapeles', self.texts(self.one.clip_rows(80))[0])
+
+    def test_not_a_repository_and_no_commits_say_so(self):
+        for self.found, said in ((None, '  Esta carpeta no es un repositorio git.'), ([], '  Esta carpeta no tiene commits.')):
+            self.open_commits()
+            self.assertEqual(self.texts(self.one.clip_rows(80))[1], said)
+            self.one.clip_rows(80)[0].action()
+
+    def test_play_reads_the_whole_message_through_the_translating_mode_and_shows_its_state(self):
+        self.open_commits()
+        self.one.clip_rows(80)[1].action()
+        self.assertEqual(self.narrated,
+                         [('Fix the wheel at the top\n\nIt stops at the first row.', 'commit', 'commit:abc1234')])
+        self.one.narrator.state, self.one.narrator.source = 'playing', 'commit:abc1234'
+        rows = self.one.clip_rows(80)
+        self.assertEqual(rows[1].parts[0][0], ' ⏸︎ ')
+        self.assertEqual(rows[2].parts[0][0], ' ▶ ')
+        self.one.narrator.state = 'paused'
+        self.assertEqual(self.one.clip_rows(80)[1].parts[0][0], ' ⏵ ')
+
+    def test_the_audios_still_list_as_before(self):
+        with mock.patch.object(host.speedy, 'list_clips', lambda: ['C:/a/Hola-mundo-26-12-08_20-05-09.mp3']):
+            lines = self.texts(self.one.clip_rows(80))
+        self.assertTrue(lines[3].startswith(' ▶  Hola-mundo'))
+        self.assertTrue(lines[3].endswith('26-12-08_20-05-09'))
 
 
 class Places(unittest.TestCase):

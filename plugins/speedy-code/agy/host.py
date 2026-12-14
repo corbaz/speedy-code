@@ -2258,6 +2258,7 @@ class Host:
         elif key == 'texts':
             self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
         else:
+            self.commits_open = False
             self.menu = Menu('clip', '📎 Historial de Audios', CLIPS_COLOR, self.clip_rows)
         self.show_menu()
 
@@ -2396,7 +2397,11 @@ class Host:
         return rows
 
     def pick_mic(self, name):
+        """Saves the microphone picked; while dictating, the capture goes on with it at once, as the red 🎙 says."""
+        changed = name != self.settings.mic
         self.settings.mic = name
+        if changed and self.dictation.state != 'off':
+            self.dictation.restart(speedy.voice_now()[0], name)
         self.close_menu()
         self.say('dicto con %s' % (speedy.mic_name(name) if name else 'el micrófono predeterminado de Windows'))
 
@@ -3633,9 +3638,55 @@ class Host:
         speedy.clipboard_command('clear', 'texts')
         self.show_menu()
 
+    # What 📎 shows instead of the audios once ≡ leer los últimos commits is pressed: `commits`, the list read at
+    # that moment (None: the folder is no repository).
+    commits, commits_open = None, False
+
+    def commit_rows(self, width):
+        """📎 showing the working folder's commits: a way back, then one row per commit, newest first, each with
+        its ▶ (⏸︎ while it reads, ⏵ paused) and its subject, short hash and date as the audios' rows have theirs."""
+        state, source = self.narrator.state, self.narrator.source
+        busy_signs = {'thinking': '⏸︎', 'playing': '⏸︎', 'paused': '⏵'}
+        rows = [Row([(' ‹ volver al historial', CLIPS_COLOR, True)], self.close_commits)]
+        if self.commits is None:
+            rows.append(Row([('  Esta carpeta no es un repositorio git.', MUTED, False)]))
+        elif not self.commits:
+            rows.append(Row([('  Esta carpeta no tiene commits.', MUTED, False)]))
+        stamp_width = 18
+        for one in self.commits or []:
+            here = source == 'commit:' + one['hash']
+            busy = here and state in ('playing', 'thinking')
+            rows.append(Row([(' %s ' % ('⏸︎' if busy else '⏵' if here and state == 'paused' else '▶'),
+                              CLIPS_COLOR if busy else '#63e6be', True, True),
+                             (' %s %s %s' % (fit(one['subject'], max(10, width - 5 - stamp_width - 8)), one['hash'],
+                                             one['stamp']), '#e9ecef', False)],
+                            lambda one=one: self.commit_press(one)))
+        return rows
+
+    def open_commits(self):
+        """≡ leer los últimos commits: 📎 lists the commits of the folder the explorer shows."""
+        self.commits = speedy.commit_list(os.getcwd())
+        self.commits_open = True
+        self.show_menu()
+
+    def close_commits(self):
+        self.commits_open = False
+        self.show_menu()
+
+    def commit_press(self, one):
+        """▶ of a commit: reads its whole message, translated to the narrator's language when it is in another;
+        pressed while it reads, it pauses, goes on, or ends what is being made."""
+        narrator, source = self.narrator, 'commit:' + one['hash']
+        if narrator.source == source and narrator.state != 'idle':
+            self.toggle(narrator)
+        else:
+            narrator.narrate(one['message'], 'commit', source)
+
     def clip_rows(self, width):
         """📎: the rows that read what was copied, then the narrations kept, newest first; 🗑 forgets them. The
         row playing shows ⏸ in yellow, ⏵ when paused."""
+        if self.commits_open:
+            return self.commit_rows(width)
         state, source = self.narrator.state, self.narrator.source
         busy_signs = {'thinking': '⏸︎', 'playing': '⏸︎', 'paused': '⏵'}
         rows = []
@@ -3644,6 +3695,9 @@ class Host:
             rows.append(Row([(' %s ' % (busy_signs.get(state, idle) if here else idle),
                               CLIPS_COLOR if here and state in ('playing', 'thinking') else '#63e6be', True, True),
                              (' ' + name, CLIPS_COLOR, True)], lambda row=row: self.read_row(row)))
+        rows.append(Row([(' ≡ ', '#63e6be', True, True), (' leer los últimos commits', CLIPS_COLOR, True),
+                         ('  ' + text_line('muestra los commits de esta carpeta, del último al primero', max(10, width - 32)),
+                          MUTED, False)], self.open_commits))
         clips = speedy.list_clips()
         if not clips:
             rows.append(Row([(text_line('  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o el '

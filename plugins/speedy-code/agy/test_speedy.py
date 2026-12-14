@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,6 +36,17 @@ class Texts(unittest.TestCase):
         self.assertIsNone(speedy.narration_ask(long, 'es', 'Spanish', 'whole'))
         self.assertTrue(speedy.narration_ask('hola', 'es', 'Spanish', 'summary').startswith('Say what'))
 
+    def test_commit_message_is_translated_even_when_too_short_to_guess_its_language(self):
+        english = 'Fix the wheel at the top of the tree and the first row of it'
+        self.assertTrue(speedy.narration_ask(english, 'es', 'Spanish', 'commit').startswith('Translate this reply into Spanish'))
+        # A subject with too few common words to tell: still asked, the model leaves it as is when it is Spanish.
+        self.assertEqual(speedy.guess_language('Fix typo'), '')
+        self.assertTrue(speedy.narration_ask('Fix typo', 'es', 'Spanish', 'commit').startswith('Translate this reply into Spanish'))
+        # In the narrator's language it is read as it is, and the other modes read as before.
+        self.assertIsNone(speedy.narration_ask('el perro de la casa que es de los vecinos', 'es', 'Spanish', 'commit'))
+        self.assertIsNone(speedy.narration_ask('Fix typo', 'es', 'Spanish', 'whole'))
+        self.assertTrue(speedy.narration_ask('the dog of the house and it is with you', 'en', 'English', 'commit') is None)
+
     def test_whole_text_cut_at_a_sentence_end(self):
         text = 'Una frase. ' * 1000
         cut = speedy.cut_whole(text)
@@ -46,6 +58,31 @@ class Texts(unittest.TestCase):
         self.assertEqual(speedy.history_name('Hola: ¿qué "tal"?\nbien', now), 'Hola-¿qué-tal-bien-26-12-08_20-05-09.mp3')
         self.assertEqual(speedy.history_name('', now), 'audio-26-12-08_20-05-09.mp3')
         self.assertEqual(speedy.history_split('Hola-mundo-26-12-08_20-05-09.mp3'), ('Hola-mundo', '26-12-08_20-05-09'))
+
+    def test_commits_of_a_folder_newest_first_with_their_fields(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # A repository around the temp folder (a home that is one) must not count.
+            with unittest.mock.patch.dict(os.environ, {'GIT_CEILING_DIRECTORIES': os.path.dirname(folder)}):
+                self.assertIsNone(speedy.commit_list(folder))
+            git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
+            self.assertEqual(subprocess.run(git[:3] + ['init', '-q']).returncode, 0)
+            self.assertEqual(speedy.commit_list(folder), [])
+            for number in range(1, 23):
+                message = 'Fix número %d' % number
+                if number == 22:
+                    message += '\n\nThe body says more.'
+                env = dict(os.environ, GIT_AUTHOR_DATE='2026-12-%02dT10:30:45' % number,
+                           GIT_COMMITTER_DATE='2026-12-%02dT10:30:45' % number)
+                subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', message], env=env, check=True)
+            found = speedy.commit_list(folder)
+            self.assertEqual(len(found), 20)
+            self.assertEqual([one['subject'] for one in found][:2], ['Fix número 22', 'Fix número 21'])
+            self.assertEqual(found[-1]['subject'], 'Fix número 3')
+            newest = found[0]
+            head = subprocess.run(git + ['rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+            self.assertEqual(newest['hash'], head[:7])
+            self.assertEqual(newest['message'], 'Fix número 22\n\nThe body says more.')
+            self.assertEqual(newest['stamp'], '26-12-22_10-30-45')
 
     def test_clips_newest_first_and_cleared(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -345,6 +382,36 @@ print('done', flush=True)
         self.assertEqual(self.states[-1], 'off')
         self.assertFalse(os.path.exists(control))
         self.assertEqual(self.failed, [])
+
+    def test_picking_another_microphone_while_on_restarts_with_it_and_keeps_what_was_heard(self):
+        starts = []
+        real = self.dictation.start
+        self.dictation.start = lambda lang, mic='': (starts.append((lang, mic)), real(lang, mic))[1]
+        self.dictation.start('es', 'JBL')
+        self.wait(lambda: self.said)
+        self.dictation.restart('es', 'G432')
+        self.wait(lambda: len(starts) == 2 and self.dictation.state == 'on' and len(self.said) == 2)
+        self.assertEqual(starts, [('es', 'JBL'), ('es', 'G432')])
+        # The capture under way wrote out its phrase, and the dictation never showed off in between.
+        self.assertEqual(self.said[:2], [' hola mundo', ' fin'])
+        self.assertNotIn('off', self.states)
+        self.assertEqual(self.dictation.state, 'on')
+        self.dictation.stop()
+        self.wait(lambda: self.dictation.state == 'off')
+
+    def test_restart_while_off_just_starts_and_stop_cancels_a_restart(self):
+        starts = []
+        real = self.dictation.start
+        self.dictation.start = lambda lang, mic='': (starts.append((lang, mic)), real(lang, mic))[1]
+        self.dictation.restart('es', 'JBL')
+        self.assertEqual(starts, [('es', 'JBL')])
+        self.wait(lambda: self.dictation.state == 'on')
+        self.dictation.restart('es', 'G432')
+        self.dictation.stop()
+        self.wait(lambda: self.dictation.state == 'off')
+        time.sleep(0.2)
+        self.assertEqual(starts, [('es', 'JBL')])
+        self.assertEqual(self.dictation.state, 'off')
 
     def test_microphone_named_by_its_device(self):
         self.assertEqual(speedy.mic_name('Auriculares con micrófono (2- JBL Tune 520BT)'), 'JBL Tune 520BT')
