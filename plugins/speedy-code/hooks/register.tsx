@@ -1004,6 +1004,54 @@ async function openNewIn ($: EngineInterface, folder: string) {
   await openMenu($, 'new')
 }
 
+/** The conversations whose folder the mod keeps, and the folder each was last moved to; the newest last. */
+export type FolderRecord = { id: string; folder: string }
+/** The most conversations whose folder is kept. */
+const FOLDERS_KEPT = 200
+
+/** `records` with `id` recorded in `folder`, as the newest; only the newest 200 stay. */
+export function withFolder (records: readonly FolderRecord[], id: string, folder: string): FolderRecord[] {
+  return [...records.filter(one => one.id !== id), { id, folder }].slice(-FOLDERS_KEPT)
+}
+
+/** What the store holds under `sessionFolders`: the records that are well made. */
+async function folderRecords ($: EngineInterface): Promise<FolderRecord[]> {
+  const stored = await $.store.get('sessionFolders').catch(() => undefined)
+  return Array.isArray(stored) ? stored.filter((one): one is FolderRecord => typeof one?.id === 'string' && typeof one?.folder === 'string') : []
+}
+
+/**
+ * Keeps the folder the session works in now for the conversation it is, so that `claude --resume` from another
+ * folder finds it where it was moved (see resumeFolder). Under the id the session has now: a /clear gives a new one.
+ */
+async function recordFolder ($: EngineInterface) {
+  const id = await $.session.id().catch(() => '')
+  const folder = await $.session.root().catch(() => '')
+  if (!id || !folder) return
+  await $.store.set('sessionFolders', withFolder(await folderRecords($), id, folder)).catch(() => undefined)
+}
+
+/** The conversation whose resume was looked at already: a start the mod sees again moves nothing twice. */
+let resumeSeen = ''
+
+/**
+ * At the start of a session that was moved before: Claude Code opens a resumed conversation in the folder it
+ * was launched from, so it moves back to the folder recorded for it, as Seguir esta does, and says so. Nothing
+ * for a conversation with no record, one already there, or a folder that is gone.
+ */
+async function resumeFolder ($: EngineInterface) {
+  const id = await $.session.id().catch(() => '')
+  if (!id || id === resumeSeen) return
+  resumeSeen = id
+  const recorded = (await folderRecords($)).find(one => one.id === id)?.folder
+  const here = await $.session.root().catch(() => '')
+  if (!recorded || !here) return
+  const caseless = (await osNow($)) === 'windows'
+  if (pathKey(recorded, caseless) === pathKey(here, caseless)) return
+  if (!(await $.fs.stat(recorded).then(found => found.kind === 'dir', () => false))) return
+  if (await moveTo($, recorded)) $.ui.toast(`speedy-code: esta conversación sigue en ${recorded}`)
+}
+
 /**
  * As the person typing /cd: the session moves to `folder`, its conversation with it. Whether it is there
  * now: /cd can refuse (a folder gone, a rule), and says why itself.
@@ -1013,7 +1061,10 @@ async function moveTo ($: EngineInterface, folder: string) {
   await $.command.run({ command: 'cd', args: target }).catch(() => undefined)
   const caseless = (await osNow($)) === 'windows'
   const now = await $.session.root().catch(() => '')
-  if (now && pathKey(now, caseless) === pathKey(target, caseless)) return true
+  if (now && pathKey(now, caseless) === pathKey(target, caseless)) {
+    await recordFolder($)
+    return true
+  }
   $.ui.toast(`speedy-code: no pude pasar a ${target}; escribí /cd ${target}`)
   return false
 }
@@ -1051,6 +1102,8 @@ async function startConversation ($: EngineInterface, name: string) {
     return
   }
   if (title) await $.command.run({ command: 'rename', args: title }).catch(() => { $.ui.toast(`speedy-code: no pude nombrarla; escribí /rename ${title}`) })
+  // The new conversation has its own id: its folder is kept under it.
+  await recordFolder($)
 }
 
 /** The voice menu's title: `Voz: Natasha (Inglés - Australia)`, the voice narrating now. */
@@ -1448,9 +1501,10 @@ async function clearClips ($: EngineInterface) {
 
 /**
  * Plays one narration kept, ending the narration under way. It is driven as the footer's play button
- * drives a narration: the same speech state, and its control file, so ⏸ pauses it and ⏵ goes on.
+ * drives a narration: the same speech state, and its control file, so ⏸ pauses it and ⏵ goes on. `mark` is what
+ * `clipNow` holds meanwhile: the row that shows it playing (the clip's own, unless another row started it).
  */
-async function playClip ($: EngineInterface, clip: HistoryClip) {
+async function playClip ($: EngineInterface, clip: HistoryClip, mark = clip.path) {
   await stop($)
   const controller = new AbortController()
   historyPlay = controller
@@ -1458,7 +1512,7 @@ async function playClip ($: EngineInterface, clip: HistoryClip) {
   controlFile = control
   await $.fs.write(control, 'play')
   await update($, speech, () => 'playing')
-  await update($, clipNow, () => clip.path)
+  await update($, clipNow, () => mark)
   const player = $.process.spawn({
     argv: (await osNow($)) === 'windows'
       ? ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/play.ps1`]
@@ -1582,6 +1636,7 @@ async function readCommit ($: EngineInterface, index: number) {
   const commit = (await read($, commitView)).list[index]
   if (!commit) return
   const source = `${COMMIT_SOURCE}${commit.hash}`
+  const mine = ++commitRun
   if ((await read($, clipNow)) === source && (await read($, speech)) !== 'idle') {
     await stop($)
     return
@@ -1591,8 +1646,27 @@ async function readCommit ($: EngineInterface, index: number) {
   await update($, clipNow, () => source)
   await update($, speech, () => 'thinking')
   lastAnswer = commit.message
-  void narrate($, commit.message, source, true, 'commit')
+  // Read before, in this language: its audio is in the history, and plays from there. `narrate` only remembers
+  // the last narration, so another one in between would have it made and kept again.
+  const lang = (await read($, picks)).active ?? DEFAULT_LANG
+  const key = `${commit.hash}:${lang}`
+  const kept = commitAudio.get(key)
+  if (kept && await $.fs.stat(kept).then(found => found.kind === 'file', () => false)) {
+    if (await playInViewer($, kept, source)) return
+    void playClip($, { path: kept, name: kept.split('/').pop() ?? '' }, source)
+    return
+  }
+  void narrate($, commit.message, source, true, 'commit').then(() => {
+    // Read to its end, not ended by another press: the file it was kept in is this commit's audio.
+    if (mine === commitRun && lastNarration.answer === commit.message && lastNarration.file) commitAudio.set(key, lastNarration.file)
+  })
 }
+
+/** The commit pressed last: one ended or followed by another press is not remembered as read. */
+let commitRun = 0
+
+/** The audio kept for each commit read, by its hash and the narrator's language: a commit read twice is kept once. */
+const commitAudio = new Map<string, string>()
 
 /** The 📎 menu's keys that read, each a row's sign or its name, and the row they read from. */
 const READ_KEYS: Readonly<Record<string, ReadRow>> = {
@@ -3393,6 +3467,8 @@ async function followPlace ($: EngineInterface) {
   const isMoved = root && rootSeen && pathKey(root, caseless) !== pathKey(rootSeen, caseless)
   if (root) rootSeen = root
   if (isMoved && isInteractive) void showExplorer($, root).catch(() => undefined)
+  // A move the mod did not make (a /cd typed by hand) is kept as well.
+  if (isMoved) await recordFolder($)
   const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) || ''
   const folder = folderLabel(cwd, home, await osNow($))
   const asked = cwd ? await $.process.run(['git', '-C', cwd.replace(/\\/g, '/'), 'branch', '--show-current']).catch(() => undefined) : undefined
@@ -6850,7 +6926,8 @@ export const register: Register = on => {
     void followFocus($)
     $.clock.every(FOCUS_FOLLOW_MS, () => followFocus($))
     // The explorer is open from the start, on the session's folder.
-    if (e.isInteractive) void showExplorer($).catch(() => undefined)
+    // A conversation moved before and resumed from another folder goes back to its folder first.
+    if (e.isInteractive) void resumeFolder($).catch(() => undefined).then(() => showExplorer($)).catch(() => undefined)
     return next(e)
   })
 
@@ -6862,6 +6939,8 @@ export const register: Register = on => {
       // A command run with no arguments has none to hand on: next() takes it with empty ones.
       const result = await next({ ...e, args: e.args ?? '' })
       await followSession($).catch(() => undefined)
+      // A /cd, typed or by the + menu: the conversation's folder is kept for the next time it is resumed.
+      if (command === 'cd') await recordFolder($)
       await reshowExplorer($)
       return result
     })

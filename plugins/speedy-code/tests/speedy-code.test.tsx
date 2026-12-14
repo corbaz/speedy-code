@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { withFolder, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -1468,6 +1468,64 @@ test('▶ on a commit reads its whole message through the translating path, an E
   await ui.unmount()
 })
 
+test('▶ pressed again on a commit that was read is not kept again: its audio plays from the history', { timeoutMs: 60000 }, async ($, on) => {
+  on('fs.stat', (_, e) => {
+    if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1).log, { reply: 'cambio 1. El cuerpo dice más.' })
+  SPEAKER.makes = true
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    for (let press = 0; press < 3; press += 1) {
+      await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+      await w.clock.advance(800)
+    }
+    // One audio made and kept, one translation asked; each press after it plays that file in the popup.
+    const made = w.spoken.filter(env => env.NARRATOR_TEXT !== undefined)
+    expect(made.length).toBe(1)
+    expect(w.prompts.length).toBe(1)
+    const shown = w.spoken.filter(env => env.SPEEDY_FILE !== undefined).map(env => env.SPEEDY_FILE)
+    expect(shown).toEqual([made[0]?.NARRATOR_SAVE_AS, made[0]?.NARRATOR_SAVE_AS, made[0]?.NARRATOR_SAVE_AS])
+  } finally {
+    SPEAKER.makes = false
+    COMMITS.mode = ''
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('▶ on a commit read before is not kept again even after another narration came between: its audio plays from the history', { timeoutMs: 60000 }, async ($, on) => {
+  on('fs.stat', (_, e) => {
+    if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1).log, { reply: 'cambio 1. El cuerpo dice más.' })
+  SPEAKER.makes = true
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(800)
+    // An answer narrated meanwhile takes the place of the last narration the mod remembers.
+    await answer($, 'Listo, ya funciona la voz de Elena en el pie de la pantalla.')
+    await w.clock.advance(800)
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(800)
+    const mine = w.spoken.filter(env => env.NARRATOR_TEXT === 'cambio 1. El cuerpo dice más.')
+    expect(mine.length).toBe(1)
+    expect(w.prompts.length).toBe(1)
+    const shown = w.spoken.filter(env => env.SPEEDY_FILE === mine[0]?.NARRATOR_SAVE_AS)
+    expect(shown.length).toBe(2)
+  } finally {
+    SPEAKER.makes = false
+    COMMITS.mode = ''
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
 test('a commit already in the narrator’s language is read as it is, with no model call; its text takes the press as its ▶ does', { timeoutMs: 60000 }, async ($, on) => {
   const message = 'arreglar la rueda del explorador cuando está cerca de la raíz del árbol'
   const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1, [message]).log)
@@ -1487,6 +1545,117 @@ test('narrationAsk for a commit asks for a translation unless it is known to be 
   expect(narrationAsk('arreglar la rueda del explorador cuando está cerca de la raíz del árbol', 'es', 'Spanish', 'commit')).toBeUndefined()
   expect(narrationAsk('fix login', 'es', 'Spanish', 'whole')).toBeUndefined()
   expect(narrationAsk('fix login', 'es', 'Spanish')).toBeUndefined()
+})
+
+/** The session the folder tests drive: its id and folder as the engine holds them, /cd moving the folder and /clear giving a new id. */
+function movingSession (on: On, init: { id: string; root: string; here?: string }, dirs: string[]) {
+  const state = { id: init.id, root: init.root, isBlocked: false }
+  const commands: Array<[string, string]> = []
+  on('session.id', () => ({ value: state.id }))
+  on('session.root', () => ({ value: state.root }))
+  on('session.cwd', () => ({ value: state.root }))
+  on('command.run', (_, e) => {
+    commands.push([e.command, e.args ?? ''])
+    if (e.command === 'cd' && !state.isBlocked) state.root = e.args ?? state.root
+    if (e.command === 'clear') state.id = 'nueva'
+    return { text: '' }
+  })
+  on('fs.stat', (_, e) => {
+    if (!dirs.includes(asWritten(e.path))) throw new Error('ENOENT')
+    return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } }
+  })
+  return { state, commands }
+}
+
+const BEFORE = 'C:\\Users\\test\\proyectos'
+const MOVED = 'C:\\Users\\test\\facturas'
+
+test('withFolder: a conversation recorded again is the newest, and only the newest 200 stay', () => {
+  expect(withFolder([{ id: 'a', folder: 'x' }, { id: 'b', folder: 'y' }], 'a', 'z')).toEqual([{ id: 'b', folder: 'y' }, { id: 'a', folder: 'z' }])
+  const many = Array.from({ length: 205 }, (_, n) => ({ id: `s${n}`, folder: 'f' }))
+  const kept = withFolder(many, 'nuevo', 'g')
+  expect(kept.length).toBe(200)
+  expect(kept.at(-1)).toEqual({ id: 'nuevo', folder: 'g' })
+  expect(kept[0]?.id).toBe('s6')
+})
+
+test('a session whose conversation has a recorded folder, started in another, moves there by /cd and says so', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  const { commands, state } = movingSession(on, { id: 's1', root: BEFORE }, ['C:/Users/test/facturas'])
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, sessionFolders: [{ id: 'otra', folder: BEFORE }, { id: 's1', folder: MOVED }] })
+  await w.clock.advance(100)
+  expect(commands).toEqual([['cd', MOVED]])
+  expect(state.root).toBe(MOVED)
+  expect(TOASTS).toContain(`speedy-code: esta conversación sigue en ${MOVED}`)
+  // Not twice: later ticks find it there.
+  await w.clock.advance(12000)
+  expect(commands).toEqual([['cd', MOVED]])
+  await ui.unmount()
+})
+
+test('a session with no record, one already in its recorded folder, or whose recorded folder is gone, starts where it is', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  const { commands } = movingSession(on, { id: 's1', root: BEFORE }, [])
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, sessionFolders: [{ id: 's1', folder: MOVED }] })
+  await w.clock.advance(100)
+  // The recorded folder does not exist any more: nothing moves, nothing is said.
+  expect(commands).toEqual([])
+  expect(TOASTS.some(text => text.includes('esta conversación sigue en'))).toBe(false)
+  await ui.unmount()
+})
+
+test('no record for the conversation, or its recorded folder is the one it starts in: nothing moves', { timeoutMs: 30000 }, async ($, on) => {
+  const { commands } = movingSession(on, { id: 's1', root: MOVED }, ['C:/Users/test/facturas', 'C:/Users/test/proyectos'])
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, sessionFolders: [{ id: 's1', folder: MOVED.toLowerCase() }, { id: 'otra', folder: BEFORE }] })
+  await w.clock.advance(100)
+  expect(commands).toEqual([])
+  await ui.unmount()
+})
+
+test('a /cd typed by hand is recorded under the session’s id', { timeoutMs: 30000 }, async ($, on) => {
+  const { commands } = movingSession(on, { id: 's1', root: BEFORE }, [])
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await w.clock.advance(100)
+  expect(w.kept.sessionFolders).toBeUndefined()
+  await $.command.run(typed('cd', MOVED))
+  await w.clock.advance(6000)
+  expect(commands).toEqual([['cd', MOVED]])
+  expect(w.kept.sessionFolders).toEqual([{ id: 's1', folder: MOVED }])
+  await ui.unmount()
+})
+
+test('Seguir esta and Nuevo Chat record the folder under the id the session has after the move', { timeoutMs: 30000 }, async ($, on) => {
+  const { commands, state } = movingSession(on, { id: 's1', root: BEFORE }, ['C:/Users/test/facturas', 'C:/Users/test/proyectos'])
+  const panes: string[] = []
+  on('ui.open', (_, e) => { if (!panes.includes(e.id)) panes.push(e.id); return { value: { isPlaced: true } } })
+  on('ui.panes', () => ({ value: panes.map(id => ({ id, title: id, isShown: true, isFocused: false, isPlaced: true })) }))
+  on('fs.list', (_, e) => {
+    const TREE: Record<string, Array<{ name: string, kind: 'file' | 'dir' }>> = {
+      'c:/': [{ name: 'Users', kind: 'dir' }], 'c:/users': [{ name: 'test', kind: 'dir' }],
+      'c:/users/test': [{ name: 'facturas', kind: 'dir' }, { name: 'proyectos', kind: 'dir' }], 'c:/users/test/proyectos': [], 'c:/users/test/facturas': []
+    }
+    const entries = TREE[asWritten(e.path ?? '').toLowerCase()]
+    if (!entries) throw new Error('EPERM')
+    return { value: entries.map(entry => ({ size: 0, mtimeMs: 0, isLink: false, ...entry })) }
+  })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await w.clock.advance(100)
+  const pane = await $.ui.mount({ ...PANE, requestId: 'speedy-code-explorer', props: { ...PANE.props, title: 'Explorador', bodyColumns: 60, scroll: { offset: 0, bodyRows: 20 } }, surface: 'terminal' })
+  const ask = async () => { state.root = BEFORE; await menuAct(pane, 'work', 'C:/Users/test/facturas'); return $.ui.mount(BAND) }
+  const kept = await ask()
+  await kept.press({ key: 'new:keep' })
+  await kept.unmount()
+  expect(commands).toEqual([['cd', MOVED]])
+  expect(w.kept.sessionFolders).toEqual([{ id: 's1', folder: MOVED }])
+  // Nuevo Chat: /clear gives it another id, and that one is recorded.
+  commands.length = 0
+  const fresh = await ask()
+  await fresh.press({ key: 'new:start' })
+  await fresh.unmount()
+  expect(commands.map(([command]) => command)).toEqual(['cd', 'clear', 'rename'])
+  expect(w.kept.sessionFolders).toEqual([{ id: 's1', folder: MOVED }, { id: 'nueva', folder: MOVED }])
+  await pane.unmount()
+  await ui.unmount()
 })
 
 test('the prompt buttons copy the draft, paste the clipboard and clear it all', { timeoutMs: 30000 }, async ($, on) => {
