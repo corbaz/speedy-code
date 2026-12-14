@@ -66,6 +66,16 @@ closes it, as its ✕ does.
 - A short text whose language cannot be told (a phrase of few words) is read as it is too, never sent to be translated.
 - Every narration is kept in the history from the moment it starts, whole even when it is stopped halfway;
   the same text read again is kept once.
+- A session resumed from another folder goes back to its own: the mod keeps the folder of each session 📍 moved
+  (or a `/cd` typed by hand moved), and `claude --resume <id>` typed in another folder's terminal is moved back
+  there at the start, with the toast **esta conversación sigue en \<folder\>**.
+- 📎 has **≡ leer los últimos commits** after the rows that read: it shows the working folder's last 20
+  commits instead of the audios, newest first, each with ▶, its subject, its short hash and its date;
+  **‹ volver al historial** goes back. ▶ (or a press on the row) reads the whole message, subject then body, in
+  the narrator's language: a commit written in another is translated first, a short subject included, and the
+  reading is kept in the history.
+- A microphone picked in 🎙's menu while the dictation is on is used at once: the capture ends, writing what
+  it heard, and starts again with the picked device.
 - 📎 has three rows that read. **leer selección** reads whole the text selected with the mouse when 📎 was
   pressed, else the clipboard's; **leer portapapeles** reads whole what was last copied, by any means, as the
   clipboard holds it when pressed; **✦ resumir selección** tells what was selected (else the clipboard) in two

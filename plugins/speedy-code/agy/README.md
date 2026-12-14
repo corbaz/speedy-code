@@ -86,6 +86,24 @@ and the explorer drawn over it. And agy's deletes and inserts of characters (`CS
 of the window's row, which holds the explorer too: they reach the window fenced (`fenced`), so the panel's
 names never slide into agy's columns.
 
+## A conversation's folder
+
+agy works in the folder it is started in. The host keeps each conversation's folder (`conversations.json` in its
+state folder, the newest 200): the one it started in, or the one 📍 moved it to. `agy --conversation <id>` (also
+`--conversation=<id>`, `-r`, `--resume`) opens the conversation in that folder whichever folder the terminal is
+in, and the notice line says **esta conversación sigue en \<folder\>**; a recorded folder that is gone is
+ignored. 📍 in the explorer, once the folder is picked, asks **Nuevo Chat** (a new conversation there) or
+**Seguir esta** (this conversation goes on there, and the folder is recorded); with no conversation yet, a new
+one starts without asking.
+
+## The audio history's commits, and the microphone
+
+📎 has **≡ leer los últimos commits** after the rows that read: the folder's last 20 commits, newest first,
+each with ▶ to read its whole message in the narrator's language (translated first when written in another);
+**‹ volver al historial** goes back. A microphone picked in 🎙's menu while the dictation is on is used at
+once: the capture ends, writing what it heard, and starts again with the picked device (blue while the engine
+loads again, then red).
+
 ## Foco (right of the mode)
 
 The same **Foco** as Claude Code's bar, on agy's transcript verbosity: `Foco: on ▾` (green) is `low`, only the
