@@ -2660,10 +2660,9 @@ let isListenRestarting = false
 let restartRun = 0
 
 /**
- * The microphone button: listens, and appends each phrase said to the prompt as it is written. `isRestart`: it
- * goes on from a dictation that ended to change microphone, so the button stays red instead of turning blue.
+ * The microphone button: listens, and appends each phrase said to the prompt as it is written.
  */
-async function listen ($: EngineInterface, isRestart = false) {
+async function listen ($: EngineInterface) {
   // The voice would be heard by a microphone near the speakers: it pauses.
   if ((await read($, speech)) === 'playing') await control($, 'pause')
   const lang = (await read($, picks)).active ?? DEFAULT_LANG
@@ -2671,7 +2670,7 @@ async function listen ($: EngineInterface, isRestart = false) {
   listenFile = file
   isListenStopping = false
   await $.fs.write(file, 'listen')
-  if (!isRestart) await update($, listening, () => 'loading')
+  await update($, listening, () => 'loading')
   let pending = ''
   try {
     const listener = $.process.spawn({
@@ -2745,11 +2744,13 @@ async function stopListening ($: EngineInterface) {
 /**
  * Ends the dictation under way, what it already heard still written out, and starts it again at once: the device
  * is read once, as a dictation starts, so a microphone picked meanwhile is only taken by a new one. The button
- * stays red. Nothing starts if the dictation was ended by hand meanwhile.
+ * shows loading (blue) until the new capture is ready, then red. Nothing starts if the dictation was ended by hand meanwhile.
  */
 async function restartListening ($: EngineInterface) {
   const run = ++restartRun
   isListenRestarting = true
+  // Not hearing until the new capture is ready: blue, as any start shows while the engine loads; never off.
+  await update($, listening, () => 'loading')
   await $.fs.write(listenFile, 'stop')
   await listenRun
   isListenRestarting = false
@@ -2758,7 +2759,7 @@ async function restartListening ($: EngineInterface) {
     await update($, heard, () => [])
     return
   }
-  listenRun = listen($, true)
+  listenRun = listen($)
 }
 
 /**

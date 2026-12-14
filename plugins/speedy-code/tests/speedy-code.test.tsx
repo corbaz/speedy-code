@@ -1287,7 +1287,7 @@ async function pickMicOf ($: Engine, w: { clock: { advance: (ms: number) => Prom
   await menu.unmount()
 }
 
-test('a microphone picked while the dictation is on ends the capture and starts it again with that device, still red', { timeoutMs: 30000 }, async ($, on) => {
+test('a microphone picked while the dictation is on ends the capture and starts it again with that device: blue while it loads, then red', { timeoutMs: 30000 }, async ($, on) => {
   const mic = { on: true, endsOnStop: true }
   on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('prompt.fill', () => ({ isFilled: true }))
@@ -1301,9 +1301,9 @@ test('a microphone picked while the dictation is on ends the capture and starts 
   expect(w.listened[0]?.at(-1)).toBe(JBL)
   TOASTS.length = 0
   await pickMicOf($, w, ui, G432)
-  // The message stays as it was, and the microphone is red the whole time.
+  // The message stays as it was, and the microphone is loading (blue) from the pick, never off, until the new capture is ready.
   expect(TOASTS).toEqual(['speedy-code: dicto con G432 Gaming Headset'])
-  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#748ffc')
   await w.clock.advance(500)
   expect(w.listened.length).toBe(2)
   expect(w.listened[1]?.at(-1)).toBe(G432)
