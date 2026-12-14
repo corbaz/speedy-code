@@ -1633,6 +1633,7 @@ class Host:
         """agy as 🔄 (or a mode, or 📍) starts it again: on the conversation it named as it ended, or else the one
         its log named; a new one after 📍's Nuevo Chat."""
         fresh, self.fresh = self.fresh, False
+        self.moved_from = None
         conversation = None if fresh else self.conversation or self.log.state.get('conversation')
         return self.agy_argv(conversation, fresh)
 
@@ -1663,8 +1664,10 @@ class Host:
             known = self.known = set()
         if not conversation or conversation in known or not CONVERSATION_ID.fullmatch(conversation):
             return
-        known.add(conversation)
-        speedy.record_folder(state_dir(), conversation, os.getcwd(), overwrite=False)
+        # Named on the exit line of 📍's move, it worked in the folder before it; recorded, it is not asked again.
+        folder = getattr(self, 'moved_from', None) or os.getcwd()
+        if speedy.record_folder(state_dir(), conversation, folder, overwrite=False):
+            known.add(conversation)
 
     def mode_now(self):
         if getattr(self, 'yolo', False):
@@ -2657,11 +2660,12 @@ class Host:
             self.menu = Menu('workspace', '📍 Trabajar en', '#51cf66', self.workspace_rows)
             self.show_menu()
             return
+        self.moved_from = os.getcwd()
         os.chdir(folder)
         self.signed = None
         self.fresh = not keep
-        if keep:
-            speedy.record_folder(state_dir(), conversation, os.getcwd())
+        if keep and speedy.record_folder(state_dir(), conversation, os.getcwd()):
+            self.known = getattr(self, 'known', set()) | {conversation}
         if self.explorer is not None:
             self.explorer.close()
             self.explorer = self.new_explorer(folder)

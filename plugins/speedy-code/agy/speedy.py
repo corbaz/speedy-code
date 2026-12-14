@@ -482,11 +482,12 @@ def conversation_in(argv):
 def without_conversation(argv):
     """`argv` with the flags that name a conversation, and the id after each, taken out."""
     out, skip = [], False
-    for arg in argv:
+    for index, arg in enumerate(argv):
         if skip:
             skip = False
         elif arg in CONVERSATION_FLAGS:
-            skip = True
+            # Its id goes with it; what follows a flag that names none stays.
+            skip = index + 1 < len(argv) and bool(CONVERSATION_ID.fullmatch(argv[index + 1]))
         elif not any(arg.startswith(flag + '=') for flag in CONVERSATION_FLAGS if flag != '-r'):
             out.append(arg)
     return out
@@ -510,20 +511,28 @@ def recorded_folder(state, conversation):
 
 def record_folder(state, conversation, folder, overwrite=True):
     """Records that `conversation` works in `folder`, the newest FOLDERS_KEPT kept; an id already recorded stays
-    as it is with `overwrite` off. Whether it could be written."""
+    as it is with `overwrite` off. False when it could not be written; True when it is recorded."""
     found = read_folders(state)
-    if not conversation or (conversation in found and not overwrite):
+    if not conversation:
         return False
+    if conversation in found and not overwrite:
+        return True
     found.pop(conversation, None)
     found[conversation] = folder
     while len(found) > FOLDERS_KEPT:
         found.pop(next(iter(found)))
     path = os.path.join(state, FOLDERS_FILE)
+    # A name of this process's own: two hosts writing at once never share a file.
+    temporary = '%s.%d.tmp' % (path, os.getpid())
     try:
-        with open(path + '.tmp', 'w', encoding='utf-8') as file:
+        with open(temporary, 'w', encoding='utf-8') as file:
             json.dump(found, file, ensure_ascii=False)
-        os.replace(path + '.tmp', path)
+        os.replace(temporary, path)
     except OSError:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
         return False
     return True
 
@@ -535,11 +544,11 @@ def commit_list(folder):
     """The last COMMITS_SHOWN commits of the git repository `folder` is in, newest first, as dicts of `hash` (7),
     `stamp` (as the audios' rows stamp theirs), `subject` and the whole `message`; None when it is not a
     repository, [] when it has no commits."""
-    code, _ = run_status(['git', '-C', folder, 'rev-parse', '--is-inside-work-tree'], timeout=10)
+    code, _ = run_status(['git', '-C', folder, 'rev-parse', '--is-inside-work-tree'], timeout=3)
     if code != 0:
         return None
     code, out = run_status(['git', '-C', folder, '-c', 'i18n.logOutputEncoding=UTF-8', 'log', '-n', str(COMMITS_SHOWN),
-                            '--format=%H%x1f%at%x1f%s%x1f%B%x1e'], timeout=15)
+                            '--format=%H%x1f%ct%x1f%s%x1f%B%x1e'], timeout=3)
     found = []
     for record in out.split('\x1e') if code == 0 else []:
         parts = record.strip('\r\n').split('\x1f', 3)
@@ -1189,6 +1198,8 @@ class Dictation:
         self.control = ''
         self.process = None
         self.pending = None
+        # Stop was asked and the capture is still writing its last phrases: nothing may start it again.
+        self.stopping = False
 
     def set(self, state):
         if state != self.state:
@@ -1234,12 +1245,15 @@ class Dictation:
         if self.state == 'off':
             self.start(lang, mic)
             return
+        if self.stopping:
+            return
         self.pending = (lang, mic)
         self.halt()
 
     def stop(self):
         """Ends the dictation: the phrase under way is written out first."""
         self.pending = None
+        self.stopping = self.state != 'off'
         self.halt()
 
     def halt(self):
@@ -1257,7 +1271,7 @@ class Dictation:
             except OSError:
                 pass
         self.control, self.process = '', None
-        pending, self.pending = self.pending, None
+        pending, self.pending, self.stopping = self.pending, None, False
         if pending:
             self.state = 'off'
             self.start(*pending)

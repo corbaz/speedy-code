@@ -1133,6 +1133,19 @@ class Dictation(unittest.TestCase):
             self.assertEqual(saved, ['Micrófono (G432 Gaming Headset)'])
             self.assertEqual(notes, ['dicto con G432 Gaming Headset'])
 
+    def test_a_microphone_picked_after_the_dictation_was_turned_off_only_saves_the_device(self):
+        one = self.fake()
+        started = []
+        real = host.speedy.Dictation(lambda: None, lambda *a: None, lambda *a: None, lambda *a: None)
+        real.state, real.control = 'on', ''
+        real.start = lambda lang, mic='': started.append((lang, mic))
+        one.dictation = real
+        saved = []
+        one.settings = type('Settings', (), {'mic': 'A', '__setattr__': lambda self, k, v: saved.append(v)})()
+        real.stop()
+        one.pick_mic('B')
+        self.assertEqual((saved, started, real.pending), (['B'], [], None))
+
     def test_picking_a_microphone_while_off_or_the_one_in_use_starts_nothing(self):
         calls, saved, notes = self.pick('off', 'Micrófono (JBL)', 'Micrófono (G432 Gaming Headset)')
         self.assertEqual((calls, saved, notes), ([], ['Micrófono (G432 Gaming Headset)'], ['dicto con G432 Gaming Headset']))
@@ -1331,6 +1344,30 @@ class ConversationFolder(unittest.TestCase):
         self.assertIsNone(self.one.menu)
         self.assertTrue(self.same(os.getcwd(), self.there))
         self.assertEqual((self.one.fresh, self.one.restart, self.one.commands), (True, True, [('reload', '/exit')]))
+
+    def test_first_named_on_the_exit_line_of_a_pin_move_it_is_recorded_where_it_worked(self):
+        self.one.change_workspace(self.there)
+        # No conversation was known, so a new one started there: the exit line names the old one, still in `here`.
+        self.assertTrue(self.same(os.getcwd(), self.there))
+        self.one.know(self.ID)
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.here))
+        # After the restart the conversation agy names next is in the new folder.
+        self.one.restart_argv()
+        self.one.know(self.OTHER)
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.OTHER], self.there))
+
+    def test_going_on_with_it_records_the_new_folder_and_a_failed_write_is_tried_again(self):
+        self.one.conversation = self.ID
+        self.one.change_workspace(self.there, True)
+        self.one.know(self.ID)
+        self.assertTrue(self.same(host.speedy.read_folders(self.state)[self.ID], self.there))
+        tries = []
+        with mock.patch.object(host.speedy, 'record_folder', lambda *args, **kw: tries.append(args) or False):
+            self.one.know(self.OTHER)
+            self.one.know(self.OTHER)
+        self.assertEqual(len(tries), 2)
+        self.one.know(self.OTHER)
+        self.assertIn(self.OTHER, host.speedy.read_folders(self.state))
 
     def test_the_restart_never_names_the_conversation_twice(self):
         self.one.argv = ['--conversation', self.ID, '-c']

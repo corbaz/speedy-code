@@ -84,6 +84,20 @@ class Texts(unittest.TestCase):
             self.assertEqual(newest['message'], 'Fix número 22\n\nThe body says more.')
             self.assertEqual(newest['stamp'], '26-12-22_10-30-45')
 
+    def test_commits_are_stamped_with_the_committer_date_and_git_gets_little_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
+            subprocess.run(git[:3] + ['init', '-q'], check=True)
+            env = dict(os.environ, GIT_AUTHOR_DATE='2026-01-02T03:04:05', GIT_COMMITTER_DATE='2026-12-20T10:30:45')
+            subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'one'], env=env, check=True)
+            self.assertEqual(speedy.commit_list(folder)[0]['stamp'], '26-12-20_10-30-45')
+            seen = []
+            real = speedy.run_status
+            with unittest.mock.patch.object(speedy, 'run_status',
+                                            lambda argv, env=None, timeout=None: (seen.append(timeout), real(argv, env, timeout))[1]):
+                speedy.commit_list(folder)
+            self.assertEqual(seen, [3, 3])
+
     def test_clips_newest_first_and_cleared(self):
         with tempfile.TemporaryDirectory() as folder:
             for name in ('b-26-12-08_10-00-00.mp3', 'a-26-12-09_10-00-00.mp3', 'a-26-12-09_10-00-00.txt'):
@@ -114,6 +128,23 @@ class ConversationFolders(unittest.TestCase):
         self.assertIsNone(speedy.conversation_in(['--mode', 'plan']))
         self.assertIsNone(speedy.conversation_in(['--conversation', 'not-an-id']))
         self.assertIsNone(speedy.conversation_in(['--conversation']))
+
+    def test_a_flag_not_followed_by_an_id_keeps_what_follows_it(self):
+        self.assertEqual(speedy.without_conversation(['--resume', '--mode', 'plan']), ['--mode', 'plan'])
+        self.assertEqual(speedy.without_conversation(['-r']), [])
+
+    def test_two_hosts_writing_at_once_never_share_a_temporary_file(self):
+        with tempfile.TemporaryDirectory() as state:
+            speedy.record_folder(state, self.ID, state)
+            self.assertEqual([name for name in os.listdir(state) if name.endswith('.tmp')], [])
+            seen = []
+            real = os.replace
+            with unittest.mock.patch.object(speedy.os, 'replace', lambda a, b: (seen.append(a), real(a, b))[1]):
+                speedy.record_folder(state, 'other', state)
+            self.assertIn(str(os.getpid()), os.path.basename(seen[0]))
+            self.assertNotEqual(os.path.basename(seen[0]), speedy.FOLDERS_FILE + '.tmp')
+            # Already recorded and not to be overwritten: nothing to write, and nothing failed.
+            self.assertTrue(speedy.record_folder(state, 'other', 'C:/x', overwrite=False))
 
     def test_the_command_line_without_its_conversation(self):
         self.assertEqual(speedy.without_conversation(['-c', '--conversation', self.ID, '--x', '--resume=' + self.ID,
@@ -443,6 +474,22 @@ print('done', flush=True)
         self.assertEqual(self.dictation.state, 'on')
         self.dictation.stop()
         self.wait(lambda: self.dictation.state == 'off')
+
+    def test_a_restart_asked_after_stop_starts_nothing(self):
+        starts = []
+        real = self.dictation.start
+        self.dictation.start = lambda lang, mic='': (starts.append((lang, mic)), real(lang, mic))[1]
+        self.dictation.start('es', 'JBL')
+        self.wait(lambda: self.dictation.state == 'on')
+        self.dictation.stop()
+        self.dictation.restart('es', 'G432')
+        self.wait(lambda: self.dictation.state == 'off')
+        time.sleep(0.2)
+        self.assertEqual((starts, self.dictation.state), ([('es', 'JBL')], 'off'))
+        # Off again for good: a later start and restart work as ever.
+        self.dictation.restart('es', 'G432')
+        self.assertEqual(starts[-1], ('es', 'G432'))
+        self.wait(lambda: self.dictation.state == 'on')
 
     def test_restart_while_off_just_starts_and_stop_cancels_a_restart(self):
         starts = []
