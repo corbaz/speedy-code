@@ -124,14 +124,14 @@ def script(name, sta=False, mac=None):
     raise ValueError('no macOS twin for %s' % name)
 
 
-def spawn(argv, env=None, stdin=False):
+def spawn(argv, env=None, stdin=False, errors=False):
     full = dict(os.environ)
     full.update(env or {})
     full.setdefault('PYTHONIOENCODING', 'utf-8')
     # A popup's children end with it where a process group is ended (kill); Windows ends them by their tree.
     where = {'start_new_session': True} if os.name != 'nt' else {'creationflags': NO_WINDOW}
     return subprocess.Popen(argv, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env=full, **where)
+                            stderr=subprocess.STDOUT if errors else subprocess.DEVNULL, env=full, **where)
 
 
 def lines_of(process):
@@ -157,10 +157,10 @@ def run(argv, env=None, data=None, timeout=None):
     return out.decode('utf-8', 'replace')
 
 
-def run_status(argv, env=None, timeout=None):
+def run_status(argv, env=None, timeout=None, errors=False):
     """A script's exit code and its whole output; (-1, '') when it could not run or took longer than `timeout`."""
     try:
-        process = spawn(argv, env)
+        process = spawn(argv, env, errors=errors)
     except OSError:
         return -1, ''
     try:
@@ -555,9 +555,9 @@ def commit_list(folder):
     code, out = run_status(['git', '-C', folder, '-c', 'i18n.logOutputEncoding=UTF-8', 'log', '-n', str(COMMITS_SHOWN),
                             '--format=%H%x1f%ct%x1f%s%x1f%B%x1e'], timeout=3)
     if code != 0:
-        # No commits yet makes `log` fail too: told by HEAD, which then names nothing.
-        head, _ = run_status(['git', '-C', folder, 'rev-parse', '--verify', '-q', 'HEAD'], timeout=3)
-        return [] if head == 1 else COMMITS_UNREADABLE
+        # An empty repository makes `log` fail too, and says so; any other failure is not "no commits".
+        code, said = run_status(['git', '-C', folder, 'log', '-n', '1'], env={'LC_ALL': 'C'}, timeout=3, errors=True)
+        return [] if code != -1 and 'does not have any commits' in said else COMMITS_UNREADABLE
     found = []
     for record in out.split('\x1e'):
         parts = record.strip('\r\n').split('\x1f', 3)

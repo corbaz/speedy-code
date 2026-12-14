@@ -91,12 +91,25 @@ class Texts(unittest.TestCase):
             subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'one'], check=True)
             real = speedy.run_status
             for broken in ('log', 'rev-parse'):
-                def fake(argv, env=None, timeout=None, broken=broken):
-                    return (1, '') if broken in argv else real(argv, env, timeout)
+                def fake(argv, env=None, timeout=None, broken=broken, **kw):
+                    return (1, '') if broken in argv else real(argv, env, timeout, **kw)
                 with unittest.mock.patch.object(speedy, 'run_status', fake):
                     self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
             # A timeout or a missing git is run_status's -1.
             with unittest.mock.patch.object(speedy, 'run_status', lambda *a, **k: (-1, '')):
+                self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
+
+    def test_a_repository_whose_branch_cannot_be_read_is_unreadable_not_empty(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = ['git', '-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@t']
+            subprocess.run(git[:3] + ['init', '-q'], check=True)
+            self.assertEqual(speedy.commit_list(folder), [])
+            subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'one'], check=True)
+            branch = subprocess.run(git + ['symbolic-ref', 'HEAD'], capture_output=True, text=True).stdout.strip()
+            # The ref points at an object that does not exist, then holds garbage.
+            for content in ('1' * 40 + '\n', 'garbage\n'):
+                with open(os.path.join(folder, '.git', *branch.split('/')), 'w') as file:
+                    file.write(content)
                 self.assertIs(speedy.commit_list(folder), speedy.COMMITS_UNREADABLE)
 
     def test_commits_are_stamped_with_the_committer_date_and_git_gets_little_time(self):
