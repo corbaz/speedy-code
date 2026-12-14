@@ -2749,17 +2749,30 @@ async function stopListening ($: EngineInterface) {
 async function restartListening ($: EngineInterface) {
   const run = ++restartRun
   isListenRestarting = true
-  // Not hearing until the new capture is ready: blue, as any start shows while the engine loads; never off.
-  await update($, listening, () => 'loading')
-  await $.fs.write(listenFile, 'stop')
-  await listenRun
-  isListenRestarting = false
-  if (run !== restartRun) {
-    await update($, listening, () => 'off')
-    await update($, heard, () => [])
-    return
+  let isStarted = false
+  try {
+    // Not hearing until the new capture is ready: blue, as any start shows while the engine loads; never off.
+    await update($, listening, () => 'loading')
+    // The capture may have ended by itself: then there is nothing to stop.
+    if (listenFile) {
+      await $.fs.write(listenFile, 'stop')
+      await listenRun
+    }
+    if (run === restartRun) {
+      listenRun = listen($)
+      isStarted = true
+    }
+  } catch {
+    // A stop that could not be written, or a run that failed: the button below tells what is left.
+  } finally {
+    // Always back, or a later pick could never restart and the capture's end would leave the button as it is.
+    isListenRestarting = false
+    if (!isStarted) {
+      // Ended by hand meanwhile, or nothing was capturing: off. A capture that could not be ended still is.
+      await update($, listening, () => (listenFile ? 'on' : 'off'))
+      if (!listenFile) await update($, heard, () => [])
+    }
   }
-  listenRun = listen($)
 }
 
 /**

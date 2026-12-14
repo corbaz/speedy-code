@@ -20,6 +20,8 @@ const TOASTS: string[] = []
  * What `git` says for the commits menu, as it does in a folder that is a repository with commits (`list`, `log`
  * holding what `git log` prints), one with none (`empty`), or no repository (`none`); `asked` is each folder it was asked in.
  */
+/** Whether the next writes of `stop` to a capture's control file fail. */
+const STOP_WRITE = { fails: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none', log: '', asked: [] as string[] }
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
@@ -214,7 +216,10 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('fs.exists', () => ({ value: installed }))
   const written: Array<{ path: string; text: string }> = []
   const files: string[] = []
+  // A commits mock left on by a test that failed does not answer the tests after it.
+  COMMITS.mode = ''
   on('fs.write', (_, e) => {
+    if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
     if (e.path.endsWith('levels.json')) files.push(e.text)
     else written.push({ path: asWritten(e.path), text: e.text })
     WRITTEN.push([asWritten(e.path), e.text])
@@ -1322,6 +1327,37 @@ test('a microphone picked while the dictation is on ends the capture and starts 
   await ui.unmount()
 })
 
+test('a restart whose stop cannot be written leaves the microphone as it was, red and capturing, and a later pick restarts normally', { timeoutMs: 30000 }, async ($, on) => {
+  const mic = { on: true, endsOnStop: true }
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('prompt.fill', () => ({ isFilled: true }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.close', () => ({ value: undefined }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, mic: JBL }, '', mic)
+  await w.clock.advance(200)
+  await ui.post({ isClicked: true }, { in: 'speedy:mic' })
+  await w.clock.advance(200)
+  STOP_WRITE.fails = true
+  try {
+    await pickMicOf($, w, ui, G432)
+    await w.clock.advance(500)
+  } finally {
+    STOP_WRITE.fails = false
+  }
+  // The capture under way was never ended: it is still there, and the button says so, not blue forever.
+  expect(w.listened.length).toBe(1)
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  await pickMicOf($, w, ui, JBL)
+  await w.clock.advance(500)
+  expect(w.listened.length).toBe(2)
+  expect(w.listened[1]?.at(-1)).toBe(JBL)
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#ff6b6b')
+  await ui.post({ isClicked: true }, { in: 'speedy:mic' })
+  await w.clock.advance(500)
+  expect((await ui.find({ type: 'Text', in: 'speedy:mic' }))?.props.color).toBe('#adb5bd')
+  await ui.unmount()
+})
+
 test('a microphone picked while the dictation is off is only kept: nothing starts', { timeoutMs: 30000 }, async ($, on) => {
   const mic = { on: false, endsOnStop: true }
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -1376,14 +1412,14 @@ const hasKey = (band: { find: (query: { type: string; in: string }) => Promise<u
 
 /** A footer session whose folder is `/work/app`, git answering as `mode` says, and its 📎 menu open. */
 async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean } } = {}) {
-  COMMITS.mode = mode
-  COMMITS.log = log
-  COMMITS.asked = []
   on('session.cwd', () => ({ value: '/work/app' }))
   on('session.root', () => ({ value: '/work/app' }))
   on('ui.selection', () => ({ value: undefined }))
   const { labels, reply, talks } = extra
   const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, ...(labels === false ? { labels: false } : {}) }, '', undefined, undefined, 'windows', talks, reply)
+  COMMITS.mode = mode
+  COMMITS.log = log
+  COMMITS.asked = []
   await ui.post({ isClicked: true }, { in: 'speedy:clip' })
   await w.clock.advance(200)
   return { w, ui, band: await $.ui.mount(BAND) }
