@@ -1746,6 +1746,72 @@ test('a step from the popup reads the commit after or before in the list, round 
   await ui.unmount()
 })
 
+test('the arrow of a commit popup wraps by the list as it is now: reloaded longer while it plays, › from its last row gives the first', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band } = await steppingSession($, on, [])
+  try {
+    // The list ends with `change 1`; it is read from its last row.
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:1' })
+    await w.clock.advance(500)
+    // The list is read again, longer, with `change 1` still last.
+    COMMITS.log = commitLog(3).log
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits-back' })
+    await w.clock.advance(200)
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    VIEWER.next.push('step 1')
+    await w.clock.advance(1500)
+    expect(titlesOf(w.spoken).map(title => title.split('  ')[1])).toEqual(['change 1', 'change 3'])
+  } finally {
+    endStepping()
+  }
+  await w.clock.advance(300)
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('an arrow whose commit is no longer in the list closes the popup and clears the mark and the speech state', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band } = await steppingSession($, on, [])
+  const idle = (await ui.find({ type: 'Text', in: 'speedy:play' }))?.text
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(500)
+    expect((await ui.find({ type: 'Text', in: 'speedy:play' }))?.text).not.toBe(idle)
+    // The list is read again without the commit playing.
+    COMMITS.log = commitLog(1).log
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits-back' })
+    await w.clock.advance(200)
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+    await w.clock.advance(500)
+    VIEWER.next.push('step 1')
+    await w.clock.advance(1500)
+    expect(VIEWER.open).toBe(0)
+    expect(w.spoken.filter(env => env.SPEEDY_FILE !== undefined).length).toBe(1)
+    expect((await ui.find({ type: 'Text', in: 'speedy:play' }))?.text).toBe(idle)
+  } finally {
+    endStepping()
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('⚙ → Barra de Estado → Commits: its tip shows only where the layout is not narrow and the text fits in one line', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await ui.post({ isClicked: true }, { in: 'speedy:settings' })
+  await w.clock.advance(200)
+  const band = await $.ui.mount(BAND)
+  await band.press({ key: 'settings:bar' })
+  await band.unmount()
+  const tip = /idioma en que se leen los commits/
+  const wide = await $.ui.mount(BAND)
+  expect(Boolean(await wide.find({ type: 'Text', text: tip }))).toBe(true)
+  await wide.unmount()
+  const narrow = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns: 40 } })
+  expect(Boolean(await narrow.find({ type: 'Text', text: /Commits / }))).toBe(true)
+  expect(await narrow.find({ type: 'Text', text: tip })).toBeUndefined()
+  await narrow.unmount()
+  await ui.unmount()
+})
+
 test('a waiting popup the person closes before the next one is up cancels that reading: nothing opens, nothing sounds, the mark clears', { timeoutMs: 60000 }, async ($, on) => {
   const { w, ui, band } = await steppingSession($, on, [])
   try {

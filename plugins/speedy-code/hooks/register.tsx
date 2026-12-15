@@ -1716,10 +1716,20 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
     onStep: (step, popup) => {
       waiting = popup
       popupPlay = undefined
+      // The popup goes and the mark with it, as when a reading in its place cannot be made.
+      const end = async () => {
+        popup.abort()
+        await stop($).catch(() => undefined)
+      }
       void read($, commitView)
-        .then(view => view.list.findIndex(one => one.hash === commit.hash))
-        .then(here => (here < 0 ? popup.abort() : readCommit($, (here + step + list.length) % list.length, popup)))
-        .catch(() => popup.abort())
+        .then(view => {
+          const here = view.list.findIndex(one => one.hash === commit.hash)
+          return here < 0 ? end() : readCommit($, (here + step + view.list.length) % view.list.length, popup)
+        })
+        .catch(error => {
+          $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+          return end()
+        })
     },
     onUp: () => { reading.isUp = true },
     // Closed by the person while it waited for the next one: that reading is cancelled (see below).
@@ -1731,7 +1741,7 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
     if (reading.isUp || reading.isCancelled) return
     reading.isCancelled = true
     commitRun += 1
-    void stop($)
+    stop($).catch(error => $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }))
   }
   replacing?.signal.addEventListener('abort', cancel, { once: true })
   if (replacing?.signal.aborted) cancel()
@@ -2319,6 +2329,8 @@ function clipboardScript ($: EngineInterface) {
 
 /** What 🖼️'s settings row says when the Nerd glyphs show as squares. */
 const NERD_HINT = '(¿cuadrados? falta una Nerd Font)'
+/** The Commits setting's tip in ⚙. */
+const COMMITS_TIP = 'idioma en que se leen los commits'
 
 /** Whether a look at the clipboard for an open menu is under way: a slow osascript never has a second start. */
 let isFollowing = false
@@ -6488,7 +6500,8 @@ async function settingsMenu ($: EngineInterface, e: Drawn, width = 90, height = 
         <Button key="bar:commits:next" plain onPress={() => { void stepCommitLang($, 1) }}>
           <Text bold color="black" backgroundColor="#63e6be">{' › '}</Text>
         </Button>,
-        <Text key="bar:commits:tip" dimColor>{'idioma en que se leen los commits'}</Text>
+        // Only where it fits in one line, as Iconos' hint.
+        narrow || actionsRoom < cells(COMMITS_TIP) + 1 ? null : <Text key="bar:commits:tip" dimColor>{COMMITS_TIP}</Text>
       ])}
       {setting('labels', ' ⓘ  Ver labels ', LABEL_FILL, isLabeled ? '● al pasar el mouse' : '○ ocultas', isLabeled, (
         <Button key="bar:labels" plain onPress={() => { void switchLabels($) }}>
