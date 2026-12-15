@@ -20,6 +20,8 @@ const TOASTS: string[] = []
  * What `git` says for the commits menu, as it does in a folder that is a repository with commits (`list`, `log`
  * holding what `git log` prints), one with none (`empty`), or no repository (`none`); `asked` is each folder it was asked in.
  */
+/** What the model answers, when a test changes it midway; undefined: the one its world was given. */
+const MODEL = { reply: undefined as string | undefined }
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
@@ -421,7 +423,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('turn.complete', (_, e) => ({ text: e.reason === 'answer' ? e.answer : '' }))
   on('model.complete', (_, e) => {
     prompts.push(String(e.prompt))
-    return { value: { isAnswered: true, text: reply, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+    return { value: { isAnswered: true, text: MODEL.reply ?? reply, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
   })
   const listened: string[][] = []
   const pressed: string[] = []
@@ -513,10 +515,14 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
           yield { stream: 'stdout' as const, text: later }
         }
         // A popup left open says what a test hands it, a line at a time, until the test closes it.
+        // A popup of an opener's list (SPEEDY_STEPS) says one step and takes no more arrows, as the real one does.
+        let isStepped = false
         while (VIEWER.stays) {
           await clock.sleep(100)
           // What a test hands is for the popup that sounds a narration: one that shows a file says its dots alone.
-          yield { stream: 'stdout' as const, text: `${(e.env?.SPEEDY_CONTROL ? VIEWER.next.shift() : undefined) ?? '.'}\r\n` }
+          const handed = e.env?.SPEEDY_CONTROL && !isStepped ? VIEWER.next.shift() : undefined
+          if (handed?.startsWith('step ')) isStepped = true
+          yield { stream: 'stdout' as const, text: `${handed ?? '.'}\r\n` }
         }
       } finally {
         VIEWER.open -= 1
@@ -1418,12 +1424,12 @@ function commitLog (count: number, subjects: string[] = []) {
 const hasKey = (band: { find: (query: { type: string; in: string }) => Promise<unknown> }, key: string) => band.find({ type: 'Text', in: key }).then(() => true, () => false)
 
 /** A footer session whose folder is `/work/app`, git answering as `mode` says, and its 📎 menu open. */
-async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none' | 'failed' | 'missing', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean } } = {}) {
+async function commitsSession ($: Engine, on: On, mode: 'list' | 'empty' | 'none' | 'failed' | 'missing', log = '', extra: { labels?: boolean; reply?: string; talks?: { on: boolean }; store?: Record<string, unknown> } = {}) {
   on('session.cwd', () => ({ value: '/work/app' }))
   on('session.root', () => ({ value: '/work/app' }))
   on('ui.selection', () => ({ value: undefined }))
   const { labels, reply, talks } = extra
-  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, ...(labels === false ? { labels: false } : {}) }, '', undefined, undefined, 'windows', talks, reply)
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, ...extra.store, ...(labels === false ? { labels: false } : {}) }, '', undefined, undefined, 'windows', talks, reply)
   COMMITS.mode = mode
   COMMITS.log = log
   COMMITS.asked = []
@@ -1520,7 +1526,7 @@ test('▶ on a commit reads its whole message through the translating path, an E
   await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
   await w.clock.advance(500)
   expect(w.prompts.length).toBe(1)
-  expect(w.prompts[0]).toContain('Translate this reply into Spanish')
+  expect(w.prompts[0]).toContain('into Spanish')
   expect(w.prompts[0]).toContain('change 1')
   expect(w.prompts[0]).toContain('The body says more.')
   expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual(['cambio 1. El cuerpo dice más.'])
@@ -1592,6 +1598,157 @@ test('▶ on a commit read before is not kept again even after another narration
   await ui.unmount()
 })
 
+test('the text asked of the model for a commit is the translation alone, with the message set apart as the text to translate', () => {
+  const ask = narrationAsk('docs: the last review follow-ups', 'es', 'Spanish', 'commit') ?? ''
+  expect(ask).toContain('<message>\ndocs: the last review follow-ups\n</message>')
+  expect(ask).toContain('Answer with the translation alone')
+  expect(ask).toContain('no remark')
+  expect(ask).toMatch(/never say (which|what) language/)
+  expect(ask).toMatch(/never quote the original/)
+  expect(ask).not.toContain('Translate this reply')
+})
+
+test('⚙ → Barra de Estado → Commits: Narrador by default, ‹ and › go round the narrator’s languages, and the choice is kept', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await ui.post({ isClicked: true }, { in: 'speedy:settings' })
+  await w.clock.advance(200)
+  const band = await $.ui.mount(BAND)
+  await band.press({ key: 'settings:bar' })
+  await band.unmount()
+  const setup = await $.ui.mount(BAND)
+  expect((await setup.find({ type: 'Text', text: /◈  Iconos / }))?.text).toBeDefined()
+  expect(Boolean(await setup.find({ type: 'Text', text: /Commits / }))).toBe(true)
+  expect(Boolean(await setup.find({ type: 'Text', text: '○ Narrador' }))).toBe(true)
+  const state = async () => (await setup.find({ type: 'Text', text: /^[●○] (Narrador|Español|Inglés|Francés|Urdu)$/ }))?.text
+  await setup.press({ key: 'bar:commits:next' })
+  expect(await state()).toBe('● Español')
+  await setup.press({ key: 'bar:commits:next' })
+  expect(await state()).toBe('● Inglés')
+  expect(w.kept.commitLang).toBe('en')
+  // Back past the first value: round to the last language, then to Narrador again.
+  await setup.press({ key: 'bar:commits:prev' })
+  await setup.press({ key: 'bar:commits:prev' })
+  expect(await state()).toBe('○ Narrador')
+  expect(w.kept.commitLang).toBe('')
+  await setup.press({ key: 'bar:commits:prev' })
+  expect(await state()).toBe('● Urdu')
+  expect(w.kept.commitLang).toBe('ur')
+  await setup.press({ key: 'bar:commits:next' })
+  expect(await state()).toBe('○ Narrador')
+  await setup.unmount()
+  await ui.unmount()
+})
+
+test('▶ on a commit reads it in the language set for commits, with the voice the narrator would use for it, and keeps the audio under that language', { timeoutMs: 60000 }, async ($, on) => {
+  on('fs.stat', (_, e) => {
+    if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  // The setting is kept: a session that starts with it reads in it, the narrator's own language being Spanish.
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1).log, { reply: 'change 1. The body says more, in English.', store: { commitLang: 'en', picks: { es: 'es-AR-ElenaNeural', en: 'en-US-AriaNeural', active: 'es' } } })
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await w.clock.advance(500)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+  await w.clock.advance(800)
+  expect(w.prompts.length).toBe(1)
+  expect(w.prompts[0]).toContain('into English')
+  expect(w.spoken[0]?.NARRATOR_VOICE).toBe('en-US-AriaNeural')
+  // Pressed again: the audio kept for this commit in English plays, nothing is asked or made again.
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+  await w.clock.advance(800)
+  expect(w.prompts.length).toBe(1)
+  expect(w.spoken.filter(env => env.NARRATOR_TEXT !== undefined).length).toBe(1)
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a commit already in the language set for commits is read as it is, with no model call', { timeoutMs: 60000 }, async ($, on) => {
+  const message = 'fix the wheel when it stays near the top of the tree and the first row of it'
+  const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1, [message]).log, { store: { commitLang: 'en', picks: { es: 'es-AR-ElenaNeural', active: 'es' } } })
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await w.clock.advance(500)
+  await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+  await w.clock.settle()
+  expect(w.prompts).toEqual([])
+  expect(w.spoken.map(env => env.NARRATOR_TEXT)).toEqual([message])
+  // No voice was picked for English: it is read with that language's own, never with the Spanish one.
+  expect(w.spoken[0]?.NARRATOR_VOICE).toBe('en-US-AriaNeural')
+  COMMITS.mode = ''
+  await band.unmount()
+  await ui.unmount()
+})
+
+/** Two commits listed (`change 2`, then `change 1`), the narrator making audio to play in the popup, a `step` queue for the popups. */
+async function steppingSession ($: Engine, on: On, steps: string[]) {
+  on('fs.stat', (_, e) => {
+    if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  const made = commitLog(2)
+  const session = await commitsSession($, on, 'list', made.log, { reply: 'cambio.' })
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  VIEWER.next.push(...steps)
+  await session.band.post({ isClicked: true }, { in: 'speedy:clip-commits' })
+  await session.w.clock.advance(500)
+  return { ...session, hashes: made.hashes.map(hash => hash.slice(0, 7)) }
+}
+const titlesOf = (spoken: Array<Record<string, string>>) => spoken.filter(env => env.SPEEDY_TITLE !== undefined).map(env => fromBase64Utf8(env.SPEEDY_TITLE ?? ''))
+const endStepping = () => { SPEAKER.makes = false; VIEWER.stays = false; VIEWER.next.length = 0; MODEL.reply = undefined; COMMITS.mode = '' }
+
+test('▶ on a commit opens the popup with its title (hash, two spaces, subject) and the opener’s list for the arrows', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band, hashes } = await steppingSession($, on, [])
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(800)
+    const popup = w.spoken.find(env => env.SPEEDY_FILE !== undefined)
+    expect(fromBase64Utf8(popup?.SPEEDY_TITLE ?? '')).toBe(`${hashes[0]}  change 2`)
+    expect(popup?.SPEEDY_STEPS).toBe('1')
+    expect(popup?.SPEEDY_SIBLINGS).toBeUndefined()
+  } finally {
+    endStepping()
+  }
+  await w.clock.advance(300)
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a step from the popup reads the commit after or before in the list, round past the ends, in a popup that takes the waiting one’s place, and the marked row follows', { timeoutMs: 60000 }, async ($, on) => {
+  // From the first, › goes to the second; from the second, › goes round to the first; then ‹ goes round to the second.
+  const { w, ui, band, hashes } = await steppingSession($, on, ['step 1', 'step 1', 'step -1'])
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(1500)
+    expect(titlesOf(w.spoken)).toEqual([`${hashes[0]}  change 2`, `${hashes[1]}  change 1`, `${hashes[0]}  change 2`, `${hashes[1]}  change 1`])
+    // Each took its predecessor's place: one popup stands, and its commit's row is the one marked.
+    expect(VIEWER.open).toBe(1)
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:1' }))?.text).toBe(' ⏸︎ ')
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.text).toBe(' ▶ ')
+  } finally {
+    endStepping()
+  }
+  await w.clock.advance(300)
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a step whose reading cannot be made closes the waiting popup', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band } = await steppingSession($, on, ['step 1'])
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    // The model gives nothing for the next one: nothing to read.
+    MODEL.reply = ''
+    await w.clock.advance(1500)
+    expect(titlesOf(w.spoken).length).toBe(1)
+    expect(VIEWER.open).toBe(0)
+  } finally {
+    endStepping()
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
 test('a commit already in the narrator’s language is read as it is, with no model call; its text takes the press as its ▶ does', { timeoutMs: 60000 }, async ($, on) => {
   const message = 'arreglar la rueda del explorador cuando está cerca de la raíz del árbol'
   const { w, ui, band } = await commitsSession($, on, 'list', commitLog(1, [message]).log)
@@ -1607,7 +1764,7 @@ test('a commit already in the narrator’s language is read as it is, with no mo
 })
 
 test('narrationAsk for a commit asks for a translation unless it is known to be in the narrator’s language; the other modes read as before', () => {
-  expect(narrationAsk('fix login', 'es', 'Spanish', 'commit')).toContain('Translate this reply into Spanish')
+  expect(narrationAsk('fix login', 'es', 'Spanish', 'commit')).toContain('into Spanish')
   expect(narrationAsk('arreglar la rueda del explorador cuando está cerca de la raíz del árbol', 'es', 'Spanish', 'commit')).toBeUndefined()
   expect(narrationAsk('fix login', 'es', 'Spanish', 'whole')).toBeUndefined()
   expect(narrationAsk('fix login', 'es', 'Spanish')).toBeUndefined()
@@ -3266,7 +3423,8 @@ test('the status line levels: the steppers move them by 5, keep yellow under red
   const bar = await $.ui.mount(BAND)
   // The steppers read − and +.
   expect((await bar.findAll({ type: 'Text', text: ' − ' })).length).toBeGreaterThanOrEqual(4)
-  expect((await bar.findAll({ type: 'Text', text: /^ [‹›] $/ })).length).toBe(0)
+  // Not the old ‹ ›: the only ones in the tab are the Commits setting's own two.
+  expect((await bar.findAll({ type: 'Text', text: /^ [‹›] $/ })).length).toBe(2)
   await bar.press({ key: 'lvl-up:contextRed' })
   expect(w.kept.barLevels).toEqual({ contextYellow: 60, contextRed: 85, limitYellow: 75, limitRed: 90 })
   expect(w.files.some(text => text.includes('"contextRed": 85'))).toBe(true)
@@ -4567,6 +4725,9 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // A file of this machine has the popup's arrows to the others of its kind in its folder (SPEEDY_SIBLINGS):
   // the one an arrow shows, said as `viewing` and its path, is then the one marked yellow.
   expect(w.spoken.at(-1)?.SPEEDY_SIBLINGS).toBe('1')
+  // A folder's own arrows: no title, no opener's list.
+  expect(w.spoken.at(-1)?.SPEEDY_TITLE).toBeUndefined()
+  expect(w.spoken.at(-1)?.SPEEDY_STEPS).toBeUndefined()
   // With no filter, the arrows go to all the folder holds: no names are given.
   expect(w.spoken.at(-1)?.SPEEDY_AMONG).toBeUndefined()
   VIEWER.later = `viewing ${btoa('C:\\setup.exe')}\r\n`
