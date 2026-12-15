@@ -1234,9 +1234,10 @@ const READ_ROWS: readonly string[] = ['selection', 'clipboard', 'summary']
 /**
  * A commit read in the player popup: the language it is read in, the title the popup shows, and what a step
  * from the popup (`step 1`, `step -1`) does. `replacing` is the waiting popup of the commit before, which this
- * reading's popup takes the place of; `isOpened` says whether a popup was opened for it.
+ * reading's popup takes the place of; `isOpened` says whether a popup was opened for it, `isUp` whether it said it
+ * is up, and `isCancelled` that the waiting popup was closed before: nothing is opened for it then.
  */
-type CommitReading = { lang: string; title: string; onStep: (step: number, popup: AbortController) => void; replacing?: AbortController; isOpened: boolean }
+type CommitReading = { lang: string; title: string; onStep: (step: number, popup: AbortController) => void; onUp: () => void; onEnd: () => void; replacing?: AbortController; isOpened: boolean; isUp: boolean; isCancelled: boolean }
 
 /** What `clipNow` holds, before the commit's hash, while a commit of the 📎 menu's list is read: its row shows ⏸ and ⏵. */
 const COMMIT_SOURCE = 'commit:'
@@ -1568,6 +1569,8 @@ async function macHasPopup ($: EngineInterface) {
  */
 async function playInViewer ($: EngineInterface, path: string, source = '', reading?: CommitReading) {
   if (!path) return false
+  // The waiting popup was closed: nothing opens, and nothing else is read in its place.
+  if (reading?.isCancelled) return true
   if ((await osNow($)) !== 'windows' && !(await macHasPopup($))) return false
   if (!(await $.fs.stat(path).then(found => found.kind === 'file', () => false))) return false
   await stop($)
@@ -1576,10 +1579,11 @@ async function playInViewer ($: EngineInterface, path: string, source = '', read
   const control = await homeFile($, `${CONTROL_DIR}/popup-${crypto.randomUUID()}.txt`)
   controlFile = control
   await $.fs.write(control, 'play')
+  if (reading?.isCancelled) return true
   await update($, speech, () => 'playing')
   await update($, clipNow, () => source)
   if (reading) reading.isOpened = true
-  void runViewer($, 'view_file.ps1', path, control, undefined, '', undefined, undefined, reading?.replacing, undefined, undefined, reading && { title: reading.title, onStep: reading.onStep })
+  void runViewer($, 'view_file.ps1', path, control, undefined, '', undefined, undefined, reading?.replacing, undefined, undefined, reading && { title: reading.title, onStep: reading.onStep, onUp: reading.onUp, onEnd: reading.onEnd })
   return true
 }
 
@@ -1663,10 +1667,25 @@ async function showCommits ($: EngineInterface) {
  * when it is in another. Its ⏸, pressed while it is made or sounds, ends it, as a row that reads does.
  */
 async function readCommit ($: EngineInterface, index: number, replacing?: AbortController) {
+  try {
+    await readCommitNow($, index, replacing)
+  } catch (error) {
+    // Nothing more can be made: the popup that waits for this reading goes, and the mark with it.
+    $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+    if (replacing) {
+      replacing.abort()
+      await stop($).catch(() => undefined)
+    }
+  }
+}
+
+async function readCommitNow ($: EngineInterface, index: number, replacing?: AbortController) {
   const list = (await read($, commitView)).list
   const commit = list[index]
-  if (!commit) {
+  if (!commit || replacing?.signal.aborted) {
     replacing?.abort()
+    // Closed while the list was read: nothing is made, and the mark of the commit it waited on clears.
+    if (replacing) await stop($)
     return
   }
   const source = `${COMMIT_SOURCE}${commit.hash}`
@@ -1681,22 +1700,42 @@ async function readCommit ($: EngineInterface, index: number, replacing?: AbortC
   await update($, clipNow, () => source)
   await update($, speech, () => 'thinking')
   lastAnswer = commit.message
-  // The language the commit is read in: the one set in ⚙, or the narrator's own at this moment.
+  // The language the commits are read in: the one set in ⚙, or the narrator's own at this moment.
   const set = await read($, commitLang)
   const lang = set || ((await read($, picks)).active ?? DEFAULT_LANG)
+  let waiting: AbortController | undefined
   const reading: CommitReading = {
     lang,
     title: `${commit.hash}  ${commit.subject}`,
     replacing,
     isOpened: false,
+    isUp: false,
+    isCancelled: false,
     // The popup of this reading waits, paused, while the one after or before is made: the mod's own state
     // follows the new one, and this popup stays until that one is up.
     onStep: (step, popup) => {
+      waiting = popup
       popupPlay = undefined
-      const at = (read($, commitView)).then(view => view.list.findIndex(one => one.hash === commit.hash))
-      void at.then(here => (here < 0 ? popup.abort() : readCommit($, (here + step + list.length) % list.length, popup)))
-    }
+      void read($, commitView)
+        .then(view => view.list.findIndex(one => one.hash === commit.hash))
+        .then(here => (here < 0 ? popup.abort() : readCommit($, (here + step + list.length) % list.length, popup)))
+        .catch(() => popup.abort())
+    },
+    onUp: () => { reading.isUp = true },
+    // Closed by the person while it waited for the next one: that reading is cancelled (see below).
+    onEnd: () => { waiting?.abort() }
   }
+  // The popup this reading was to take the place of was closed before this one is up: nothing is made, nothing
+  // opens, nothing sounds, and the mark clears.
+  const cancel = () => {
+    if (reading.isUp || reading.isCancelled) return
+    reading.isCancelled = true
+    commitRun += 1
+    void stop($)
+  }
+  replacing?.signal.addEventListener('abort', cancel, { once: true })
+  if (replacing?.signal.aborted) cancel()
+  if (reading.isCancelled) return
   // Read before, in this language: its audio is in the history, and plays from there. `narrate` only remembers
   // the last narration, so another one in between would have it made and kept again.
   const key = `${commit.hash}:${lang}`
@@ -1712,6 +1751,9 @@ async function readCommit ($: EngineInterface, index: number, replacing?: AbortC
     if (!reading.isOpened) replacing?.abort()
     // Read to its end, not ended by another press: the file it was kept in is this commit's audio.
     if (mine === commitRun && lastNarration.answer === commit.message && lastNarration.file) commitAudio.set(key, lastNarration.file)
+  }, error => {
+    $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
+    replacing?.abort()
   })
 }
 
@@ -2494,9 +2536,10 @@ const capturePopups = new Set<AbortController>()
  * all the folder holds. With `onInfo`, the popup has Info at the left of its bottom line (SPEEDY_HAS_INFO), and a
  * press on it is told there with the file shown. With `steps`, the popup has the arrows over the opener's own list
  * (SPEEDY_STEPS) and shows `title` in place of the file's name (SPEEDY_TITLE): an arrow says `step 1` or `step -1`,
- * told there with this popup, for the opener to show that one in a popup that takes this one's place.
+ * told there with this popup, for the opener to show that one in a popup that takes this one's place; `onUp` is told
+ * when this popup says it is up (before the one it replaces goes), `onEnd` when it ends with no one having ended it.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[], onInfo?: (file: string) => void, steps?: { title: string; onStep: (step: number, popup: AbortController) => void }) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[], onInfo?: (file: string) => void, steps?: { title: string; onStep: (step: number, popup: AbortController) => void; onUp: () => void; onEnd: () => void }) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2537,6 +2580,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
       for (const line of lines) {
         // `shown`: the popup is up, and the one it shows a file for in place of closes.
         if (line.trim() === 'shown') {
+          steps?.onUp()
           replacing?.abort()
           onShown?.()
         }
@@ -2605,6 +2649,8 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         if (copied) await $.prompt.fill({ text: popupPaste(copied), mode: 'insert' }).catch(() => undefined)
       }
     }
+    // Ended by itself (the person closed it), not by the mod.
+    if (!controller.signal.aborted) steps?.onEnd()
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {

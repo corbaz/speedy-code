@@ -23,7 +23,7 @@ const TOASTS: string[] = []
 /** What the model answers, when a test changes it midway; undefined: the one its world was given. */
 const MODEL = { reply: undefined as string | undefined }
 /** Whether the next writes of `stop` to a capture's control file fail. */
-const STOP_WRITE = { fails: false }
+const STOP_WRITE = { fails: false, plays: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
 const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
@@ -49,7 +49,12 @@ const FILE_INFO = { says: JSON.stringify({ rows: [['Nombre', 'notas.txt'], ['Tip
 const SPEAKER = { makes: false, isSlow: false }
 /** Each setup script run: its name, and `lean` when it was asked without the dictation. */
 const SETUP = { ran: [] as string[] }
-const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '', open: 0 }
+/**
+ * The player popups: what they say, the arrows a test hands them, how many are up. `started` counts the narration
+ * popups of an opener's list; from the `failFrom`th one, `fail` makes each not start (`throw`) or end before it is up
+ * (`silent`). `closesWaiting`: a popup that said a step is then closed, as the person closing it would.
+ */
+const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '', open: 0, started: 0, fail: '' as '' | 'throw' | 'silent', failFrom: 99, closesWaiting: false }
 /** What find_files.py says, a line each, and what each search was asked. */
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
 /** The files written by the mod: each its path and its text. */
@@ -222,6 +227,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   COMMITS.mode = ''
   on('fs.write', (_, e) => {
     if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
+    if (STOP_WRITE.plays && e.text === 'play') throw new Error('EPERM')
     if (e.path.endsWith('levels.json')) files.push(e.text)
     else written.push({ path: asWritten(e.path), text: e.text })
     WRITTEN.push([asWritten(e.path), e.text])
@@ -502,6 +508,10 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     }
     if (e.argv.some(arg => arg.endsWith('view_file.ps1'))) {
       spoken.push(e.env ?? {})
+      if (e.env?.SPEEDY_STEPS === '1' && VIEWER.started++ >= VIEWER.failFrom && VIEWER.fail) {
+        if (VIEWER.fail === 'throw') throw new Error('no popup')
+        return { value: { code: 1, signal: null } }
+      }
       // The popups up, until each ends or the mod ends it.
       VIEWER.open += 1
       try {
@@ -523,6 +533,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
           const handed = e.env?.SPEEDY_CONTROL && !isStepped ? VIEWER.next.shift() : undefined
           if (handed?.startsWith('step ')) isStepped = true
           yield { stream: 'stdout' as const, text: `${handed ?? '.'}\r\n` }
+          if (isStepped && VIEWER.closesWaiting) break
         }
       } finally {
         VIEWER.open -= 1
@@ -1681,6 +1692,8 @@ test('a commit already in the language set for commits is read as it is, with no
 
 /** Two commits listed (`change 2`, then `change 1`), the narrator making audio to play in the popup, a `step` queue for the popups. */
 async function steppingSession ($: Engine, on: On, steps: string[]) {
+  // A popup a failed test left up is no one's now: the count starts again.
+  VIEWER.open = 0
   on('fs.stat', (_, e) => {
     if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
     return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
@@ -1695,7 +1708,7 @@ async function steppingSession ($: Engine, on: On, steps: string[]) {
   return { ...session, hashes: made.hashes.map(hash => hash.slice(0, 7)) }
 }
 const titlesOf = (spoken: Array<Record<string, string>>) => spoken.filter(env => env.SPEEDY_TITLE !== undefined).map(env => fromBase64Utf8(env.SPEEDY_TITLE ?? ''))
-const endStepping = () => { SPEAKER.makes = false; VIEWER.stays = false; VIEWER.next.length = 0; MODEL.reply = undefined; COMMITS.mode = '' }
+const endStepping = () => { SPEAKER.makes = false; SPEAKER.isSlow = false; STOP_WRITE.plays = false; VIEWER.stays = false; VIEWER.next.length = 0; VIEWER.started = 0; VIEWER.fail = ''; VIEWER.failFrom = 99; VIEWER.closesWaiting = false; MODEL.reply = undefined; COMMITS.mode = '' }
 
 test('▶ on a commit opens the popup with its title (hash, two spaces, subject) and the opener’s list for the arrows', { timeoutMs: 60000 }, async ($, on) => {
   const { w, ui, band, hashes } = await steppingSession($, on, [])
@@ -1729,6 +1742,74 @@ test('a step from the popup reads the commit after or before in the list, round 
     endStepping()
   }
   await w.clock.advance(300)
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a waiting popup the person closes before the next one is up cancels that reading: nothing opens, nothing sounds, the mark clears', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band } = await steppingSession($, on, [])
+  try {
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(500)
+    expect(VIEWER.open).toBe(1)
+    // The next reading is slow to be made; the waiting popup is closed meanwhile.
+    SPEAKER.isSlow = true
+    VIEWER.closesWaiting = true
+    VIEWER.next.push('step 1')
+    await w.clock.advance(1000)
+    expect(VIEWER.open).toBe(0)
+    SPEAKER.isSlow = false
+    await w.clock.advance(1500)
+    expect(w.spoken.filter(env => env.SPEEDY_FILE !== undefined).length).toBe(1)
+    expect(VIEWER.open).toBe(0)
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.text).toBe(' ▶ ')
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:1' }))?.text).toBe(' ▶ ')
+  } finally {
+    endStepping()
+  }
+  await band.unmount()
+  await ui.unmount()
+})
+
+for (const mode of ['throw', 'silent'] as const) {
+  test(`a next popup that ${mode === 'throw' ? 'cannot be started' : 'ends before it is up'} closes the waiting popup`, { timeoutMs: 60000 }, async ($, on) => {
+    const { w, ui, band } = await steppingSession($, on, ['step 1'])
+    try {
+      VIEWER.fail = mode
+      VIEWER.failFrom = 1
+      await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+      await w.clock.advance(1500)
+      expect(VIEWER.started).toBe(2)
+      expect(VIEWER.open).toBe(0)
+      expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:1' }))?.text).toBe(' ▶ ')
+    } finally {
+      endStepping()
+    }
+    await band.unmount()
+    await ui.unmount()
+  })
+}
+
+test('a failure before the next reading starts closes the waiting popup and is left unhandled nowhere', { timeoutMs: 60000 }, async ($, on) => {
+  const { w, ui, band } = await steppingSession($, on, [])
+  try {
+    // The second commit is read once, its popup ending at once: its audio is kept for the step to find.
+    VIEWER.stays = false
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:1' })
+    await w.clock.advance(800)
+    VIEWER.stays = true
+    await band.post({ isClicked: true }, { in: 'speedy:clip-commit:0' })
+    await w.clock.advance(500)
+    expect(VIEWER.open).toBe(1)
+    // The step finds that audio, and the write that opens its popup fails.
+    STOP_WRITE.plays = true
+    VIEWER.next.push('step 1')
+    await w.clock.advance(1500)
+    expect(VIEWER.open).toBe(0)
+    expect((await band.find({ type: 'Text', in: 'speedy:clip-commit:0' }))?.text).toBe(' ▶ ')
+  } finally {
+    endStepping()
+  }
   await band.unmount()
   await ui.unmount()
 })
