@@ -100,7 +100,10 @@ one starts without asking.
 
 📎 has **≡ leer los últimos commits** after the rows that read: the folder's last 20 commits, newest first,
 each with ▶ to read its whole message in the narrator's language (translated first when written in another);
-**‹ volver al historial** goes back. A microphone picked in 🎙's menu while the dictation is on is used at
+**‹ volver al historial** goes back. The reading is the message alone, with no remark about its language; ⚙ →
+Barra de Estado has **≡ Commits**, the language commits are read in (**Narrador** or one of its languages, with
+**‹** and **›**); while a commit plays, the player shows its hash and subject and its arrows read the commit
+after or before it, round past the ends. A microphone picked in 🎙's menu while the dictation is on is used at
 once: the capture ends, writing what it heard, and starts again with the picked device (blue while the engine
 loads again, then red).
 
@@ -138,7 +141,7 @@ session, and the version matches on Windows and on macOS once both are updated.
   **Instalar / reparar todo**, **Instalar sin dictado (750 MB menos)** and **Desinstalar** (asked twice, the second
   within 10 s). On Windows they run `setup/install.ps1` / `uninstall.ps1`, on macOS `setup/install.sh` / `uninstall.sh`,
   and the last lines they print show under the buttons.
-- **Barra de Estado**: Barra speedy-code, Iconos (with the `prueba:` glyphs), Ver labels, Avisos (agy's own), the
+- **Barra de Estado**: Barra speedy-code, Iconos (with the `prueba:` glyphs), Commits, Ver labels, Avisos (agy's own), the
   terminal's font (JetBrains Mono or Meslo, by `setup/terminal_font.py`) and its size, COLORES (the four levels) and
   PRIORIDAD AL ACHICARSE (▲ ▼), and **Restaurar los valores por defecto**.
 - **Redes Sociales**: the table Red / Usuario / Link; **+** adds an account of a network, **−** removes an added one,
