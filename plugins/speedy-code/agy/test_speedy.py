@@ -554,6 +554,63 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
         self.assertIn('no model', ' '.join(notes))
 
+    def read_commit(self, text, lang=None, hold=False):
+        self.narrator.narrate(text, 'commit', 'commit:' + text, lang=lang, title=text + '  x', hold=hold)
+        self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
+
+    def test_a_commit_read_again_plays_its_kept_audio_and_makes_nothing(self):
+        asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': asked.append(text) or 'dicho: ' + text
+        self.length = '5'
+        self.read_commit('one')
+        first = speedy.list_clips(speedy.AUDIO_DIR)
+        self.read_commit('one')
+        # The second press asked no model, made no audio and kept no second file, and its popup is the commit's.
+        self.assertEqual((asked, speedy.list_clips(speedy.AUDIO_DIR)), (['one'], first))
+        self.assertEqual(self.popups_opened(), 2)
+        shown, steps = self.title_of().split('|')
+        self.assertEqual((speedy.from_base64(shown), steps), ('one  x', '1'))
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertTrue(file.read().startswith(first[0] + '|'))
+
+    def test_an_arrow_back_to_a_commit_already_read_plays_its_kept_audio_held(self):
+        asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': asked.append(text) or 'dicho: ' + text
+        self.length = '5'
+        self.read_commit('one')
+        self.read_commit('two')
+        old = self.narrator.process
+        self.read_commit('one', hold=True)
+        self.assertEqual((asked, len(speedy.list_clips(speedy.AUDIO_DIR))), (['one', 'two'], 2))
+        self.assertTrue(self.until(lambda: old.poll() is not None))
+
+    def test_a_commit_in_another_language_is_made_and_a_kept_file_that_is_gone_is_made_again(self):
+        asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': asked.append((text, lang)) or 'dicho: ' + text + lang
+        saved = speedy.voice_for
+        speedy.voice_for = lambda lang: (lang, 'voz-' + lang)
+        self.addCleanup(setattr, speedy, 'voice_for', saved)
+        self.length = '5'
+        self.read_commit('one', 'es')
+        self.read_commit('one', 'en')
+        self.assertEqual(asked, [('one', 'es'), ('one', 'en')])
+        # The history rolled the Spanish file out: the same press makes it again.
+        gone = self.narrator.kept_commits[('one', 'es', 'commit')]
+        os.replace(gone, gone + '.gone')
+        self.read_commit('one', 'es')
+        self.assertEqual(asked, [('one', 'es'), ('one', 'en'), ('one', 'es')])
+
+    def test_an_answer_read_twice_is_made_twice_as_before(self):
+        asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': asked.append(text) or 'dicho: ' + text
+        self.length = '5'
+        for _ in range(2):
+            self.narrator.narrate('hola')
+            self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
+            # A file is named by its second: the second reading is made a second later.
+            time.sleep(1.1)
+        self.assertEqual(len(speedy.list_clips(speedy.AUDIO_DIR)), 2)
+
     def test_a_reading_that_cannot_be_made_closes_the_waiting_popup(self):
         seen = self.step_to_a_held_reading(FAKE_MAKE_FAIL='1')
         self.assertTrue(seen['alive'])

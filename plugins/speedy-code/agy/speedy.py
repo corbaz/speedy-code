@@ -855,6 +855,8 @@ class Narrator:
         # The last narration written, and the file it was kept in: reading the same again asks no model.
         self.written = {}
         self.kept = {}
+        # The audio of each commit read in this session, by the commit's text, language and mode.
+        self.kept_commits = {}
         self.paused_by_off = False
         # A commit's popup that took an arrow stays up, waiting, until the one after it is up (`held`); `on_step`
         # is told the arrow, as 1 or -1.
@@ -952,6 +954,12 @@ class Narrator:
     def _narrate(self, text, mode, source, serial, lang=None, title=''):
         lang, voice = voice_for(lang) if lang else voice_now()
         key = (text, lang, mode)
+        kept = self.kept_commits.get(key, '') if mode == 'commit' else ''
+        if kept and os.path.exists(kept):
+            # Read before and its file still there: it plays again, nothing asked and nothing made.
+            if serial == self.serial:
+                self._view(kept, serial, voice, title)
+            return
         spoken = self.written.get(key) or narration_of(text, lang, mode)
         if serial != self.serial:
             return
@@ -969,6 +977,8 @@ class Narrator:
             self.drop_held(serial)
             return
         self.kept = {key: save_as}
+        if mode == 'commit':
+            self.kept_commits[key] = save_as
         self._view(save_as, serial, voice, title)
 
     def _make(self, env, serial):
