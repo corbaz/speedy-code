@@ -103,7 +103,8 @@ each with ▶ to read its whole message in the narrator's language (translated f
 **‹ volver al historial** goes back. The reading is the message alone, with no remark about its language; ⚙ →
 Barra de Estado has **≡ Commits**, the language commits are read in (**Narrador** or one of its languages, with
 **‹** and **›**); while a commit plays, the player shows its hash and subject and its arrows read the commit
-after or before it, round past the ends. A microphone picked in 🎙's menu while the dictation is on is used at
+after or before it, round past the ends; closing the popup while it waits cancels that reading, and a commit
+already read in the session plays its kept audio again at once. A microphone picked in 🎙's menu while the dictation is on is used at
 once: the capture ends, writing what it heard, and starts again with the picked device (blue while the engine
 loads again, then red).
 
