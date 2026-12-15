@@ -342,6 +342,8 @@ with open(control + '.env', 'w', encoding='utf-8') as file:
     file.write(os.environ['SPEEDY_FILE'] + '|' + os.environ['SPEEDY_APP'] + '|' + os.environ['SPEEDY_VOICE'])
 with open(control + '.title', 'w', encoding='utf-8') as file:
     file.write(os.environ.get('SPEEDY_TITLE', '') + '|' + os.environ.get('SPEEDY_STEPS', ''))
+if os.environ.get('FAKE_NO_SHOWN'):
+    sys.exit(0)
 print('shown', flush=True)
 print('media playing', flush=True)
 marker = os.path.join(os.path.dirname(control), 'stepped')
@@ -374,7 +376,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
 
     def tearDown(self):
         self.narrator.stop()
-        for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL'):
+        for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN'):
             os.environ.pop(key, None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
@@ -472,6 +474,85 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         while seen['old'].poll() is None and time.monotonic() < end:
             time.sleep(0.02)
         self.assertIsNotNone(seen['old'].poll())
+
+    def until(self, found, seconds=10):
+        end = time.monotonic() + seconds
+        while not found() and time.monotonic() < end:
+            time.sleep(0.02)
+        return found()
+
+    def popups_opened(self):
+        return len([name for name in os.listdir(speedy.CONTROL_DIR) if name.endswith('.title')])
+
+    def test_a_waiting_popup_the_user_closes_cancels_the_reading_that_was_to_follow(self):
+        seen = self.step_to_a_held_reading(FAKE_MAKE_DELAY='1.0')
+        self.assertTrue(seen['alive'])
+        speedy.kill(seen['old'])
+        self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
+        self.assertEqual(self.narrator.source, '')
+        # Nothing more is made: no second popup opens and no second audio is kept, however long the reading takes.
+        time.sleep(1.8)
+        # (the one audio kept is the first reading's)
+        self.assertEqual((self.popups_opened(), self.narrator.state, len(speedy.list_clips(speedy.AUDIO_DIR))),
+                         (1, 'idle', 1))
+
+    def test_a_next_popup_that_ends_before_it_is_up_closes_the_waiting_one(self):
+        seen = self.step_to_a_held_reading(FAKE_NO_SHOWN='1')
+        self.assertTrue(seen['alive'])
+        self.assertTrue(self.until(lambda: seen['old'].poll() is not None))
+
+    def test_a_next_popup_that_cannot_be_started_closes_the_waiting_one(self):
+        real, refuse = speedy.spawn, []
+
+        def spawn(argv, env=None, stdin=False, errors=False):
+            if argv[2:3] == ['view_file.ps1'] and refuse:
+                raise OSError('no popup')
+            return real(argv, env, stdin, errors)
+        speedy.spawn = spawn
+        self.addCleanup(setattr, speedy, 'spawn', real)
+        # The first popup gets through; the one after the arrow cannot be started.
+        seen = {}
+
+        def step(delta):
+            seen['old'] = self.narrator.process
+            refuse.append(1)
+            self.narrator.narrate('two', 'commit', 'commit:def5678', title='def5678  y', hold=True)
+        self.narrator.on_step = step
+        os.environ['FAKE_STEP'] = '1'
+        self.narrator.narrate('one', 'commit', 'commit:abc1234', title='abc1234  x')
+        self.assertTrue(self.until(lambda: 'old' in seen))
+        self.assertTrue(self.until(lambda: seen['old'].poll() is not None))
+        self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
+
+    def test_a_failure_on_the_way_from_the_arrow_to_the_reading_closes_the_waiting_popup(self):
+        seen, notes = {}, []
+        self.narrator.said = notes.append
+
+        def step(delta):
+            seen['old'] = self.narrator.process
+            raise RuntimeError('broken list')
+        self.narrator.on_step = step
+        os.environ['FAKE_STEP'] = '1'
+        self.narrator.narrate('one', 'commit', 'commit:abc1234', title='abc1234  x')
+        self.assertTrue(self.until(lambda: 'old' in seen))
+        self.assertTrue(self.until(lambda: seen['old'].poll() is not None))
+        self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
+        self.assertEqual(self.narrator.source, '')
+        self.assertIn('broken list', ' '.join(notes))
+
+    def test_a_reading_that_raises_closes_the_waiting_popup_and_says_so(self):
+        notes = []
+        self.narrator.said = notes.append
+
+        def broken(text, lang, mode='answer'):
+            if text == 'two':
+                raise RuntimeError('no model')
+            return 'dicho: ' + text
+        speedy.narration_of = broken
+        seen = self.step_to_a_held_reading()
+        self.assertTrue(self.until(lambda: seen['old'].poll() is not None))
+        self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
+        self.assertIn('no model', ' '.join(notes))
 
     def test_a_reading_that_cannot_be_made_closes_the_waiting_popup(self):
         seen = self.step_to_a_held_reading(FAKE_MAKE_FAIL='1')

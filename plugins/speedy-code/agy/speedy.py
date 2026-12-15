@@ -936,7 +936,18 @@ class Narrator:
         with `hold`, the popup before stays up until this one is."""
         serial = self.start(hold)
         self.set('thinking', source)
-        threading.Thread(target=self._narrate, args=(text, mode, source, serial, lang, title), daemon=True).start()
+        threading.Thread(target=self._narrate_guarded, args=(text, mode, source, serial, lang, title),
+                         daemon=True).start()
+
+    def _narrate_guarded(self, text, mode, source, serial, lang=None, title=''):
+        """_narrate, a failure of which is said, ends this narration and closes the popup that waited for it."""
+        try:
+            self._narrate(text, mode, source, serial, lang, title)
+        except Exception as error:
+            if serial == self.serial:
+                self.said('no pude leer: %s' % error)
+                self.drop_held(serial)
+                self.set('idle', '', serial)
 
     def _narrate(self, text, mode, source, serial, lang=None, title=''):
         lang, voice = voice_for(lang) if lang else voice_now()
@@ -998,7 +1009,12 @@ class Narrator:
             said = line.strip()
             if said.startswith('step '):
                 if self.on_step is not None and serial == self.serial and said[5:].strip() in ('1', '-1'):
-                    self.on_step(int(said[5:]))
+                    try:
+                        self.on_step(int(said[5:]))
+                    except Exception as error:
+                        # The arrow led nowhere: the popup that waits for the next one closes, the voice is idle.
+                        self.said('no pude leer: %s' % error)
+                        self.stop()
             elif said in ('shown', 'media playing'):
                 if said != 'shown':
                     self.word('play')
@@ -1009,9 +1025,22 @@ class Narrator:
                 self.word('pause')
                 self.set('paused', serial=serial)
         process.wait()
+        cancelled, following = False, None
         with self.lock:
             if self.process is process:
                 self.process = None
+            if self.held is process:
+                # Closed by the person while it waited for the next reading: that one is cancelled.
+                self.held, cancelled = None, True
+                self.serial += 1
+                following, self.process = self.process, None
+        if cancelled:
+            kill(following)
+            self.forget_control()
+            self.set('idle', '')
+            return
+        # Ended before it said it was up: the popup that waited for it closes.
+        self.drop_held(serial)
         self.set('idle', '', serial)
 
     def _spawn(self, argv, env, serial):
