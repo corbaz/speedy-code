@@ -344,12 +344,16 @@ with open(control + '.title', 'w', encoding='utf-8') as file:
     file.write(os.environ.get('SPEEDY_TITLE', '') + '|' + os.environ.get('SPEEDY_STEPS', ''))
 if os.environ.get('FAKE_NO_SHOWN'):
     sys.exit(0)
+time.sleep(float(os.environ.get('FAKE_SHOW_DELAY', '0')))
 print('shown', flush=True)
 print('media playing', flush=True)
 marker = os.path.join(os.path.dirname(control), 'stepped')
 if os.environ.get('FAKE_STEP') and not os.path.exists(marker):
     open(marker, 'w').close()
     print('step 1', flush=True)
+    time.sleep(float(os.environ.get('FAKE_LATE_DELAY', '0')))
+    if os.environ.get('FAKE_LATE'):
+        print(os.environ['FAKE_LATE'], flush=True)
     time.sleep(60)
 if os.environ.get('FAKE_PAUSE'):
     print('media paused', flush=True)
@@ -376,7 +380,8 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
 
     def tearDown(self):
         self.narrator.stop()
-        for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN'):
+        for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN',
+                    'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY'):
             os.environ.pop(key, None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
@@ -610,6 +615,53 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
             # A file is named by its second: the second reading is made a second later.
             time.sleep(1.1)
         self.assertEqual(len(speedy.list_clips(speedy.AUDIO_DIR)), 2)
+
+    def test_what_a_popup_that_took_an_arrow_says_later_changes_neither_the_control_nor_the_state(self):
+        # The waiting popup, still up while the next one is not, says it paused: the next reading's control stays.
+        os.environ['FAKE_LATE'], os.environ['FAKE_LATE_DELAY'] = 'media paused', '0.3'
+        self.length = '8'
+        seen = self.step_to_a_held_reading(FAKE_SHOW_DELAY='1.5')
+        self.assertTrue(seen['alive'])
+        time.sleep(0.9)
+        self.assertTrue(seen['old'].poll() is None)
+        with open(self.narrator.control, encoding='utf-8') as file:
+            self.assertEqual(file.read(), 'play')
+        self.assertNotEqual(self.narrator.state, 'paused')
+
+    def test_closing_the_waiting_popup_does_not_touch_a_narration_that_started_meanwhile(self):
+        real_kill, marks, started = speedy.kill, [], []
+
+        def kill(process):
+            real_kill(process)
+            if process is not None and not started and marks:
+                started.append(1)
+                marks.append(len(self.seen))
+                self.narrator.narrate('three', 'commit', 'commit:fff0000', title='fff0000  z')
+        speedy.kill = kill
+        self.addCleanup(setattr, speedy, 'kill', real_kill)
+        seen = self.step_to_a_held_reading(FAKE_MAKE_DELAY='1.0')
+        marks.append(0)
+        real_kill(seen['old'])
+        self.assertTrue(self.until(lambda: len(marks) > 1))
+        self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
+        self.assertNotIn('idle', self.seen[marks[1]:])
+        self.assertEqual(self.narrator.source, 'commit:fff0000')
+
+    def test_a_commit_is_read_with_the_voice_of_the_narrators_language_not_the_fallback(self):
+        speedy.voice_now = lambda: ('en', 'es-AR-ElenaNeural')
+        saved = speedy.voice_for
+        speedy.voice_for = lambda lang: (lang, 'voz-' + lang)
+        self.addCleanup(setattr, speedy, 'voice_for', saved)
+        self.length = '5'
+        self.narrator.narrate('msg', 'commit', 'commit:abc1234', title='abc1234  x')
+        self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertTrue(file.read().endswith('|voz-en'))
+        # An answer keeps the narrator's own voice.
+        self.narrator.narrate('hola')
+        self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertTrue(file.read().endswith('|es-AR-ElenaNeural'))
 
     def test_a_reading_that_cannot_be_made_closes_the_waiting_popup(self):
         seen = self.step_to_a_held_reading(FAKE_MAKE_FAIL='1')

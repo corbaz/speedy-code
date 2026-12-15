@@ -952,7 +952,13 @@ class Narrator:
                 self.set('idle', '', serial)
 
     def _narrate(self, text, mode, source, serial, lang=None, title=''):
-        lang, voice = voice_for(lang) if lang else voice_now()
+        if lang:
+            lang, voice = voice_for(lang)
+        elif mode == 'commit':
+            # A commit is read with the narrator's language's own voice, as Claude Code does, never the fallback's.
+            lang, voice = voice_for(voice_now()[0])
+        else:
+            lang, voice = voice_now()
         key = (text, lang, mode)
         kept = self.kept_commits.get(key, '') if mode == 'commit' else ''
         if kept and os.path.exists(kept):
@@ -1025,6 +1031,10 @@ class Narrator:
                         # The arrow led nowhere: the popup that waits for the next one closes, the voice is idle.
                         self.said('no pude leer: %s' % error)
                         self.stop()
+            elif serial != self.serial:
+                # A popup that is no longer this narration's (it took an arrow and waits, or another came): what
+                # it says changes neither the control file nor the state, which are the narration's now.
+                continue
             elif said in ('shown', 'media playing'):
                 if said != 'shown':
                     self.word('play')
@@ -1043,11 +1053,15 @@ class Narrator:
                 # Closed by the person while it waited for the next reading: that one is cancelled.
                 self.held, cancelled = None, True
                 self.serial += 1
+                bumped = self.serial
                 following, self.process = self.process, None
         if cancelled:
             kill(following)
-            self.forget_control()
-            self.set('idle', '')
+            # Only if no narration started meanwhile: its control and its state are its own.
+            with self.lock:
+                if self.serial == bumped:
+                    self.forget_control()
+            self.set('idle', '', bumped)
             return
         # Ended before it said it was up: the popup that waited for it closes.
         self.drop_held(serial)
