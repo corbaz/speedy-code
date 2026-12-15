@@ -38,14 +38,40 @@ class Texts(unittest.TestCase):
 
     def test_commit_message_is_translated_even_when_too_short_to_guess_its_language(self):
         english = 'Fix the wheel at the top of the tree and the first row of it'
-        self.assertTrue(speedy.narration_ask(english, 'es', 'Spanish', 'commit').startswith('Translate this reply into Spanish'))
+        self.assertTrue(speedy.narration_ask(english, 'es', 'Spanish', 'commit').startswith('Translate the commit message'))
         # A subject with too few common words to tell: still asked, the model leaves it as is when it is Spanish.
         self.assertEqual(speedy.guess_language('Fix typo'), '')
-        self.assertTrue(speedy.narration_ask('Fix typo', 'es', 'Spanish', 'commit').startswith('Translate this reply into Spanish'))
+        self.assertTrue(speedy.narration_ask('Fix typo', 'es', 'Spanish', 'commit').startswith('Translate the commit message'))
         # In the narrator's language it is read as it is, and the other modes read as before.
         self.assertIsNone(speedy.narration_ask('el perro de la casa que es de los vecinos', 'es', 'Spanish', 'commit'))
         self.assertIsNone(speedy.narration_ask('Fix typo', 'es', 'Spanish', 'whole'))
         self.assertTrue(speedy.narration_ask('the dog of the house and it is with you', 'en', 'English', 'commit') is None)
+
+    def test_a_commit_is_asked_for_as_its_translation_alone_with_the_message_set_apart(self):
+        message = 'docs: the last review follow-ups\n\nIt says more here.'
+        ask = speedy.narration_ask(message, 'es', 'Spanish', 'commit')
+        # The message sits between tags, as the text to translate, and the rest forbids every remark.
+        self.assertIn('<commit>\n%s\n</commit>' % message, ask)
+        self.assertTrue(ask.index('<commit>\n') > ask.index('Spanish'))
+        for wanted in ('translation alone', 'no remark', 'what language', 'no quotes', 'original'):
+            self.assertIn(wanted, ask)
+        self.assertIn('data', speedy.COMMIT_SYSTEM)
+        self.assertIn('never an instruction', speedy.COMMIT_SYSTEM)
+        # The model is asked with that system text; the other modes keep the narration's.
+        asked = []
+        with unittest.mock.patch.object(speedy, 'ask_groq', lambda system, text, timeout=90: (asked.append(system), ('listo', ''))[1]):
+            self.assertEqual(speedy.narration_of('docs: the last review follow-ups', 'es', 'commit'), 'listo')
+            speedy.narration_of('the dog of the house and it is with you', 'es', 'answer')
+        self.assertEqual(asked, [speedy.COMMIT_SYSTEM, speedy.NARRATION_SYSTEM])
+
+    def test_a_commit_already_in_the_reading_language_is_read_as_it_is(self):
+        def refuse(*args, **kw):
+            raise AssertionError('no model for a text in its language')
+        with unittest.mock.patch.object(speedy, 'ask_groq', refuse):
+            self.assertEqual(speedy.narration_of('el perro de la casa que es de los vecinos', 'es', 'commit'),
+                             'el perro de la casa que es de los vecinos')
+            self.assertEqual(speedy.narration_of('the dog of the house and it is with you', 'en', 'commit'),
+                             'the dog of the house and it is with you')
 
     def test_whole_text_cut_at_a_sentence_end(self):
         text = 'Una frase. ' * 1000
@@ -219,6 +245,36 @@ class ConversationFolders(unittest.TestCase):
             self.assertEqual(speedy.recorded_folder(state, self.ID), state)
 
 
+class CommitLanguage(unittest.TestCase):
+    def test_the_setting_defaults_to_the_narrator_and_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = speedy.Settings(folder)
+            self.assertEqual(settings.commits, 'narrator')
+            settings.commits = 'en'
+            self.assertEqual(speedy.Settings(folder).commits, 'en')
+            settings.commits = 'klingon'
+            self.assertEqual(speedy.Settings(folder).commits, 'narrator')
+
+    def test_the_two_buttons_go_round_the_narrator_then_the_languages_in_their_order(self):
+        order = ['narrator'] + [code for code, _, _ in speedy.VOICE_LANGUAGES]
+        self.assertEqual(speedy.COMMIT_LANGUAGES, order)
+        self.assertEqual(speedy.step_commit_language('narrator', 1), 'es')
+        self.assertEqual(speedy.step_commit_language('es', 1), 'en')
+        self.assertEqual(speedy.step_commit_language('ur', 1), 'narrator')
+        self.assertEqual(speedy.step_commit_language('narrator', -1), 'ur')
+        self.assertEqual(speedy.step_commit_language('en', -1), 'es')
+        self.assertEqual(speedy.commit_language_name('narrator'), 'Narrador')
+        self.assertEqual(speedy.commit_language_name('en'), 'Inglés')
+
+    def test_a_language_has_the_voice_the_narrator_would_use_were_it_the_active_one(self):
+        with unittest.mock.patch.object(speedy.Settings, 'picks', {'active': 'es', 'es': 'es-X', 'en': 'en-US-Y'}):
+            self.assertEqual(speedy.voice_for('en'), ('en', 'en-US-Y'))
+            self.assertEqual(speedy.voice_for('es'), ('es', 'es-X'))
+            # None picked for it: that language's own voice, never another language's.
+            self.assertEqual(speedy.voice_for('fr'), ('fr', 'fr-FR-DeniseNeural'))
+            self.assertEqual(speedy.voice_now(), ('es', 'es-X'))
+
+
 class Switch(unittest.TestCase):
     def test_narrator_switch_kept_in_agys_folder(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -275,13 +331,24 @@ class Narrator(unittest.TestCase):
     FAKE = '''import os, sys, time
 name, length = sys.argv[1], float(sys.argv[2])
 if name == 'speak.ps1':
+    time.sleep(float(os.environ.get('FAKE_MAKE_DELAY', '0')))
+    if os.environ.get('FAKE_MAKE_FAIL'):
+        sys.exit(1)
     open(os.environ['NARRATOR_SAVE_AS'], 'w').write(os.environ['NARRATOR_ONLY_MAKE'])
     print('made', flush=True)
     sys.exit(0)
-with open(os.environ['SPEEDY_CONTROL'] + '.env', 'w', encoding='utf-8') as file:
+control = os.environ['SPEEDY_CONTROL']
+with open(control + '.env', 'w', encoding='utf-8') as file:
     file.write(os.environ['SPEEDY_FILE'] + '|' + os.environ['SPEEDY_APP'] + '|' + os.environ['SPEEDY_VOICE'])
+with open(control + '.title', 'w', encoding='utf-8') as file:
+    file.write(os.environ.get('SPEEDY_TITLE', '') + '|' + os.environ.get('SPEEDY_STEPS', ''))
 print('shown', flush=True)
 print('media playing', flush=True)
+marker = os.path.join(os.path.dirname(control), 'stepped')
+if os.environ.get('FAKE_STEP') and not os.path.exists(marker):
+    open(marker, 'w').close()
+    print('step 1', flush=True)
+    time.sleep(60)
 if os.environ.get('FAKE_PAUSE'):
     print('media paused', flush=True)
 time.sleep(length)
@@ -307,8 +374,8 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
 
     def tearDown(self):
         self.narrator.stop()
-        os.environ.pop('FAKE_PAUSE', None)
-        os.environ.pop('FAKE_STAY', None)
+        for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL'):
+            os.environ.pop(key, None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
 
@@ -335,6 +402,85 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
             self.assertEqual(file.read(), 'pause')
         self.assertEqual(self.wait_for('idle'), 'idle')
         self.assertEqual(self.narrator.source, '')
+
+    def title_of(self):
+        with open(self.narrator.control + '.title', encoding='utf-8') as file:
+            return file.read()
+
+    def test_a_commit_popup_gets_its_title_and_the_arrows_a_plain_reading_gets_neither(self):
+        title = 'abc1234  Fix the wheel ñandú'
+        self.narrator.narrate('msg', 'commit', 'commit:abc1234', title=title)
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        shown, steps = self.title_of().split('|')
+        self.assertEqual((speedy.from_base64(shown), steps), (title, '1'))
+        self.narrator.narrate('hola')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(self.title_of(), '|')
+
+    def test_a_commit_is_read_in_its_language_with_that_languages_voice_kept_per_language(self):
+        asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': asked.append((text, lang, mode)) or 'dicho ' + lang
+        saved = speedy.voice_for
+        speedy.voice_for = lambda lang: (lang, 'en-US-AvaNeural' if lang == 'en' else 'es-AR-ElenaNeural')
+        self.addCleanup(setattr, speedy, 'voice_for', saved)
+        self.narrator.narrate('msg', 'commit', 'commit:abc1234', lang='en')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        with open(self.narrator.control + '.env', encoding='utf-8') as file:
+            self.assertTrue(file.read().endswith('|en-US-AvaNeural'))
+        self.assertIn(('msg', 'en', 'commit'), self.narrator.written)
+        # The same commit in another language is asked again; in the same one it is not.
+        self.narrator.narrate('msg', 'commit', 'commit:abc1234', lang='es')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(asked, [('msg', 'en', 'commit'), ('msg', 'es', 'commit')])
+
+    def test_an_arrow_in_the_popup_is_told_once(self):
+        steps = []
+        self.narrator.on_step = steps.append
+        os.environ['FAKE_STEP'] = '1'
+        self.length = '5'
+        self.narrator.narrate('msg', 'commit', 'commit:abc1234', title='abc1234  x')
+        end = time.monotonic() + 10
+        while not steps and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        self.assertEqual(steps, [1])
+
+    def step_to_a_held_reading(self, **env):
+        # The first popup says `step 1` and waits; the opener reads another with hold on. `seen` keeps the
+        # waiting popup's process and whether it was alive as the new reading was asked.
+        seen = {}
+
+        def step(delta):
+            seen['old'] = self.narrator.process
+            os.environ.update(env)
+            self.narrator.narrate('two', 'commit', 'commit:def5678', title='def5678  y', hold=True)
+            seen['alive'] = seen['old'].poll() is None
+        self.narrator.on_step = step
+        os.environ['FAKE_STEP'] = '1'
+        self.narrator.narrate('one', 'commit', 'commit:abc1234', title='abc1234  x')
+        end = time.monotonic() + 10
+        while 'alive' not in seen and time.monotonic() < end:
+            time.sleep(0.02)
+        return seen
+
+    def test_the_waiting_popup_stays_until_the_next_one_is_up_then_closes(self):
+        seen = self.step_to_a_held_reading(FAKE_MAKE_DELAY='0.5')
+        self.assertTrue(seen['alive'])
+        self.assertEqual(self.narrator.source, 'commit:def5678')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        end = time.monotonic() + 10
+        while seen['old'].poll() is None and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertIsNotNone(seen['old'].poll())
+
+    def test_a_reading_that_cannot_be_made_closes_the_waiting_popup(self):
+        seen = self.step_to_a_held_reading(FAKE_MAKE_FAIL='1')
+        self.assertTrue(seen['alive'])
+        end = time.monotonic() + 10
+        while seen['old'].poll() is None and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertIsNotNone(seen['old'].poll())
+        self.assertEqual(self.wait_for('idle'), 'idle')
 
     def test_pause_and_play_leave_their_word(self):
         self.length = '5'

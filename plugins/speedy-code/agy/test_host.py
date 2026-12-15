@@ -1177,9 +1177,15 @@ class CommitHistory(unittest.TestCase):
         self.narrated, self.shown = [], []
         self.one.say = lambda text: None
         self.one.show_menu = lambda key=None: self.shown.append(1)
+        self.kwargs = []
         self.one.narrator = type('Voice', (), {
-            'state': 'idle', 'source': '', 'narrate': lambda me, *args: self.narrated.append(args),
+            'state': 'idle', 'source': '', 'on_step': None,
+            'narrate': lambda me, *args, **kw: (self.narrated.append(args), self.kwargs.append(kw)),
+            'stop': lambda me: self.narrated.append('stop'),
             'pause': lambda me: self.narrated.append('pause')})()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.one.settings = host.speedy.Settings(folder.name)
         self.found = self.COMMITS
         patches = (mock.patch.object(host.speedy, 'list_clips', lambda: []),
                    mock.patch.object(host.speedy, 'commit_list', lambda folder: self.found))
@@ -1236,12 +1242,48 @@ class CommitHistory(unittest.TestCase):
         self.one.clip_rows(80)[1].action()
         self.assertEqual(self.narrated,
                          [('Fix the wheel at the top\n\nIt stops at the first row.', 'commit', 'commit:abc1234')])
+        # In the narrator's language (as until now), with the popup's title and arrows.
+        self.assertEqual(self.kwargs, [{'lang': None, 'title': 'abc1234  Fix the wheel at the top', 'hold': False}])
         self.one.narrator.state, self.one.narrator.source = 'playing', 'commit:abc1234'
         rows = self.one.clip_rows(80)
         self.assertEqual(rows[1].parts[0][0], ' ⏸︎ ')
         self.assertEqual(rows[2].parts[0][0], ' ▶ ')
         self.one.narrator.state = 'paused'
         self.assertEqual(self.one.clip_rows(80)[1].parts[0][0], ' ⏵ ')
+
+    def test_a_commit_is_read_in_the_language_set_for_commits(self):
+        self.one.settings.commits = 'en'
+        self.open_commits()
+        self.one.clip_rows(80)[2].action()
+        self.assertEqual(self.kwargs, [{'lang': 'en', 'title': 'def5678  Add the row', 'hold': False}])
+
+    def arrow(self, source, delta):
+        self.one.narrator.source = source
+        self.one.step_commit(delta)
+
+    def test_an_arrow_reads_the_next_commit_round_past_the_ends_and_the_row_marked_follows(self):
+        self.open_commits()
+        self.arrow('commit:abc1234', 1)
+        self.arrow('commit:def5678', 1)
+        self.arrow('commit:abc1234', -1)
+        self.arrow('commit:def5678', -1)
+        self.assertEqual([args[2] for args in self.narrated],
+                         ['commit:def5678', 'commit:abc1234', 'commit:def5678', 'commit:abc1234'])
+        # The waiting popup is held until the next one is up; the language set goes with it.
+        self.assertEqual({tuple(kw.items()) for kw in self.kwargs[:1]},
+                         {(('lang', None), ('title', 'def5678  Add the row'), ('hold', True))})
+        self.one.narrator.state, self.one.narrator.source = 'thinking', 'commit:def5678'
+        rows = self.one.clip_rows(80)
+        self.assertEqual((rows[1].parts[0][0], rows[2].parts[0][0]), (' ▶ ', ' ⏸︎ '))
+
+    def test_an_arrow_with_no_commit_to_go_to_closes_the_waiting_popup(self):
+        self.open_commits()
+        self.arrow('commit:0000000', 1)
+        self.assertEqual(self.narrated, ['stop'])
+        self.found = None
+        self.one.commits = None
+        self.arrow('commit:abc1234', 1)
+        self.assertEqual(self.narrated, ['stop', 'stop'])
 
     def test_the_audios_still_list_as_before(self):
         with mock.patch.object(host.speedy, 'list_clips', lambda: ['C:/a/Hola-mundo-26-12-08_20-05-09.mp3']):
@@ -1779,6 +1821,24 @@ class ExplorerPanel(unittest.TestCase):
         one.explorer_tool('copy', 'C:\\x')
         time.sleep(0.2)
         self.assertEqual((ran, one.notes), ([('copy', 'C:\\x')], ['listo']))
+
+    def test_the_explorers_popup_gets_no_title_and_no_arrows_of_the_commits(self):
+        one = self.fake()
+        envs = []
+        one.explorer = type('Explorer', (), {'mark_viewed': lambda self, path: None,
+                                             'unmark_viewed': lambda self, path=None: None})()
+        one.draw_explorer = lambda: None
+        one.viewer, one.sign, one.voice = None, lambda: {}, ('es', 'voz')
+        saved = host.speedy.spawn, host.speedy.lines_of
+        host.speedy.spawn = lambda script, env: envs.append(env) or type('Popup', (), {'poll': lambda self: 0})()
+        host.speedy.lines_of = lambda process: iter(['shown'])
+        try:
+            one.view_file('C:\\x\\one.txt', ['C:\\x\\two.txt'])
+        finally:
+            host.speedy.spawn, host.speedy.lines_of = saved
+        self.assertEqual(envs[0]['SPEEDY_SIBLINGS'], '1')
+        self.assertNotIn('SPEEDY_TITLE', envs[0])
+        self.assertNotIn('SPEEDY_STEPS', envs[0])
 
     def test_the_viewer_marks_the_file_it_shows_and_the_mark_goes_when_the_popup_closes(self):
         one = self.fake()
@@ -2510,6 +2570,36 @@ class Claude(unittest.TestCase):
                        'Tokens in, out y caché', ' ▲ ', ' ▼ ', ' Restaurar los valores por defecto '):
             self.assertIn(wanted, text, wanted)
         self.assertNotIn('Etiquetas', text)
+
+    def commits_row(self, width=96):
+        self.one.settings_tab = 'bar'
+        return next(row for row in self.one.settings_rows(width) if row.parts and 'Commits' in row.parts[0][0])
+
+    def test_the_commits_setting_sits_after_iconos_with_its_buttons_and_tip(self):
+        self.one.settings_tab = 'bar'
+        names = [row.parts[0][0].rstrip() for row in self.one.settings_rows(96) if row.parts and row.parts[0][0].strip()]
+        self.assertEqual(names[names.index(' ◈  Iconos') + 1], ' ≡  Commits')
+        row = self.commits_row()
+        self.assertEqual((host.cells(row.parts[0][0]), host.cells(row.parts[1][0])), (28, 27))
+        self.assertEqual(row.parts[1][0].strip(), '○ Narrador')
+        text = ''.join(part[0] for part in row.parts)
+        for wanted in (' ‹ ', ' › ', 'idioma en que se leen los commits'):
+            self.assertIn(wanted, text)
+
+    def test_the_commits_buttons_go_round_and_are_kept(self):
+        def press(sign):
+            row = self.commits_row()
+            row.actions[[n for n, part in enumerate(row.parts) if part[0] == sign][0]]()
+        press(' › ')
+        self.assertEqual((self.one.settings.commits, self.commits_row().parts[1][0].strip()), ('es', '● Español'))
+        press(' ‹ ')
+        press(' ‹ ')
+        self.assertEqual((self.one.settings.commits, self.commits_row().parts[1][0].strip()), ('ur', '● Urdu'))
+        press(' › ')
+        self.assertEqual(self.one.settings.commits, 'narrator')
+        self.assertEqual(host.speedy.Settings(self.folder).commits, 'narrator')
+        press(' › ')
+        self.assertEqual(host.speedy.Settings(self.folder).commits, 'es')
 
     def test_the_font_in_use_and_the_one_that_sets_it(self):
         self.write_store({'fontSize': 14, 'fontFamily': 'meslo'})

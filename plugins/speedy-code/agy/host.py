@@ -851,6 +851,8 @@ MENU_WIDTH = 100
 MUTED = '#868e96'
 TEXTS_COLOR = '#63e6be'
 CLIPS_COLOR = '#ffd43b'
+COMMITS_COLOR = '#63e6be'
+COMMITS_HINT = 'idioma en que se leen los commits'
 CLOSE_COLOR = '#ff6b6b'
 TRASH = ' 🗑️ Borrar Historial '
 # Signs a row's text shows nothing of: soft hyphens, joiners, selectors, skin tones.
@@ -1570,6 +1572,7 @@ class Host:
         self.generation = 0
         self.narrator_on = self.settings.narrator
         self.narrator = speedy.Narrator(self.voice_changed, self.say, self.sign)
+        self.narrator.on_step = self.step_commit
         # 🎙: the dictation, what it still guesses at by phrase (shown over agy's last row), and the
         # microphones ▾ offers (None until listed).
         self.dictation = speedy.Dictation(self.refresh, self.heard_now, self.dictated,
@@ -3060,6 +3063,14 @@ class Host:
         rows += self.setting_rows(inside, narrow, ' ◈  Iconos ', '#b197fc', '● Nerd Fonts' if nerd else '○ emojis', nerd,
                                   icons)
         labels = self.settings.labels
+        language = self.settings.commits
+        commits = [action(' ‹ ', COMMITS_COLOR, lambda: self.step_commits(-1)),
+                   action(' › ', COMMITS_COLOR, lambda: self.step_commits(1))]
+        if not narrow and room >= cells(COMMITS_HINT) + 1:
+            commits.append((COMMITS_HINT, MUTED, False, None, None))
+        rows += self.setting_rows(inside, narrow, ' ≡  Commits ', COMMITS_COLOR,
+                                  ('○ %s' if language == 'narrator' else '● %s') % speedy.commit_language_name(language),
+                                  language != 'narrator', commits)
         rows += self.setting_rows(inside, narrow, ' ⓘ  Ver labels ', LABEL_FILL,
                                   '● al pasar el mouse' if labels else '○ ocultas', labels,
                                   [action(' Ocultar labels ' if labels else ' Mostrar labels ',
@@ -3169,6 +3180,10 @@ class Host:
 
     def switch_labels(self):
         self.settings.labels = not self.settings.labels
+        self.show_menu('settings')
+
+    def step_commits(self, delta):
+        self.settings.commits = speedy.step_commit_language(self.settings.commits, delta)
         self.show_menu('settings')
 
     def switch_icons(self):
@@ -3753,13 +3768,32 @@ class Host:
         self.show_menu()
 
     def commit_press(self, one):
-        """▶ of a commit: reads its whole message, translated to the narrator's language when it is in another;
-        pressed while it reads, it pauses, goes on, or ends what is being made."""
+        """▶ of a commit: reads its whole message, translated to the language commits are read in when it is in
+        another; pressed while it reads, it pauses, goes on, or ends what is being made."""
         narrator, source = self.narrator, 'commit:' + one['hash']
         if narrator.source == source and narrator.state != 'idle':
             self.toggle(narrator)
         else:
-            narrator.narrate(one['message'], 'commit', source)
+            self.read_commit(one)
+
+    def read_commit(self, one, hold=False):
+        """A commit read whole, in the language set for commits (`Commits` in ⚙: None is the narrator's), its popup
+        titled with its hash and subject and with the arrows to the commits before and after."""
+        language = self.settings.commits
+        self.narrator.narrate(one['message'], 'commit', 'commit:' + one['hash'], lang=None if language == 'narrator' else language,
+                              title='%s  %s' % (one['hash'], text_line(one['subject'], 200)), hold=hold)
+
+    def step_commit(self, delta):
+        """An arrow of the popup of the commit being read: the one `delta` places after it in the list shown (round
+        past the ends) is read, the waiting popup staying up until its own is; with none to go to, it closes."""
+        commits = self.commits if isinstance(self.commits, list) else []
+        hashes = [one['hash'] for one in commits]
+        source = self.narrator.source
+        current = source[len('commit:'):] if source.startswith('commit:') else ''
+        if current not in hashes:
+            self.narrator.stop()
+            return
+        self.read_commit(commits[(hashes.index(current) + delta) % len(hashes)], hold=True)
 
     def clip_rows(self, width):
         """📎: the rows that read what was copied, then the narrations kept, newest first; 🗑 forgets them. The
