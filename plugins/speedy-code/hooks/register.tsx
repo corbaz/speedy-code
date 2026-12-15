@@ -1719,7 +1719,9 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
       // The popup goes and the mark with it, as when a reading in its place cannot be made.
       const end = async () => {
         popup.abort()
-        await stop($).catch(() => undefined)
+        // Only while the mark is still this commit's: a narration started meanwhile is not this step's to end.
+        if ((await read($, clipNow).catch(() => '')) !== source) return
+        await stop($).catch(error => { $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }) })
       }
       void read($, commitView)
         .then(view => {
