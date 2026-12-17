@@ -319,7 +319,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     }
     // Leaving: the resume command goes to the clipboard by PowerShell.
     if (e.argv.some(arg => arg.startsWith('Set-Clipboard'))) {
-      copied.push(e.argv.at(-1) ?? '')
+      // The text itself is a value of the environment: the script names the variable alone.
+      copied.push(e.argv.at(-1) === 'Set-Clipboard -Value $env:SPEEDY_TEXT' ? `env ${e.init?.env?.SPEEDY_TEXT ?? ''}` : e.argv.at(-1) ?? '')
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // Another machine's disk: remote.py answers by its mode, as the machine would by ssh.
@@ -2628,7 +2629,7 @@ test('leaving, the command that resumes the session goes to the clipboard; a /cl
   await $.session.end({ reason: 'clear', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
   expect(w.copied).toEqual([])
   await $.session.end({ reason: 'prompt_input_exit', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
-  expect(w.copied).toEqual(["Set-Clipboard -Value 'claude --resume a1b2-c3'"])
+  expect(w.copied).toEqual(['env claude --resume a1b2-c3'])
 })
 
 test('leaving starts leave.py with the command, to clear the terminal and write it there once Claude Code ended', { timeoutMs: 30000 }, async ($, on) => {
@@ -2648,6 +2649,8 @@ test('the command back to a session goes to its folder first when it is not the 
   expect(leaveCommand('a1b2-c3', "C:/Mis cosas/it's", 'C:/A', 'windows')).toBe("cd 'C:\\Mis cosas\\it''s'; claude --resume a1b2-c3")
   expect(leaveCommand('a1b2-c3', '/Users/me/b', '/Users/me/a', 'mac')).toBe('cd /Users/me/b; claude --resume a1b2-c3')
   expect(leaveCommand('a1b2-c3', "/tmp/my dir/it's", '/tmp', 'mac')).toBe("cd '/tmp/my dir/it'\\''s'; claude --resume a1b2-c3")
+  // PowerShell reads a typographic quote as a quote: each is doubled inside the quotes, as the plain one.
+  expect(leaveCommand('a1b2-c3', 'C:/x\u2019; calc; \u2019', 'C:/A', 'windows')).toBe("cd 'C:\\x\u2019\u2019; calc; \u2019\u2019'; claude --resume a1b2-c3")
   // Capitals part folders outside Windows; an id that is not one gives no command; no folder known, the command alone.
   expect(leaveCommand('a1b2-c3', '/Users/me/A', '/Users/me/a', 'mac')).toBe('cd /Users/me/A; claude --resume a1b2-c3')
   expect(leaveCommand("a'; calc", 'C:/B', 'C:/A', 'windows')).toBe('')

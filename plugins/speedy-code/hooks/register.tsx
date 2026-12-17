@@ -3264,8 +3264,11 @@ export function leaveCommand (id: string, folder: string, terminal: string, os: 
   const caseless = os === 'windows'
   if (!folder || !terminal || pathKey(folder, caseless).replace(/\/+$/, '') === pathKey(terminal, caseless).replace(/\/+$/, '')) return command
   const native = os === 'windows' ? folder.replace(/\//g, '\\') : folder
-  // PowerShell doubles a quote inside single quotes; a POSIX shell closes them around an escaped one.
-  const quoted = /^[\w.:\\/~-]+$/.test(native) ? native : `'${native.replace(/'/g, os === 'windows' ? "''" : "'\\''")}'`
+  // PowerShell doubles a quote inside single quotes, and reads the typographic ones (‘ ’ ‚ ‛) as quotes too;
+  // a POSIX shell closes the quotes around an escaped one.
+  const quoted = /^[\w.:\\/~-]+$/.test(native)
+    ? native
+    : `'${os === 'windows' ? native.replace(/['\u2018\u2019\u201a\u201b]/g, quote => quote + quote) : native.replace(/'/g, "'\\''")}'`
   return `cd ${quoted}; ${command}`
 }
 
@@ -3278,10 +3281,11 @@ async function leaveResume ($: EngineInterface, id: string) {
   const os = await osNow($)
   const command = leaveCommand(id, await $.session.root().catch(() => ''), launchFolder, os)
   if (!command) return
-  const argv = os === 'windows'
-    ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Value '${command.replace(/'/g, "''")}'`]
-    : MAC.clipboardWrite(command)
-  await $.process.run(argv).catch(() => undefined)
+  // The command holds a folder's name: it reaches PowerShell as a value of the environment, never as script.
+  const copy = os === 'windows'
+    ? $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $env:SPEEDY_TEXT'], { env: { SPEEDY_TEXT: command } })
+    : $.process.run(MAC.clipboardWrite(command))
+  await copy.catch(() => undefined)
   await $.process.run([await python($), `${$.plugin.root}/hooks/leave.py`, command], { timeoutMs: 10000 }).catch(() => undefined)
 }
 
