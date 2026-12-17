@@ -2089,7 +2089,7 @@ class Leave(unittest.TestCase):
         if sys.platform == 'win32':
             self.assertTrue(options['creationflags'] & 0x00000200)
         else:
-            self.assertTrue(options['start_new_session'])
+            self.assertIs(options['preexec_fn'], os.setpgrp)
             self.assertEqual(argv[5], '/dev/ttys001')
 
 

@@ -87,14 +87,16 @@ def claude_pid(chain=None):
 
 
 def start(command, popen=subprocess.Popen, parent=None):
-    """The waiter, started so that it outlives this process and Claude Code: its own group on Windows (and out of
-    Claude Code's job when it may leave it), its own session elsewhere."""
+    """The waiter, started so that it outlives this process and Claude Code: its own group (and, on Windows, out
+    of Claude Code's job when it may leave it)."""
     pid = claude_pid() if parent is None else parent
     argv = waiter_argv(pid, command)
     quiet = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL, 'close_fds': True}
     if sys.platform != 'win32':
         # The terminal's device is asked for now, while this process still has it.
-        return popen(argv + [tty_of(pid)], start_new_session=True, **quiet)
+        # Its own group, in the terminal's session still: it types Enter there at the end, which only a process
+        # of that terminal may.
+        return popen(argv + [tty_of(pid)], preexec_fn=os.setpgrp, **quiet)
     group, breakaway, hidden = 0x00000200, 0x01000000, 0x08000000
     try:
         return popen(argv, creationflags=group | breakaway | hidden, **quiet)
@@ -113,11 +115,10 @@ def tty_of(pid):
 
 
 def wait_posix(pid, tty, command, seconds=600):
-    shell = ''
-    try:
-        shell = subprocess.run(['ps', '-o', 'ppid=', '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        pass
+    import signal
+    # The terminal closed meanwhile, or a write the terminal holds back: the waiter ends, or goes on, unharmed.
+    for name in ('SIGHUP', 'SIGTTOU'):
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
     end = time.time() + seconds
     while time.time() < end:
         try:
@@ -128,19 +129,25 @@ def wait_posix(pid, tty, command, seconds=600):
             pass
         time.sleep(0.05)
     else:
+        # Nothing is written unless Claude Code is seen to end: its screen is its own until then.
         return 1
     if not tty:
         return 1
-    # The shell has drawn its prompt by now: it is asked to draw it again below what is written.
+    # The shell has drawn its prompt by now, and the clearing takes it: Enter at it draws it again, free.
     time.sleep(0.2)
-    with open(tty, 'w', encoding='utf-8') as out:
-        out.write(farewell(command))
-    if shell.isdigit():
-        import signal
+    # Opened to read as well: the terminal takes a key only from who may read it.
+    out = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    try:
+        os.write(out, farewell(command).encode('utf-8'))
         try:
-            os.kill(int(shell), signal.SIGWINCH)
-        except OSError:
+            import fcntl
+            import termios
+            fcntl.ioctl(out, termios.TIOCSTI, b'\n')
+        except (OSError, ImportError, AttributeError):
+            # A system that lets no process type: the command stays written, the prompt comes with the next key.
             pass
+    finally:
+        os.close(out)
     return 0
 
 
