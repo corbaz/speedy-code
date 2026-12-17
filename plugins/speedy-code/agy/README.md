@@ -70,6 +70,10 @@ asks something only the person may answer (a permission, whether to trust a fold
 says so. A menu of the host's own closes when another button is pressed, or on a click outside it, which then
 does its own work.
 
+Leaving (×, `/exit`): the window is cleared, the command back to the conversation is written there and put on
+the clipboard (`agy --conversation <id>`, after `cd <folder>; ` when the conversation works in another folder
+than the terminal's), and the shell's prompt comes back free. Nothing is typed at the prompt any more.
+
 ## The explorer and agy's prompt
 
 The explorer, at the right, ends on the row above the line that opens agy's prompt, as in Claude Code: the
@@ -175,7 +179,6 @@ host.py        the host: agy in a pseudo console, the bar, the menus, the status
 explorer.py    the explorer at the right, Claude Code's (filters with && and ||, another machine by ssh)
 speedy.py      what the buttons do: the voice, the histories, the capture, the pen, the dictation
 status.py      speedy's status line, from the JSON agy hands its status line command
-retype.py      types the command back to the conversation at the shell's prompt once the host ends
 speedy-agy.cmd the host by its whole path (Windows)
 test_*.py      the tests: python -m unittest test_host test_explorer test_speedy test_command test_mac
 ```

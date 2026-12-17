@@ -3249,14 +3249,40 @@ async function polish ($: EngineInterface) {
   }
 }
 
-/** `claude --resume <id>` to the clipboard, by Windows' own Set-Clipboard: the UI is closing, so no $.ui.copy. */
-async function copyResume ($: EngineInterface, id: string) {
-  // A session id is letters, digits and dashes alone: nothing to quote in a PowerShell string.
-  if (!/^[\w-]+$/.test(id)) return
-  const argv = (await osNow($)) === 'windows'
-    ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Value 'claude --resume ${id}'`]
-    : MAC.clipboardWrite(`claude --resume ${id}`)
+/** The folder the terminal is in: the one the first session of this process started in. The shell stays there. */
+let launchFolder = ''
+
+/**
+ * What reopens the session `id` from the terminal: `claude --resume <id>`, after `cd <folder>; ` (what PowerShell
+ * and a POSIX shell both take) when the session works in another folder than the terminal's. Empty for an id
+ * that is not one.
+ */
+export function leaveCommand (id: string, folder: string, terminal: string, os: Os) {
+  // A session id is letters, digits and dashes alone: nothing a shell reads.
+  if (!/^[\w-]+$/.test(id)) return ''
+  const command = `claude --resume ${id}`
+  const caseless = os === 'windows'
+  if (!folder || !terminal || pathKey(folder, caseless).replace(/\/+$/, '') === pathKey(terminal, caseless).replace(/\/+$/, '')) return command
+  const native = os === 'windows' ? folder.replace(/\//g, '\\') : folder
+  // PowerShell doubles a quote inside single quotes; a POSIX shell closes them around an escaped one.
+  const quoted = /^[\w.:\\/~-]+$/.test(native) ? native : `'${native.replace(/'/g, os === 'windows' ? "''" : "'\\''")}'`
+  return `cd ${quoted}; ${command}`
+}
+
+/**
+ * Leaving: the command back to the session on the clipboard, and leave.py started to clear the terminal and
+ * write it there once Claude Code has ended (this module cannot write after it). The UI is closing, so the
+ * clipboard is written by the system's own command, not $.ui.copy.
+ */
+async function leaveResume ($: EngineInterface, id: string) {
+  const os = await osNow($)
+  const command = leaveCommand(id, await $.session.root().catch(() => ''), launchFolder, os)
+  if (!command) return
+  const argv = os === 'windows'
+    ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', `Set-Clipboard -Value '${command.replace(/'/g, "''")}'`]
+    : MAC.clipboardWrite(command)
   await $.process.run(argv).catch(() => undefined)
+  await $.process.run([await python($), `${$.plugin.root}/hooks/leave.py`, command], { timeoutMs: 10000 }).catch(() => undefined)
 }
 
 /** The profile link of a network for a user name; empty when the name holds what no user name does. */
@@ -7025,6 +7051,8 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive
+    // The first session of the process starts where the terminal is.
+    if (!launchFolder) launchFolder = e.cwd
     // A reload starts the session again: the version is asked of git again, so a pull shows at once.
     versionKnown = undefined
     versionFails = 0
@@ -7113,7 +7141,11 @@ export const register: Register = on => {
     await stopListening($)
     // Leaving (not a /clear, nor a resume that goes on in this process): the command that comes
     // back to this session goes to the clipboard, to paste in the terminal Claude Code leaves.
-    if (e.reason !== 'clear' && e.reason !== 'resume' && e.resume?.id) await copyResume($, e.resume.id)
+    if (e.reason !== 'clear' && e.reason !== 'resume' && e.resume?.id) {
+      // The folder it works in now is kept under the id it leaves with (a new chat got its id after it moved).
+      await recordFolder($)
+      await leaveResume($, e.resume.id)
+    }
     return next(e)
   })
 

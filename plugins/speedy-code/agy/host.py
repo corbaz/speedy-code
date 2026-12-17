@@ -824,6 +824,25 @@ def goodbye(command):
         hex_color(GRAY), hex_color('#ffd43b'), command)
 
 
+def from_folder(command, folder, terminal, windows=None):
+    """`command` as it reopens the conversation where it works: one moved to another folder than the one the
+    terminal is in goes there first (`cd <folder>; <command>`, what PowerShell and a POSIX shell both take)."""
+    windows = sys.platform == 'win32' if windows is None else windows
+    if not command or not folder or not terminal:
+        return command
+
+    def key(path):
+        plain = path.replace('\\', '/').rstrip('/')
+        return plain.lower() if windows else plain
+    if key(folder) == key(terminal):
+        return command
+    folder = folder.replace('/', '\\') if windows else folder
+    if not re.fullmatch(r'[\w.:\\/~-]+', folder):
+        # PowerShell doubles a quote inside single quotes; a POSIX shell closes them around an escaped one.
+        folder = "'%s'" % folder.replace("'", "''" if windows else "'\\''")
+    return 'cd %s; %s' % (folder, command)
+
+
 def moves_merged(events):
     """What the window sent, with a run of pointer moves cut to its last: a pointer swept over the explorer
     sends one a cell, and drawing each after the pointer has gone on left the fill lagging behind it."""
@@ -1545,6 +1564,8 @@ def debug(kind, text):
 class Host:
     def __init__(self, argv):
         self.argv, self.yolo, self.start_mode = launch_mode(argv)
+        # The folder the terminal is in: the host moves with its conversation, the shell stays.
+        self.launched = os.getcwd()
         self.console = WindowsConsole() if sys.platform == 'win32' else PosixConsole()
         self.lock = threading.Lock()
         self.filter = OutputFilter()
@@ -4062,10 +4083,6 @@ class Host:
 
     def run(self):
         self.console.raw()
-        # Before the job: retype.py must outlive the host to type the command back at the shell (on Windows:
-        # the goodbye says the command on a Mac).
-        if sys.platform == 'win32':
-            self.start_retype()
         # Closing the window ends the host without its finally: what it started ends with it all the same.
         tie_children()
         self.console.on_close(self.release)
@@ -4109,11 +4126,25 @@ class Host:
             self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
                                '\x1b[2J\x1b[H')
             # Then how to come back, written for the person, before the shell takes the window again.
-            self.console.write(goodbye(self.resume_command()))
+            command = self.leave_command()
+            self.console.write(goodbye(command))
             self.console.restore()
-            if sys.platform == 'win32':
-                self.leave_resume()
+            # The same command on the clipboard: the shell's prompt comes back free, to paste it in.
+            if command:
+                try:
+                    speedy.put_text(command)
+                except Exception as error:
+                    debug('leave', repr(error))
         return 0
+
+    def leave_command(self):
+        """What the window is left with as the host ends: the command back to the conversation, from the folder
+        it works in now when that is not the terminal's."""
+        try:
+            here = os.getcwd()
+        except OSError:
+            here = ''
+        return from_folder(self.resume_command(), here, getattr(self, 'launched', ''))
 
     def resume_command(self):
         """What runs this conversation again with the bar: `agy --conversation <id>` with the launcher installed,
@@ -4131,35 +4162,6 @@ class Host:
         # A path with a space or a sign a shell reads: quoted, and run with & (what PowerShell needs).
         launcher = '& "%s"' % launcher if re.search(r'[\s&|<>^;()]', launcher) else launcher
         return '%s --conversation %s' % (launcher, conversation)
-
-    def resume_file(self):
-        return os.path.join(state_dir(), 'resume-%d.txt' % os.getpid())
-
-    def start_retype(self):
-        """retype.py, waiting for the host to end to type what leave_resume left. A file left by an earlier
-        host with the same pid goes first: only what this host leaves is typed."""
-        import subprocess
-        try:
-            os.remove(self.resume_file())
-        except OSError:
-            pass
-        try:
-            subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retype.py'),
-                              str(os.getpid()), self.resume_file()], close_fds=True)
-        except OSError as error:
-            debug('retype', repr(error))
-
-    def leave_resume(self):
-        """The command that comes back to this conversation, left for retype.py to type at the shell's prompt
-        once the host ended, for Enter to run it."""
-        command = self.resume_command()
-        if not command:
-            return
-        try:
-            with open(self.resume_file(), 'w', encoding='utf-8') as file:
-                file.write(command)
-        except OSError as error:
-            debug('retype', repr(error))
 
     def release(self):
         """Ends what the host started (the voice, the popups, the clipboard's watcher) and removes agy's log:

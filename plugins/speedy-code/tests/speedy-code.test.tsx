@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { withFolder, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -2629,6 +2629,29 @@ test('leaving, the command that resumes the session goes to the clipboard; a /cl
   expect(w.copied).toEqual([])
   await $.session.end({ reason: 'prompt_input_exit', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
   expect(w.copied).toEqual(["Set-Clipboard -Value 'claude --resume a1b2-c3'"])
+})
+
+test('leaving starts leave.py with the command, to clear the terminal and write it there once Claude Code ended', { timeoutMs: 30000 }, async ($, on) => {
+  const w = world(on, {})
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.session.end({ reason: 'clear', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
+  expect(w.ran.filter(argv => argv.some(part => part.endsWith('/hooks/leave.py')))).toEqual([])
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
+  const started = w.ran.filter(argv => argv.some(part => part.endsWith('/hooks/leave.py')))
+  expect(started.length).toBe(1)
+  expect(started[0].at(-1)).toBe('claude --resume a1b2-c3')
+})
+
+test('the command back to a session goes to its folder first when it is not the terminal\'s', { timeoutMs: 30000 }, async () => {
+  expect(leaveCommand('a1b2-c3', 'C:/A', 'c:\\a\\', 'windows')).toBe('claude --resume a1b2-c3')
+  expect(leaveCommand('a1b2-c3', 'C:/B', 'C:/A', 'windows')).toBe('cd C:\\B; claude --resume a1b2-c3')
+  expect(leaveCommand('a1b2-c3', "C:/Mis cosas/it's", 'C:/A', 'windows')).toBe("cd 'C:\\Mis cosas\\it''s'; claude --resume a1b2-c3")
+  expect(leaveCommand('a1b2-c3', '/Users/me/b', '/Users/me/a', 'mac')).toBe('cd /Users/me/b; claude --resume a1b2-c3')
+  expect(leaveCommand('a1b2-c3', "/tmp/my dir/it's", '/tmp', 'mac')).toBe("cd '/tmp/my dir/it'\\''s'; claude --resume a1b2-c3")
+  // Capitals part folders outside Windows; an id that is not one gives no command; no folder known, the command alone.
+  expect(leaveCommand('a1b2-c3', '/Users/me/A', '/Users/me/a', 'mac')).toBe('cd /Users/me/A; claude --resume a1b2-c3')
+  expect(leaveCommand("a'; calc", 'C:/B', 'C:/A', 'windows')).toBe('')
+  expect(leaveCommand('a1b2-c3', '', 'C:/A', 'windows')).toBe('claude --resume a1b2-c3')
 })
 
 test('however wide the terminal, the menus show framed above the prompt, never in a pane', { timeoutMs: 30000 }, async ($, on) => {
