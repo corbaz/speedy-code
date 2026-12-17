@@ -12,8 +12,9 @@ import subprocess
 import sys
 import time
 
-# What the mod hands over: an optional `cd <folder>; ` and `claude --resume <id>`, nothing else is ever written.
-COMMAND = re.compile(r"(?:cd (?:[\w.:\\/~-]+|'[^\r\n]*'); )?claude --resume [\w-]+")
+# What the mod hands over: an optional `cd <folder>; ` and `claude --resume <id>`, nothing else is ever written,
+# and nothing a terminal would read as an order to it (an escape sequence in a folder's name).
+COMMAND = re.compile(r"(?:cd (?:[\w.:\\/-]+|'[^\x00-\x1f\x7f-\x9f]*'); )?claude --resume [\w-]+")
 # The screen given back and cleared (the shell's history above stays), as agy's host leaves it.
 CLEAR = '\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h\x1b[2J\x1b[H'
 
@@ -77,6 +78,10 @@ def claude_pid(chain=None):
     chain = ancestors() if chain is None else chain
     for pid, name in chain:
         if os.path.basename(name.replace('\\', '/')).lower().split('.')[0] == 'claude':
+            return pid
+    # Claude Code under another name (run by node): the nearest ancestor that is not Python's own launcher.
+    for pid, name in chain:
+        if not os.path.basename(name.replace('\\', '/')).lower().startswith(('python', 'py.')):
             return pid
     return chain[0][0] if chain else os.getppid()
 
@@ -144,6 +149,7 @@ def wait_windows(pid, command, seconds=600):
     from ctypes import wintypes
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.CreateFileW.restype = wintypes.HANDLE
     kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                    wintypes.DWORD, wintypes.HANDLE]
@@ -154,10 +160,14 @@ def wait_windows(pid, command, seconds=600):
     kernel.FreeConsole()
     if not kernel.AttachConsole(pid):
         return 1
+    # Nothing is written, and no key pressed, unless Claude Code is seen to end: its screen is its own until then.
     process = kernel.OpenProcess(0x00100000, False, pid)
-    if process:
-        kernel.WaitForSingleObject(process, seconds * 1000)
-        kernel.CloseHandle(process)
+    if not process:
+        return 1
+    ended = kernel.WaitForSingleObject(process, seconds * 1000) == 0
+    kernel.CloseHandle(process)
+    if not ended:
+        return 1
     time.sleep(0.2)
     invalid = wintypes.HANDLE(-1).value
     out = kernel.CreateFileW('CONOUT$', 0xC0000000, 3, None, 3, 0, None)

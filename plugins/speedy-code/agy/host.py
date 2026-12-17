@@ -836,10 +836,15 @@ def from_folder(command, folder, terminal, windows=None):
         return plain.lower() if windows else plain
     if key(folder) == key(terminal):
         return command
+    # A name that holds what a terminal reads as an order to it is never written there: the command alone.
+    if re.search(r'[\x00-\x1f\x7f-\x9f]', folder):
+        return command
     folder = folder.replace('/', '\\') if windows else folder
-    if not re.fullmatch(r'[\w.:\\/~-]+', folder):
-        # PowerShell doubles a quote inside single quotes; a POSIX shell closes them around an escaped one.
-        folder = "'%s'" % folder.replace("'", "''" if windows else "'\\''")
+    if not re.fullmatch(r'[\w.:\\/-]+' if windows else r'[\w.:/-]+', folder):
+        # PowerShell doubles a quote inside single quotes, and reads the typographic ones as quotes too; a POSIX
+        # shell closes the quotes around an escaped one, and reads a bare \\ as an escape.
+        folder = "'%s'" % (re.sub("(['\u2018\u2019\u201a\u201b])", r'\1\1', folder) if windows
+                           else folder.replace("'", "'\\''"))
     return 'cd %s; %s' % (folder, command)
 
 

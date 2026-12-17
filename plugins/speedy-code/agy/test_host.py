@@ -1981,6 +1981,12 @@ class Resume(unittest.TestCase):
                          'cd /Users/me/b; ' + command)
         self.assertEqual(host.from_folder(command, "/tmp/my dir/it's", '/tmp', windows=False),
                          "cd '/tmp/my dir/it'\\''s'; " + command)
+        # PowerShell reads a typographic quote as a quote; a POSIX shell a bare \\ as an escape; a name with an
+        # escape sequence is never written.
+        self.assertEqual(host.from_folder(command, 'C:/x\u2019; calc; \u2019', 'C:\\A', windows=True),
+                         "cd 'C:\\x\u2019\u2019; calc; \u2019\u2019'; " + command)
+        self.assertEqual(host.from_folder(command, '/tmp/a\\b', '/tmp', windows=False), "cd '/tmp/a\\b'; " + command)
+        self.assertEqual(host.from_folder(command, '/tmp/a\x1b[2Jb', '/tmp', windows=False), command)
         # Capitals part folders outside Windows; no command stays none.
         self.assertEqual(host.from_folder(command, '/Users/me/A', '/Users/me/a', windows=False),
                          'cd /Users/me/A; ' + command)
@@ -2032,6 +2038,59 @@ class Resume(unittest.TestCase):
             self.assertEqual(one.resume_command(), '& "C:\\Mis cosas\\agy\\speedy-agy.cmd" --conversation ' + self.ID)
         finally:
             os.path.abspath = saved
+
+
+class Leave(unittest.TestCase):
+    """hooks/leave.py: what Claude Code's mod starts to leave the terminal cleared with the command back."""
+    ID = '8fae1f6f-7a26-4e6c-8c92-57a63b36f96b'
+
+    def leave(self):
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(host.__file__))), 'hooks', 'leave.py')
+        spec = importlib.util.spec_from_file_location('leave', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_only_a_command_back_to_a_session_is_taken(self):
+        leave = self.leave()
+        back = 'claude --resume ' + self.ID
+        for text, taken in ((back, True), ('cd C:\\tmp\\b; ' + back, True), ("cd 'C:\\Mis cosas\\it''s'; " + back, True),
+                            ("cd '/tmp/my dir/it'\\''s'; " + back, True), ('cd /Users/me/b; ' + back, True),
+                            ('calc', False), (back + '; calc', False), ('cd C:\\b; calc; ' + back, False),
+                            ("cd '/tmp/a\x1b[2Jb'; " + back, False), ('', False)):
+            self.assertEqual(bool(leave.COMMAND.fullmatch(text)), taken, text)
+        self.assertEqual(leave.main(['calc']), 2)
+        self.assertEqual(leave.main(['--wait', 'x', back]), 2)
+        self.assertEqual(leave.main(['--wait', '1', 'calc']), 2)
+
+    def test_the_screen_is_cleared_and_the_command_written_below_how_to_come_back(self):
+        leave = self.leave()
+        said = leave.farewell('claude --resume ' + self.ID)
+        self.assertIn('\x1b[2J\x1b[H', said)
+        self.assertGreater(said.index('Para volver a esta conversación:'), said.index('\x1b[2J'))
+        self.assertGreater(said.index('claude --resume ' + self.ID), said.index('Para volver'))
+        self.assertEqual(leave.farewell(''), leave.CLEAR)
+
+    def test_claude_code_is_found_past_pythons_own_launcher(self):
+        leave = self.leave()
+        self.assertEqual(leave.claude_pid([(10, 'python.exe'), (20, 'claude.exe'), (30, 'pwsh.exe')]), 20)
+        self.assertEqual(leave.claude_pid([(10, '/Users/me/.local/bin/claude'), (30, 'zsh')]), 10)
+        # Run by node, under no name of its own: the nearest ancestor that is not Python's launcher.
+        self.assertEqual(leave.claude_pid([(10, 'python.exe'), (20, 'node.exe'), (30, 'pwsh.exe')]), 20)
+
+    def test_the_waiter_starts_with_claude_codes_pid_and_the_command_and_outlives_it(self):
+        leave = self.leave()
+        started = []
+        leave.tty_of = lambda pid: '/dev/ttys001'
+        leave.start('claude --resume ' + self.ID, popen=lambda argv, **options: started.append((argv, options)), parent=77)
+        argv, options = started[0]
+        self.assertEqual(argv[1:5], [os.path.abspath(leave.__file__), '--wait', '77', 'claude --resume ' + self.ID])
+        if sys.platform == 'win32':
+            self.assertTrue(options['creationflags'] & 0x00000200)
+        else:
+            self.assertTrue(options['start_new_session'])
+            self.assertEqual(argv[5], '/dev/ttys001')
 
 
 class HeldAnswers(unittest.TestCase):

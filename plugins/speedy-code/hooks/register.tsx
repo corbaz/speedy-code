@@ -3263,10 +3263,12 @@ export function leaveCommand (id: string, folder: string, terminal: string, os: 
   const command = `claude --resume ${id}`
   const caseless = os === 'windows'
   if (!folder || !terminal || pathKey(folder, caseless).replace(/\/+$/, '') === pathKey(terminal, caseless).replace(/\/+$/, '')) return command
+  // A name that holds what a terminal reads as an order to it is never written there: the command alone.
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(folder)) return command
   const native = os === 'windows' ? folder.replace(/\//g, '\\') : folder
   // PowerShell doubles a quote inside single quotes, and reads the typographic ones (‘ ’ ‚ ‛) as quotes too;
-  // a POSIX shell closes the quotes around an escaped one.
-  const quoted = /^[\w.:\\/~-]+$/.test(native)
+  // a POSIX shell closes the quotes around an escaped one, and reads a bare \\ as an escape.
+  const quoted = (os === 'windows' ? /^[\w.:\\/-]+$/ : /^[\w.:/-]+$/).test(native)
     ? native
     : `'${os === 'windows' ? native.replace(/['\u2018\u2019\u201a\u201b]/g, quote => quote + quote) : native.replace(/'/g, "'\\''")}'`
   return `cd ${quoted}; ${command}`

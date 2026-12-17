@@ -2651,6 +2651,9 @@ test('the command back to a session goes to its folder first when it is not the 
   expect(leaveCommand('a1b2-c3', "/tmp/my dir/it's", '/tmp', 'mac')).toBe("cd '/tmp/my dir/it'\\''s'; claude --resume a1b2-c3")
   // PowerShell reads a typographic quote as a quote: each is doubled inside the quotes, as the plain one.
   expect(leaveCommand('a1b2-c3', 'C:/x\u2019; calc; \u2019', 'C:/A', 'windows')).toBe("cd 'C:\\x\u2019\u2019; calc; \u2019\u2019'; claude --resume a1b2-c3")
+  // A bare \\ is an escape to a POSIX shell: such a folder is quoted. A name with an escape sequence is never written.
+  expect(leaveCommand('a1b2-c3', '/tmp/a\\b', '/tmp', 'mac')).toBe("cd '/tmp/a\\b'; claude --resume a1b2-c3")
+  expect(leaveCommand('a1b2-c3', '/tmp/a\u001b[2Jb', '/tmp', 'mac')).toBe('claude --resume a1b2-c3')
   // Capitals part folders outside Windows; an id that is not one gives no command; no folder known, the command alone.
   expect(leaveCommand('a1b2-c3', '/Users/me/A', '/Users/me/a', 'mac')).toBe('cd /Users/me/A; claude --resume a1b2-c3')
   expect(leaveCommand("a'; calc", 'C:/B', 'C:/A', 'windows')).toBe('')
