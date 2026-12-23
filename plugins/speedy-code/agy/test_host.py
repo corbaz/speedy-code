@@ -2478,6 +2478,81 @@ class LiveLimits(unittest.TestCase):
         self.assertEqual(one.usage['gemini-5h']['remaining_fraction'], 0.98)
 
 
+class ModelsAsked(unittest.TestCase):
+    """`agy models` asked now and then: a model agy did not list before is told on the bar, once."""
+    BEFORE = 'Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n'
+    AFTER = BEFORE + 'claude-opus-5-6-low\tClaude Opus 5.6 (Low)\nclaude-opus-5-6-high\tClaude Opus 5.6 (High)\n'
+
+    def a_host(self):
+        one = object.__new__(host.Host)
+        one.models, one.said = None, []
+        one.say = one.said.append
+        return one
+
+    def test_the_first_list_is_remembered_in_silence_and_a_model_added_later_is_told_once(self):
+        answer = {'stdout': self.BEFORE, 'returncode': 0}
+        asked = []
+
+        def run(argv, **options):
+            asked.append((argv, options))
+            return type('Done', (), dict(answer))()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host, 'state_dir', lambda: folder), \
+                mock.patch.object(host.subprocess, 'run', run):
+            one = self.a_host()
+            one.ask_models()
+            self.assertEqual(asked[0][0][1:], ['models'])
+            self.assertEqual(asked[0][1]['timeout'], host.USAGE_TIMEOUT)
+            if sys.platform == 'win32':
+                self.assertEqual(asked[0][1]['creationflags'], host.speedy.NO_WINDOW)
+            # Nothing to compare with yet: remembered, not told.
+            self.assertEqual(one.said, [])
+            self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5'])
+            answer['stdout'] = self.AFTER
+            one.ask_models()
+            self.assertEqual(one.said, ['hay un modelo nuevo: Claude Opus 5.6. Está en el menú del modelo.'])
+            self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5', 'Claude Opus 5.6'])
+            one.ask_models()
+            self.assertEqual(len(one.said), 1)
+            # A host started after it was kept has nothing new to tell.
+            other = self.a_host()
+            other.ask_models()
+            self.assertEqual(other.said, [])
+            # A model that leaves agy's list and comes back was offered before: not told again.
+            answer['stdout'] = self.BEFORE
+            one.ask_models()
+            answer['stdout'] = self.AFTER
+            one.ask_models()
+            self.assertEqual(len(one.said), 1)
+
+    def test_agy_failing_slow_or_listing_nothing_keeps_what_was_known(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host, 'state_dir', lambda: folder):
+            host.speedy.keep_models(folder, ['Gemini Neon'])
+            one = self.a_host()
+            with mock.patch.object(host.subprocess, 'run', side_effect=host.subprocess.TimeoutExpired('agy', 30)):
+                one.ask_models()
+            for failed in ({'stdout': 'claude-opus-5-6-low\tClaude Opus 5.6 (Low)\n', 'returncode': 1},
+                           {'stdout': 'Fetching available models...\n', 'returncode': 0}):
+                with mock.patch.object(host.subprocess, 'run', lambda argv, **options: type('Done', (), dict(failed))()):
+                    one.ask_models()
+            self.assertEqual(one.said, [])
+            self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon'])
+
+    def test_the_list_is_asked_at_the_start_and_then_every_hour(self):
+        one = self.a_host()
+        one.models_asked = None
+        asked = []
+        one.ask_models = lambda: asked.append(1)
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0):
+            one.follow_models()
+            one.follow_models()
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0 + host.MODELS_SECONDS - 1):
+            one.follow_models()
+        self.assertEqual(asked, [1])
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0 + host.MODELS_SECONDS):
+            one.follow_models()
+        self.assertEqual(asked, [1, 1])
+
+
 class ModeQueries(unittest.TestCase):
     def test_mode_queries_answered_by_the_host_at_once(self):
         found = host.OutputFilter()

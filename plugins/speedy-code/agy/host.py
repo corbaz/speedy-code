@@ -1528,6 +1528,8 @@ def clipboard_text():
 # status line only when something happens in the session, and the quota it hands it then can be hours old.
 USAGE_SECONDS = 60
 USAGE_TIMEOUT = 30
+# How often agy is asked which models it has: a new one is told on the bar.
+MODELS_SECONDS = 3600
 
 
 def usage_quota(text):
@@ -1648,6 +1650,9 @@ class Host:
         # The limits `agy usage` gave last (follow_usage).
         self.usage = {}
         self.version = ''
+        # The models agy listed so far (None: not read yet), and when it was last asked.
+        self.models = None
+        self.models_asked = None
         self.noted = 0
 
     def agy_argv(self, conversation=None, fresh=False):
@@ -1836,7 +1841,42 @@ class Host:
         while not self.closing.is_set():
             self.ask_version()
             self.ask_usage()
+            self.follow_models()
             self.closing.wait(USAGE_SECONDS)
+
+    def follow_models(self):
+        """Asks for agy's models at the start and then every MODELS_SECONDS: it is a request of agy's own."""
+        now = time.monotonic()
+        if self.models_asked is None or now - self.models_asked >= MODELS_SECONDS:
+            self.models_asked = now
+            self.ask_models()
+
+    def ask_models(self):
+        """`agy models`, hidden: a model agy did not list before is told on the bar, once. The model menu is agy's
+        own (`/model`) and has it already; this only says that it is there. The names seen are kept for the next
+        hosts; the first list ever is remembered in silence, with nothing to compare it with."""
+        options = {'creationflags': speedy.NO_WINDOW} if sys.platform == 'win32' else {}
+        try:
+            done = subprocess.run([real_agy(), 'models'], capture_output=True, text=True, encoding='utf-8',
+                                  errors='replace', stdin=subprocess.DEVNULL, timeout=USAGE_TIMEOUT, **options)
+        except (OSError, subprocess.SubprocessError) as error:
+            debug('models', repr(error))
+            return
+        names = speedy.model_names(done.stdout) if done.returncode == 0 else []
+        if not names:
+            return
+        if self.models is None:
+            self.models = speedy.read_models(state_dir())
+        if self.models is None:
+            self.models = names
+            speedy.keep_models(state_dir(), names)
+            return
+        new = [name for name in names if name not in self.models]
+        if not new:
+            return
+        self.models = self.models + new
+        speedy.keep_models(state_dir(), new)
+        self.say(speedy.new_models_note(new))
 
     def ask_version(self):
         """speedy-code's version from git, the one Claude Code and OpenCode show too; the line drawn again when

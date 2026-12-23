@@ -130,6 +130,16 @@ server every minute) and draws the line with those limits over agy's. Each reset
 (`reset_time`), never the seconds left counted again at each redraw. Google AI Pro has a 5-hour and a weekly
 limit; there is no monthly one.
 
+## New models
+
+The model button opens agy's own list (`/model`), which already has a model the day agy offers it. The host
+adds the notice: it asks `agy models` as it starts and every hour (hidden), and when agy lists a model it did
+not list before, a note on the bar says so once: **speedy: hay un modelo nuevo: Claude Opus 5.6. Está en el
+menú del modelo.** (several: `hay modelos nuevos: A · B · C (+2 más)`). A model is its name without the
+effort agy lists it at (`Claude Opus 5.6 (High)` and `(Low)` are one). The names seen are kept in
+`models.json`, in the host's state folder, for every host; the first list ever is remembered in silence, with
+nothing to compare it with, and agy failing or listing nothing changes nothing.
+
 ## speedy-code's version (vyy.mmdd(hhmm))
 
 The status line ends with speedy-code's version, the same one Claude Code and OpenCode show: the moment of

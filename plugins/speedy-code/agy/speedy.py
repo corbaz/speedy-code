@@ -563,6 +563,72 @@ def record_folder(state, conversation, folder, overwrite=True):
     return True
 
 
+MODELS_FILE = 'models.json'
+MODELS_KEPT = 500
+# What follows a model's name in `agy models`: the effort that line is of.
+MODEL_EFFORT = re.compile(r'\s*\((?:minimal|low|medium|high|xhigh|max)\)$', re.IGNORECASE)
+MODEL_LISTED = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+# A name is written on the bar: letters, digits and plain punctuation alone.
+MODEL_NAME = re.compile(r'[^\W_](?:[\w .()+-]{0,38}[\w)])?')
+
+
+def model_names(text):
+    """The models `agy models` printed (`id<TAB>Name (Effort)` a line), each named once without its effort, in
+    agy's order; a line that is talk, an error, or not plain text is none."""
+    names = []
+    for line in text.splitlines():
+        ident, tab, shown = line.partition('\t')
+        name = MODEL_EFFORT.sub('', shown.strip())
+        if tab and MODEL_LISTED.fullmatch(ident.strip()) and MODEL_NAME.fullmatch(name) and name not in names:
+            names.append(name)
+    return names
+
+
+def read_models(state):
+    """The names of the models seen so far, from the host's state folder `state`; None when none were kept yet
+    (not the same as an empty list: with nothing to compare with, nothing is new)."""
+    try:
+        with open(os.path.join(state, MODELS_FILE), encoding='utf-8') as file:
+            found = json.load(file)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(found, list):
+        return None
+    return [name for name in found if isinstance(name, str) and MODEL_NAME.fullmatch(name)]
+
+
+def keep_models(state, names):
+    """Adds `names` to the models seen so far, the newest MODELS_KEPT kept: what another host kept meanwhile
+    stays. False when it could not be written."""
+    kept = read_models(state) or []
+    kept = (kept + [name for name in names if name not in kept])[-MODELS_KEPT:]
+    path = os.path.join(state, MODELS_FILE)
+    # A name of this process's own: two hosts writing at once never share a file.
+    temporary = '%s.%d.tmp' % (path, os.getpid())
+    try:
+        with open(temporary, 'w', encoding='utf-8') as file:
+            json.dump(kept, file, ensure_ascii=False)
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def new_models_note(names):
+    """The notice of the models named in `names`, three named at most, as Claude Code's speedy words it; ''
+    with none."""
+    if not names:
+        return ''
+    shown = ' · '.join(names[:3]) + (' (+%d más)' % (len(names) - 3) if len(names) > 3 else '')
+    if len(names) == 1:
+        return 'hay un modelo nuevo: %s. Está en el menú del modelo.' % shown
+    return 'hay modelos nuevos: %s. Están en el menú del modelo.' % shown
+
+
 COMMITS_SHOWN = 20
 # What commit_list gives when git cannot be run, fails or takes too long: not the same as no repository.
 COMMITS_UNREADABLE = object()

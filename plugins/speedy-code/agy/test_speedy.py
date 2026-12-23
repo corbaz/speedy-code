@@ -779,6 +779,51 @@ class Place(unittest.TestCase):
         self.assertEqual((len(long), long[0], long[-3:]), (40, '…', 'aaa'))
 
 
+class Models(unittest.TestCase):
+    """What `agy models` prints: a line of talk, then `id<TAB>Name (Effort)` for each model at each effort."""
+    LISTED = ('Fetching available models...\n'
+              'gemini-4-neon-high\tGemini Neon (High)\n'
+              'gemini-4-neon-xhigh\tGemini Neon (XHigh)\n'
+              'gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n'
+              'claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n'
+              'claude-opus-5-5-high\tClaude Opus 5.5 (High)\n')
+
+    def test_each_model_is_named_once_without_its_effort(self):
+        self.assertEqual(speedy.model_names(self.LISTED), ['Gemini Neon', 'Orchestrator (Neon)', 'Claude Opus 5.5'])
+        # Talk and errors are no models.
+        self.assertEqual(speedy.model_names('Fetching available models...\nerror: not signed in\n'), [])
+        # Nor is a line whose id or name is not plain: the name is written on the bar.
+        self.assertEqual(speedy.model_names('bad id!\tName (High)\nok-1\tEvil\x1b[2J (High)\n\t\n'), [])
+        self.assertEqual(speedy.model_names(''), [])
+
+    def test_the_names_seen_are_kept_merged_and_read_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            # None is "never kept": an empty list would tell every model as new.
+            self.assertIsNone(speedy.read_models(folder))
+            self.assertTrue(speedy.keep_models(folder, ['Gemini Neon', 'Claude Opus 5.5']))
+            self.assertEqual(speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5'])
+            # What another host kept meanwhile stays: the names are added to the file's.
+            self.assertTrue(speedy.keep_models(folder, ['Claude Opus 5.5', 'Claude Opus 5.6']))
+            self.assertEqual(speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5', 'Claude Opus 5.6'])
+            with open(os.path.join(folder, speedy.MODELS_FILE), 'w', encoding='utf-8') as file:
+                file.write('{"not": "a list"}')
+            self.assertIsNone(speedy.read_models(folder))
+            with open(os.path.join(folder, speedy.MODELS_FILE), 'w', encoding='utf-8') as file:
+                json.dump(['Gemini Neon', 7, 'Evil\x1b[2J'], file)
+            self.assertEqual(speedy.read_models(folder), ['Gemini Neon'])
+        # A folder that cannot be written says so.
+        self.assertFalse(speedy.keep_models(os.path.join(folder, 'gone', 'deeper'), ['Gemini Neon']))
+
+    def test_the_note_names_three_models_at_most(self):
+        self.assertEqual(speedy.new_models_note([]), '')
+        self.assertEqual(speedy.new_models_note(['Claude Opus 5.6']),
+                         'hay un modelo nuevo: Claude Opus 5.6. Está en el menú del modelo.')
+        self.assertEqual(speedy.new_models_note(['Claude Opus 5.6', 'Claude Sonnet 5.6']),
+                         'hay modelos nuevos: Claude Opus 5.6 · Claude Sonnet 5.6. Están en el menú del modelo.')
+        self.assertEqual(speedy.new_models_note(['A', 'B', 'C', 'D', 'E']),
+                         'hay modelos nuevos: A · B · C (+2 más). Están en el menú del modelo.')
+
+
 if __name__ == '__main__':
     unittest.main()
 
