@@ -6767,6 +6767,11 @@ const MODELS_MOST = 8
 const MODELS_TOLD_MOST = 200
 /** How long after a start that got no answer the list is asked for once more, before the hourly turn. */
 const MODELS_RETRY_MS = 60000
+/**
+ * How long the notice of a new model stays: it comes as the session starts, while the screen is still being
+ * drawn, and it is told once. On the line by the prompt, whole: the floating box cuts a text this long.
+ */
+const MODELS_NOTE_MS = 20000
 /** What `/model` is handed: a Claude model's id and nothing else, whoever wrote it. */
 const MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+){0,5}$/
 const MODEL_NAME = /^[\p{L}\p{N} .()-]{1,30}$/u
@@ -6859,7 +6864,7 @@ async function followModels ($: EngineInterface): Promise<boolean> {
   if (names.length) {
     toldModels = [...toldModels, ...names].slice(-MODELS_TOLD_MOST)
     await $.store.set('modelsTold', toldModels).catch(() => undefined)
-    $.ui.toast(newModelsNote(names))
+    $.ui.toast(newModelsNote(names), { place: 'bar', key: 'models', timeoutMs: MODELS_NOTE_MS })
   }
   return true
 }

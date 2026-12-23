@@ -139,8 +139,9 @@ their color. Pick a model, an effort or both, then **Aplicar**: it runs `/model 
 The menu's models are Anthropic's own list, not one written in the mod: an interactive session asks
 `https://api.anthropic.com/v1/models` as it starts and every hour, and keeps of each line the model made
 last, so a new model is in the menu with no new version of the mod. When the list has a model the menu did
-not offer, a toast says so once: **hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del
-modelo.** The request carries the session's own sign-in as a handle the engine gives
+not offer, a notice says so once: **speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú
+del modelo.** It is a line by the prompt (`place: 'bar'`), for 20 seconds: it comes as the session starts,
+and the floating box of the other toasts cuts a text this long. The request carries the session's own sign-in as a handle the engine gives
 (`$.session.authorize()`): the mod never holds the credential, and the engine sends it to Anthropic alone.
 With no sign-in of Anthropic's (another provider, a gateway) nothing is asked; with
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set the engine refuses the request; either way, or with no answer,

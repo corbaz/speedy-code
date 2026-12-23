@@ -16,6 +16,8 @@ import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
 const TOASTS: string[] = []
+/** Where and for how long each of those was asked to show. */
+const PLACED: Array<{ text: string; place?: string; key?: string; timeoutMs?: number }> = []
 /**
  * What `git` says for the commits menu, as it does in a folder that is a repository with commits (`list`, `log`
  * holding what `git log` prints), one with none (`empty`), or no repository (`none`); `asked` is each folder it was asked in.
@@ -759,7 +761,7 @@ for (const row of BUTTONS) {
 async function footerSession ($: Engine, on: On, store: Record<string, unknown>, clipboard = '', mic = { on: false } as { on: boolean; endsOnStop?: boolean }, polish = { reply: '', sent: [] as string[] }, system: 'windows' | 'mac' = 'windows', talks = { on: false }, reply = '') {
   const w = world(on, store, reply, talks, clipboard, mic, polish, true, { on: false }, system)
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>modes</Text> })
-  on('ui.toast', (_, e) => { TOASTS.push(e.text); return { value: undefined } })
+  on('ui.toast', (_, e) => { TOASTS.push(e.text); PLACED.push({ text: e.text, place: e.place, key: e.key, timeoutMs: e.timeoutMs }); return { value: undefined } })
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   return { w, ui: await $.ui.mount(FOOTER) }
 }
@@ -2880,6 +2882,7 @@ test('newModelNames are the names not offered before, and newModelsNote tells th
 
 test('the model menu follows Anthropic’s list: asked with the session’s sign-in, a model not offered before is told once and the menu has it', { timeoutMs: 30000 }, async ($, on) => {
   TOASTS.length = 0
+  PLACED.length = 0
   const asked: Array<{ url: string; auth?: string; version?: string }> = []
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
@@ -2893,6 +2896,8 @@ test('the model menu follows Anthropic’s list: asked with the session’s sign
   expect(asked).toEqual([{ url: 'https://api.anthropic.com/v1/models?limit=100', auth: 'held-1', version: '2023-06-01' }])
   const told = 'speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.'
   expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([told])
+  // On the line by the prompt, for long enough to be read: it is told once.
+  expect(PLACED.filter(one => one.text.includes('modelo'))).toEqual([{ text: 'speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.', place: 'bar', key: 'models', timeoutMs: 20000 }])
   expect(w.kept.models).toEqual(NEWEST)
   expect(w.kept.modelsTold).toEqual(['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 5.6', 'Sonnet 5.6'])
   // The model in use is an older one now: the footer still names it, and the menu offers the newest of each line.
