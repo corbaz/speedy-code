@@ -1879,6 +1879,9 @@ class Host:
         known = self.models or []
         self.models = known + [name for name in kept or [] if name not in known]
         new = [name for name in names if name not in self.models]
+        if new and not getattr(self, 'notices_on', False) and getattr(self, 'settings', None) is not None:
+            # The notices are off in ⚙ (flash draws no note): not kept as told, so it is told once they are on.
+            return True
         if new:
             self.models = self.models + new
             speedy.keep_models(state_dir(), new)

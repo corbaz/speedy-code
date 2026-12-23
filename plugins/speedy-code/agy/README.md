@@ -139,7 +139,7 @@ menú del modelo.** (several: `hay modelos nuevos: A · B · C (+2 más)`). A mo
 effort agy lists it at (`Claude Opus 5.6 (High)` and `(Low)` are one). The names seen are kept in
 `model-names.json`, in the host's state folder, for every host, and read again at each look: with several
 hosts open the first to see a model tells it, the others do not. The first list ever is remembered in silence,
-with nothing to compare it with. agy failing or listing nothing changes nothing, and is asked again five
+with nothing to compare it with. With the notices off in ⚙ a new model waits: it is told once they are on. agy failing or listing nothing changes nothing, and is asked again five
 minutes later, not an hour.
 
 ## speedy-code's version (vyy.mmdd(hhmm))

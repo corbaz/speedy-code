@@ -2551,6 +2551,24 @@ class ModelsAsked(unittest.TestCase):
             self.assertEqual(first.said, ['hay un modelo nuevo: Claude Opus 5.6. Está en el menú del modelo.'])
             self.assertEqual(second.said, [])
 
+    def test_with_the_notices_off_a_new_model_waits_to_be_told_until_they_are_on(self):
+        answer = {'stdout': self.BEFORE, 'returncode': 0}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host, 'state_dir', lambda: folder), \
+                mock.patch.object(host.subprocess, 'run', lambda argv, **options: type('Done', (), dict(answer))()):
+            one = self.a_host()
+            one.ask_models()
+            # ⚙ → avisos apagados: flash() draws no note.
+            one.settings, one.notices_on = object(), False
+            answer['stdout'] = self.AFTER
+            self.assertTrue(one.ask_models())
+            self.assertEqual(one.said, [])
+            # Not kept as told: it would never be read.
+            self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5'])
+            one.notices_on = True
+            one.ask_models()
+            self.assertEqual(one.said, ['hay un modelo nuevo: Claude Opus 5.6. Está en el menú del modelo.'])
+            self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5', 'Claude Opus 5.6'])
+
     def test_a_first_request_with_no_list_is_made_again_in_minutes_not_in_an_hour(self):
         one = self.a_host()
         one.models_asked = None

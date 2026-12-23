@@ -2855,6 +2855,8 @@ const NEWEST = [
 
 test('offeredModels: the newest model of each line, the most capable line first, out of rows that are well made alone', () => {
   expect(offeredModels(ANTHROPIC_LIST)).toEqual(NEWEST)
+  // An id as long as a page is no id: it is what `/model` is run with.
+  expect(offeredModels({ data: [listed(`claude-opus-${'9'.repeat(90)}`, 'Claude Opus 9', '2027-01-01', 'opus')] })).toEqual([])
   // The order asked in does not matter, and a line the answer does not name is read off the id.
   expect(offeredModels({ data: [listed('claude-opus-5-5', 'Claude Opus 5.5', '2026-09-21'), listed('claude-opus-5-6', 'Claude Opus 5.6', '2026-12-21')] }))
     .toEqual([{ id: 'claude-opus-5-6', name: 'Opus 5.6', line: 'opus' }])

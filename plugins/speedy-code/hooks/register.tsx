@@ -6774,13 +6774,15 @@ const MODELS_RETRY_MS = 60000
 const MODELS_NOTE_MS = 20000
 /** What `/model` is handed: a Claude model's id and nothing else, whoever wrote it. */
 const MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+){0,5}$/
+/** An id's length at most: the longest so far has 26 characters. */
+const MODEL_ID_MOST = 64
 const MODEL_NAME = /^[\p{L}\p{N} .()-]{1,30}$/u
 const MODEL_LINE = /^[a-z]{1,20}$/
 
 /** Whether `one` is a model as the menu keeps it: an id `/model` takes, a name that is plain text, a line. */
 function isOffered (one: unknown): one is Offered {
   const { id, name, line } = (one ?? {}) as Record<string, unknown>
-  return typeof id === 'string' && MODEL_ID.test(id) && typeof name === 'string' && MODEL_NAME.test(name) &&
+  return typeof id === 'string' && id.length <= MODEL_ID_MOST && MODEL_ID.test(id) && typeof name === 'string' && MODEL_NAME.test(name) &&
     typeof line === 'string' && MODEL_LINE.test(line)
 }
 
@@ -6854,17 +6856,20 @@ async function followModels ($: EngineInterface): Promise<boolean> {
   try { answer = JSON.parse(answered.text) } catch { return false }
   const listed = offeredModels(answer)
   if (!listed.length) return false
-  if (listed.length !== offered.length || listed.some((one, at) => one.id !== offered[at]?.id || one.name !== offered[at]?.name)) {
-    offered = listed
-    await $.store.set('models', listed).catch(() => undefined)
-    $.ui.invalidate('ui.render')
-  }
+  // The names told are kept before the list is: a window that starts between the two finds the old list with
+  // the new names told, and tells nothing. The other way round it would take the names as told, and no window
+  // would tell them.
   toldModels = [...new Set([...toldModels, ...(await keptTold($))])]
   const names = newModelNames(toldModels, listed)
   if (names.length) {
     toldModels = [...toldModels, ...names].slice(-MODELS_TOLD_MOST)
     await $.store.set('modelsTold', toldModels).catch(() => undefined)
     $.ui.toast(newModelsNote(names), { place: 'bar', key: 'models', timeoutMs: MODELS_NOTE_MS })
+  }
+  if (listed.length !== offered.length || listed.some((one, at) => one.id !== offered[at]?.id || one.name !== offered[at]?.name)) {
+    offered = listed
+    await $.store.set('models', listed).catch(() => undefined)
+    $.ui.invalidate('ui.render')
   }
   return true
 }
