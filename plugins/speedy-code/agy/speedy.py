@@ -563,7 +563,7 @@ def record_folder(state, conversation, folder, overwrite=True):
     return True
 
 
-MODELS_FILE = 'models.json'
+MODELS_FILE = 'model-names.json'
 MODELS_KEPT = 500
 # What follows a model's name in `agy models`: the effort that line is of.
 MODEL_EFFORT = re.compile(r'\s*\((?:minimal|low|medium|high|xhigh|max)\)$', re.IGNORECASE)
