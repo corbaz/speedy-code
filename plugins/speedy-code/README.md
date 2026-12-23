@@ -142,9 +142,12 @@ last, so a new model is in the menu with no new version of the mod. When the lis
 not offer, a toast says so once: **hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del
 modelo.** The request carries the session's own sign-in as a handle the engine gives
 (`$.session.authorize()`): the mod never holds the credential, and the engine sends it to Anthropic alone.
-With no sign-in of Anthropic's (another provider, a gateway), with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
-set, or with no answer, nothing is asked or told and the menu is the last list kept (in the mod's store,
-under `models`); a first start has the one written in the mod. A model in use that the menu lacks (an
+With no sign-in of Anthropic's (another provider, a gateway) nothing is asked; with
+`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set the engine refuses the request; either way, or with no answer,
+nothing is told and the menu is the last list kept (in the mod's store, under `models`); a first start has
+the one written in the mod, and a start that got no answer asks once more a minute later. A model counts as
+new once: the names offered at some time are kept (`modelsTold`), so one that leaves the list and comes back,
+or comes under a dated id, is not told again. A model in use that the menu lacks (an
 older one of its line) is still named in the footer, as `Opus 5.5`.
 
 ## Icons

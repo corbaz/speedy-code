@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { offeredModels, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -2815,6 +2815,9 @@ test('an update that cannot be taken says why, keeps the mark, and reloads nothi
 test('modelOf knows a model by its id, a dated or [1m] id, and its alias', () => {
   expect(modelOf('claude-opus-5-5')?.[1]).toBe('Opus 5.5')
   expect(modelOf('claude-opus-5-5[1m]')?.[1]).toBe('Opus 5.5')
+  expect(modelOf('claude-opus-5-5-20260921')?.[1]).toBe('Opus 5.5')
+  // A longer id that only starts the same is another model.
+  expect(modelOf('claude-opus-5-5-fast')).toBeUndefined()
   expect(modelOf('sonnet')?.[1]).toBe('Sonnet 5.5')
   expect(modelOf('claude-fable-5-2')?.[1]).toBe('Fable 5.2')
   expect(modelOf('claude-opus-4-8')).toBeUndefined()
@@ -2863,12 +2866,16 @@ test('offeredModels: the newest model of each line, the most capable line first,
   expect(offeredModels(undefined)).toEqual([])
 })
 
-test('newModelsNote names the models that were not offered before, three at most, and says nothing with none', () => {
-  const before = [{ id: 'claude-opus-5-5', name: 'Opus 5.5', line: 'opus' }, { id: 'claude-haiku-5-5', name: 'Haiku 5.5', line: 'haiku' }]
-  expect(newModelsNote(before, before)).toBe('')
-  expect(newModelsNote(before, [{ id: 'claude-opus-5-6', name: 'Opus 5.6', line: 'opus' }, before[1]])).toBe('speedy-code: hay un modelo nuevo: Opus 5.6. Está en el menú del modelo.')
-  expect(newModelsNote(before, NEWEST)).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.')
-  expect(newModelsNote([], [...NEWEST, { id: 'claude-saga-1', name: 'Saga 1', line: 'saga' }])).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6 (+2 más). Están en el menú del modelo.')
+test('newModelNames are the names not offered before, and newModelsNote tells them, three at most', () => {
+  const known = ['Opus 5.5', 'Haiku 5.5']
+  expect(newModelNames(known, [{ id: 'claude-opus-5-5', name: 'Opus 5.5', line: 'opus' }])).toEqual([])
+  // One model listed under a dated id is the model it was: its name is known.
+  expect(newModelNames(known, [{ id: 'claude-haiku-5-5-20261007', name: 'Haiku 5.5', line: 'haiku' }])).toEqual([])
+  expect(newModelNames(known, NEWEST)).toEqual(['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6'])
+  expect(newModelsNote([])).toBe('')
+  expect(newModelsNote(['Opus 5.6'])).toBe('speedy-code: hay un modelo nuevo: Opus 5.6. Está en el menú del modelo.')
+  expect(newModelsNote(['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6'])).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.')
+  expect(newModelsNote(['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 6', 'Saga 1'])).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6 (+2 más). Están en el menú del modelo.')
 })
 
 test('the model menu follows Anthropic’s list: asked with the session’s sign-in, a model not offered before is told once and the menu has it', { timeoutMs: 30000 }, async ($, on) => {
@@ -2887,6 +2894,7 @@ test('the model menu follows Anthropic’s list: asked with the session’s sign
   const told = 'speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.'
   expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([told])
   expect(w.kept.models).toEqual(NEWEST)
+  expect(w.kept.modelsTold).toEqual(['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 5.6', 'Sonnet 5.6'])
   // The model in use is an older one now: the footer still names it, and the menu offers the newest of each line.
   expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.5 ▾ ')
   await ui.post({ isClicked: true }, { in: 'speedy:model' })
@@ -2914,6 +2922,53 @@ test('the list kept from an earlier session is the menu’s at once, and with no
   expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
   expect(w.kept.models).toEqual(NEWEST)
   expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.6 ▾ ')
+  await ui.unmount()
+})
+
+test('a list that lacks a model for a while, or names it under a dated id, tells nothing when the model is back', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  const answers = [
+    // The account sees no Opus now: the line leaves the menu.
+    { data: ANTHROPIC_LIST.data.filter(one => one.line !== 'opus') },
+    // Opus is back, and the newest Haiku comes under its dated id.
+    { data: [...ANTHROPIC_LIST.data.filter(one => one.line !== 'haiku'), listed('claude-haiku-5-5-20261007', 'Claude Haiku 5.5', '2026-10-07', 'haiku')] },
+  ]
+  on('session.model', () => ({ value: 'claude-haiku-5-5' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(answers.shift() ?? ANTHROPIC_LIST) } }))
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, models: NEWEST, modelsTold: ['Opus 5.6', 'Sonnet 5.6'] })
+  await w.clock.advance(200)
+  expect((w.kept.models as Array<{ line: string }>).map(one => one.line)).toEqual(['fable', 'sonnet', 'haiku'])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await w.clock.advance(200)
+  expect((w.kept.models as Array<{ id: string }>).map(one => one.id)).toEqual(['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5-20261007'])
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
+  // The session runs the plain id and the menu has the dated one: it is still the menu's model in use.
+  await ui.post({ isClicked: true }, { in: 'speedy:model' })
+  const band = await $.ui.mount(BAND)
+  expect((await band.find({ type: 'Text', in: 'speedy:chosen:model:claude-haiku-5-5-20261007' }))?.text?.trim()).toBe('● Haiku 5.5')
+  await band.unmount()
+  await ui.unmount()
+})
+
+test('a request the engine refuses, as with nonessential traffic off, tells nothing; a start with no answer asks once more a minute later', { timeoutMs: 60000 }, async ($, on) => {
+  TOASTS.length = 0
+  let asked = 0
+  let isRefused = true
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  on('http.fetch', () => { asked += 1; return isRefused ? { deny: 'nonessential traffic is off' } : { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ANTHROPIC_LIST) } } })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await w.clock.advance(200)
+  expect(asked).toBe(1)
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
+  expect(w.kept.models).toBeUndefined()
+  expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.5 ▾ ')
+  // A minute later it is asked again, once, and this time it answers.
+  isRefused = false
+  await w.clock.advance(60000)
+  expect(asked).toBe(2)
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual(['speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.'])
   await ui.unmount()
 })
 

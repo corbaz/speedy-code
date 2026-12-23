@@ -280,6 +280,8 @@ const BUILT_IN: readonly Offered[] = [
 ]
 /** The models the menu offers now: Anthropic's list as last answered, here or in an earlier session (see followModels). */
 let offered: readonly Offered[] = BUILT_IN
+/** The names of the models offered at some time: one of them listed again, after a list that lacked it, is not new. */
+let toldModels: readonly string[] = BUILT_IN.map(one => one.name)
 const MODEL_COLOR = '#ffa94d'
 /**
  * The status line's levels, in percent used, as they start out: the context turns yellow at 60% and red
@@ -6762,6 +6764,10 @@ const MODELS_URL = 'https://api.anthropic.com/v1/models?limit=100'
 const MODELS_CHECK_MS = 3600000
 /** The rows the menu has at most: a line each, and Anthropic has four. */
 const MODELS_MOST = 8
+/** The names kept as offered at some time, the newest. */
+const MODELS_TOLD_MOST = 200
+/** How long after a start that got no answer the list is asked for once more, before the hourly turn. */
+const MODELS_RETRY_MS = 60000
 /** What `/model` is handed: a Claude model's id and nothing else, whoever wrote it. */
 const MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+){0,5}$/
 const MODEL_NAME = /^[\p{L}\p{N} .()-]{1,30}$/u
@@ -6798,9 +6804,13 @@ export function offeredModels (answer: unknown): Offered[] {
     .map(({ id, name, line }) => ({ id, name, line }))
 }
 
-/** The notice of the models `now` has that `before` lacked, three named at most; empty with none. */
-export function newModelsNote (before: readonly Offered[], now: readonly Offered[]): string {
-  const names = now.filter(one => !before.some(had => had.id === one.id)).map(one => one.name)
+/** The names `now` has that `known` lacks: by name, since one model can be listed under a dated id and a plain one. */
+export function newModelNames (known: readonly string[], now: readonly Offered[]): string[] {
+  return now.map(one => one.name).filter((name, at, names) => !known.includes(name) && names.indexOf(name) === at)
+}
+
+/** The notice of the models named in `names`, three named at most; empty with none. */
+export function newModelsNote (names: readonly string[]): string {
   if (!names.length) return ''
   const shown = `${names.slice(0, 3).join(' · ')}${names.length > 3 ? ` (+${names.length - 3} más)` : ''}`
   return names.length === 1
@@ -6816,26 +6826,41 @@ async function keptModels ($: EngineInterface): Promise<readonly Offered[] | und
     : undefined
 }
 
+/** The names an earlier session kept as offered at some time, those that are plain text. */
+async function keptTold ($: EngineInterface): Promise<string[]> {
+  const kept = await $.store.get('modelsTold').catch(() => undefined)
+  return Array.isArray(kept) ? kept.filter((one): one is string => typeof one === 'string' && MODEL_NAME.test(one)).slice(-MODELS_TOLD_MOST) : []
+}
+
 /**
  * Asks Anthropic which models there are, so the menu offers a new one with no new version of the mod. The
  * request carries the session's own sign-in as the engine's handle (the mod never holds the credential, and
- * the engine sends it to Anthropic alone); with no such sign-in (another provider, a gateway) nothing is asked.
- * A list that differs is kept for the next sessions, and the models it adds are told once.
+ * the engine sends it to Anthropic alone, and refuses it while CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is
+ * set); with no such sign-in (another provider, a gateway) nothing is asked. A list that differs is kept for
+ * the next sessions, and a model never offered before is told once. False when there was no list to read.
  */
-async function followModels ($: EngineInterface) {
+async function followModels ($: EngineInterface): Promise<boolean> {
   const held = await $.session.authorize().catch(() => null)
-  if (!held) return
+  // No sign-in to ask with is no failure to try again after.
+  if (!held) return true
   const answered = await $.http.fetch(MODELS_URL, { headers: { 'anthropic-version': '2023-06-01' }, auth: held.handle, timeoutMs: 15000 }).catch(() => undefined)
-  if (!answered?.ok) return
+  if (!answered?.ok) return false
   let answer: unknown
-  try { answer = JSON.parse(answered.text) } catch { return }
+  try { answer = JSON.parse(answered.text) } catch { return false }
   const listed = offeredModels(answer)
-  if (!listed.length || (listed.length === offered.length && listed.every((one, at) => one.id === offered[at]?.id && one.name === offered[at]?.name))) return
-  const note = newModelsNote(offered, listed)
-  offered = listed
-  await $.store.set('models', listed).catch(() => undefined)
-  if (note) $.ui.toast(note)
-  $.ui.invalidate('ui.render')
+  if (!listed.length) return false
+  if (listed.length !== offered.length || listed.some((one, at) => one.id !== offered[at]?.id || one.name !== offered[at]?.name)) {
+    offered = listed
+    await $.store.set('models', listed).catch(() => undefined)
+    $.ui.invalidate('ui.render')
+  }
+  const names = newModelNames(toldModels, listed)
+  if (names.length) {
+    toldModels = [...toldModels, ...names].slice(-MODELS_TOLD_MOST)
+    await $.store.set('modelsTold', toldModels).catch(() => undefined)
+    $.ui.toast(newModelsNote(names))
+  }
+  return true
 }
 
 /** The menu's rows: each model's id, its name, what its line is for, and its color. */
@@ -6848,14 +6873,17 @@ function modelRows (): Array<readonly [string, string, string, string]> {
 
 /** What the session runs, as an id is compared: lower case, without `[1m]`. */
 const plainModel = (current: string) => current.toLowerCase().replace(/\[.*\]$/, '').trim()
+/** An id without the date a snapshot's has: `claude-opus-4-5-20251101` and `claude-opus-4-5` are one model. */
+const undated = (id: string) => id.replace(/-\d{8}$/, '')
 
 /**
- * The model menu's entry for what the session runs: `claude-opus-5-5`, `claude-opus-5-5[1m]` and the
- * alias `opus` all name the menu's Opus 5.5. Undefined for a model the menu does not offer.
+ * The model menu's entry for what the session runs: `claude-opus-5-5`, `claude-opus-5-5[1m]`, a dated
+ * `claude-opus-5-5-20260921` and the alias `opus` all name the menu's Opus 5.5, whichever of the two ids the
+ * menu has it under. Undefined for a model the menu does not offer.
  */
 export function modelOf (current: string) {
   const name = plainModel(current)
-  const at = offered.findIndex(({ id }) => name === id || name.startsWith(`${id}-`))
+  const at = offered.findIndex(({ id }) => undated(name) === undated(id))
   const found = at >= 0 ? at : offered.findIndex(({ line }) => line === name)
   return found >= 0 ? modelRows()[found] : undefined
 }
@@ -7144,6 +7172,7 @@ async function voiceMenu ($: EngineInterface, e: Drawn, width = 90, rows = 40) {
 export const register: Register = on => {
   isInteractive = true
   offered = BUILT_IN
+  toldModels = BUILT_IN.map(one => one.name)
   current = undefined
   lastAnswer = ''
   takenSelection = ''
@@ -7197,9 +7226,11 @@ export const register: Register = on => {
     $.clock.every(1500, () => followModel($))
     // The models the menu offers: the list an earlier session kept, then Anthropic's own, asked now and every hour.
     offered = (await keptModels($)) ?? BUILT_IN
+    toldModels = [...new Set([...BUILT_IN.map(one => one.name), ...(await keptTold($)), ...offered.map(one => one.name)])]
     if (e.isInteractive) {
-      void followModels($)
-      $.clock.every(MODELS_CHECK_MS, () => followModels($))
+      // A start with no answer (no network yet, Anthropic overloaded) asks once more a minute later.
+      void followModels($).then(isRead => isRead ? undefined : $.clock.sleep(MODELS_RETRY_MS).then(() => followModels($))).catch(() => undefined)
+      $.clock.every(MODELS_CHECK_MS, () => followModels($).catch(() => false))
     }
     // The draft's [Image #N], painted and with a chip each above the prompt: see followDraft.
     if (e.isInteractive) $.clock.every(500, () => followDraft($))
