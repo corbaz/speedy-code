@@ -147,7 +147,7 @@ With no sign-in of Anthropic's (another provider, a gateway) nothing is asked; w
 nothing is told and the menu is the last list kept (in the mod's store, under `models`); a first start has
 the one written in the mod, and a start that got no answer asks once more a minute later. A model counts as
 new once: the names offered at some time are kept (`modelsTold`), so one that leaves the list and comes back,
-or comes under a dated id, is not told again. A model in use that the menu lacks (an
+or comes under a dated id, is not told again; nor is one another window of Claude Code told meanwhile. A model in use that the menu lacks (an
 older one of its line) is still named in the footer, as `Opus 5.5`.
 
 ## Icons

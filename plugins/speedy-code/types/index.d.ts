@@ -10,6 +10,9 @@ export type Speech = 'idle' | 'thinking' | 'playing' | 'paused'
 /** What the microphone is doing: off; loading the model (it records already) or writing the last phrases after a stop; or listening. */
 export type Listening = 'off' | 'loading' | 'on'
 
+/** A commit as 📎 lists it: its short hash, when it was made, its first line and its whole message. */
+export type Commit = { hash: string; stamp: string; subject: string; message: string }
+
 /** A phrase heard and not yet written into the prompt: its number and the quick model's preview. */
 export type Heard = { number: number; text: string }
 
@@ -123,6 +126,14 @@ declare module 'claude-code' {
       statusLine: '' | 'on' | 'off'
       /** Whether the user's settings turn Claude Code's experimental Code Mode on; empty: not read yet. */
       codeMode: '' | 'on' | 'off'
+      /** Whether Claude Code's focus view (/focus) is on, as `~/.claude.json` keeps it. */
+      focusView: 'on' | 'off'
+      /** The voice whose ▶ sounds its sample now, in the voice menu; empty while none does. */
+      sampling: string
+      /** The language commits are read in, by its code; empty: the narrator's own. */
+      commitLang: string
+      /** The 📎 menu's list of commits: whether it shows instead of the audios, and what the folder holds (`none`: no repository). */
+      commitView: { isOpen: boolean; kind: 'list' | 'empty' | 'none' | 'failed'; list: Commit[] }
       /** The model in use, as the footer last read it: `/model` in the terminal can change it. */
       modelNow: string
       /** The status line's levels, as set in ⚙ → Barra de estado. */

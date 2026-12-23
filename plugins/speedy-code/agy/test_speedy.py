@@ -814,6 +814,23 @@ class Models(unittest.TestCase):
         # A folder that cannot be written says so.
         self.assertFalse(speedy.keep_models(os.path.join(folder, 'gone', 'deeper'), ['Gemini Neon']))
 
+    def test_a_file_that_is_there_and_cannot_be_read_is_not_written_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            speedy.keep_models(folder, ['Gemini Neon', 'Claude Opus 5.5'])
+            path = os.path.join(folder, speedy.MODELS_FILE)
+            opened = open
+
+            def held(file, mode='r', *more, **options):
+                # Another program holds the file for a moment (an antivirus, a backup): it cannot be read.
+                if file == path and 'r' in mode:
+                    raise PermissionError(13, 'held', path)
+                return opened(file, mode, *more, **options)
+            with unittest.mock.patch('builtins.open', held):
+                self.assertFalse(speedy.keep_models(folder, ['Claude Opus 5.6']))
+            # The names it had are all there still.
+            self.assertEqual(speedy.read_models(folder), ['Gemini Neon', 'Claude Opus 5.5'])
+            self.assertEqual(os.listdir(folder), [speedy.MODELS_FILE])
+
     def test_the_note_names_three_models_at_most(self):
         self.assertEqual(speedy.new_models_note([]), '')
         self.assertEqual(speedy.new_models_note(['Claude Opus 5.6']),

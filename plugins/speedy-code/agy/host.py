@@ -1530,6 +1530,8 @@ USAGE_SECONDS = 60
 USAGE_TIMEOUT = 30
 # How often agy is asked which models it has: a new one is told on the bar.
 MODELS_SECONDS = 3600
+# How soon it is asked again when agy gave no list (no network yet, agy slow): not an hour later.
+MODELS_RETRY_SECONDS = 300
 
 
 def usage_quota(text):
@@ -1653,6 +1655,7 @@ class Host:
         # The models agy listed so far (None: not read yet), and when it was last asked.
         self.models = None
         self.models_asked = None
+        self.models_wait = MODELS_SECONDS
         self.noted = 0
 
     def agy_argv(self, conversation=None, fresh=False):
@@ -1845,38 +1848,42 @@ class Host:
             self.closing.wait(USAGE_SECONDS)
 
     def follow_models(self):
-        """Asks for agy's models at the start and then every MODELS_SECONDS: it is a request of agy's own."""
+        """Asks for agy's models at the start and then every MODELS_SECONDS (it is a request of agy's own), and
+        sooner after a request that got no list: a session of minutes hears of a new model too."""
         now = time.monotonic()
-        if self.models_asked is None or now - self.models_asked >= MODELS_SECONDS:
+        if self.models_asked is None or now - self.models_asked >= getattr(self, 'models_wait', MODELS_SECONDS):
             self.models_asked = now
-            self.ask_models()
+            self.models_wait = MODELS_SECONDS if self.ask_models() else MODELS_RETRY_SECONDS
 
     def ask_models(self):
         """`agy models`, hidden: a model agy did not list before is told on the bar, once. The model menu is agy's
-        own (`/model`) and has it already; this only says that it is there. The names seen are kept for the next
-        hosts; the first list ever is remembered in silence, with nothing to compare it with."""
+        own (`/model`) and has it already; this only says that it is there. The names seen are kept for every
+        host, and read again at each look: a model another host told is not told here. The first list ever is
+        remembered in silence, with nothing to compare it with. False when agy gave no list."""
         options = {'creationflags': speedy.NO_WINDOW} if sys.platform == 'win32' else {}
         try:
             done = subprocess.run([real_agy(), 'models'], capture_output=True, text=True, encoding='utf-8',
                                   errors='replace', stdin=subprocess.DEVNULL, timeout=USAGE_TIMEOUT, **options)
         except (OSError, subprocess.SubprocessError) as error:
             debug('models', repr(error))
-            return
+            return False
         names = speedy.model_names(done.stdout) if done.returncode == 0 else []
         if not names:
-            return
-        if self.models is None:
-            self.models = speedy.read_models(state_dir())
-        if self.models is None:
+            debug('models', 'no list, exit %s' % done.returncode)
+            return False
+        kept = speedy.read_models(state_dir())
+        if self.models is None and kept is None:
             self.models = names
             speedy.keep_models(state_dir(), names)
-            return
+            return True
+        known = self.models or []
+        self.models = known + [name for name in kept or [] if name not in known]
         new = [name for name in names if name not in self.models]
-        if not new:
-            return
-        self.models = self.models + new
-        speedy.keep_models(state_dir(), new)
-        self.say(speedy.new_models_note(new))
+        if new:
+            self.models = self.models + new
+            speedy.keep_models(state_dir(), new)
+            self.say(speedy.new_models_note(new))
+        return True
 
     def ask_version(self):
         """speedy-code's version from git, the one Claude Code and OpenCode show too; the line drawn again when

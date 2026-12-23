@@ -584,23 +584,38 @@ def model_names(text):
     return names
 
 
-def read_models(state):
-    """The names of the models seen so far, from the host's state folder `state`; None when none were kept yet
-    (not the same as an empty list: with nothing to compare with, nothing is new)."""
+def kept_models(state):
+    """The names the file in `state` holds; None with no file, or one that is no list of names. A file that is
+    there and cannot be read raises OSError: it is not an empty one, and must not be written over as one."""
     try:
         with open(os.path.join(state, MODELS_FILE), encoding='utf-8') as file:
             found = json.load(file)
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except ValueError:
         return None
     if not isinstance(found, list):
         return None
     return [name for name in found if isinstance(name, str) and MODEL_NAME.fullmatch(name)]
 
 
+def read_models(state):
+    """The names of the models seen so far, from the host's state folder `state`; None when none were kept yet
+    or they cannot be read (not the same as an empty list: with nothing to compare with, nothing is new)."""
+    try:
+        return kept_models(state)
+    except OSError:
+        return None
+
+
 def keep_models(state, names):
     """Adds `names` to the models seen so far, the newest MODELS_KEPT kept: what another host kept meanwhile
-    stays. False when it could not be written."""
-    kept = read_models(state) or []
+    stays. False when it could not be written, or when the file is there and could not be read: writing then
+    would lose the names it holds, and each would be told as new again."""
+    try:
+        kept = kept_models(state) or []
+    except OSError:
+        return False
     kept = (kept + [name for name in names if name not in kept])[-MODELS_KEPT:]
     path = os.path.join(state, MODELS_FILE)
     # A name of this process's own: two hosts writing at once never share a file.

@@ -2529,19 +2529,48 @@ class ModelsAsked(unittest.TestCase):
             host.speedy.keep_models(folder, ['Gemini Neon'])
             one = self.a_host()
             with mock.patch.object(host.subprocess, 'run', side_effect=host.subprocess.TimeoutExpired('agy', 30)):
-                one.ask_models()
+                self.assertFalse(one.ask_models())
             for failed in ({'stdout': 'claude-opus-5-6-low\tClaude Opus 5.6 (Low)\n', 'returncode': 1},
                            {'stdout': 'Fetching available models...\n', 'returncode': 0}):
                 with mock.patch.object(host.subprocess, 'run', lambda argv, **options: type('Done', (), dict(failed))()):
-                    one.ask_models()
+                    self.assertFalse(one.ask_models())
             self.assertEqual(one.said, [])
             self.assertEqual(host.speedy.read_models(folder), ['Gemini Neon'])
+
+    def test_a_model_another_host_told_is_not_told_again_by_this_one(self):
+        answer = {'stdout': self.BEFORE, 'returncode': 0}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host, 'state_dir', lambda: folder), \
+                mock.patch.object(host.subprocess, 'run', lambda argv, **options: type('Done', (), dict(answer))()):
+            first, second = self.a_host(), self.a_host()
+            # Both are open and know agy's list, as two windows of one evening do.
+            self.assertTrue(first.ask_models())
+            self.assertTrue(second.ask_models())
+            answer['stdout'] = self.AFTER
+            first.ask_models()
+            second.ask_models()
+            self.assertEqual(first.said, ['hay un modelo nuevo: Claude Opus 5.6. Está en el menú del modelo.'])
+            self.assertEqual(second.said, [])
+
+    def test_a_first_request_with_no_list_is_made_again_in_minutes_not_in_an_hour(self):
+        one = self.a_host()
+        one.models_asked = None
+        asked = []
+        one.ask_models = lambda: asked.append(1) and False
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0):
+            one.follow_models()
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0 + host.MODELS_RETRY_SECONDS - 1):
+            one.follow_models()
+        self.assertEqual(asked, [1])
+        with mock.patch.object(host.time, 'monotonic', return_value=100.0 + host.MODELS_RETRY_SECONDS):
+            one.follow_models()
+        self.assertEqual(asked, [1, 1])
+        self.assertLess(host.MODELS_RETRY_SECONDS, host.MODELS_SECONDS)
 
     def test_the_list_is_asked_at_the_start_and_then_every_hour(self):
         one = self.a_host()
         one.models_asked = None
         asked = []
-        one.ask_models = lambda: asked.append(1)
+        one.ask_models = lambda: asked.append(1) or True
         with mock.patch.object(host.time, 'monotonic', return_value=100.0):
             one.follow_models()
             one.follow_models()

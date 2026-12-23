@@ -7,7 +7,7 @@ declare const setTimeout: (run: (value?: unknown) => void, ms: number) => unknow
 /** What a render hook hands `$.ui.resolve`: a pane's or the band's. */
 type Drawn = Parameters<EngineInterface['ui']['resolve']>[0]
 
-import type { BarLevels, BarPart, CopiedImage, CopiedText, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
+import type { BarLevels, BarPart, Commit, CopiedImage, CopiedText, Explorer, ExplorerEntry, ExplorerFilter, ExplorerListing, Heard, HistoryClip, LevelKey, Listening, Menu, PastedImage, PermissionMode, Picks, SessionRow, SetupCheck, Socials, Speech, Voice } from '../types'
 
 /** The program this mod runs in, as its popups sign themselves on their bottom line. */
 const APP_NAME = 'Claude Code'
@@ -375,8 +375,7 @@ const isShooting = atom({ plugin: 'speedy-code', key: 'isShooting' } as const, f
 const SHOT_COLOR = '#ffa8a8'
 const menu = atom({ plugin: 'speedy-code', key: 'menu' } as const, '' as Menu)
 const clips = atom({ plugin: 'speedy-code', key: 'clips' } as const, [] as HistoryClip[])
-/** A commit of the folder, as the 📎 menu lists it: its short hash, when it was made, its subject and its whole message. */
-export type Commit = { hash: string; stamp: string; subject: string; message: string }
+export type { Commit }
 /** The language commits are read in, by its code; empty: the narrator's own (Narrador). */
 const commitLang = atom({ plugin: 'speedy-code', key: 'commitLang' } as const, '')
 /** The 📎 menu's list of commits: whether it shows instead of the audios, and what the folder holds (`none`: no repository). */
@@ -6837,7 +6836,8 @@ async function keptTold ($: EngineInterface): Promise<string[]> {
  * request carries the session's own sign-in as the engine's handle (the mod never holds the credential, and
  * the engine sends it to Anthropic alone, and refuses it while CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is
  * set); with no such sign-in (another provider, a gateway) nothing is asked. A list that differs is kept for
- * the next sessions, and a model never offered before is told once. False when there was no list to read.
+ * the next sessions, and a model never offered before is told once: the names told are read again from the
+ * store first, so one another window told meanwhile is not told here. False when there was no list to read.
  */
 async function followModels ($: EngineInterface): Promise<boolean> {
   const held = await $.session.authorize().catch(() => null)
@@ -6854,6 +6854,7 @@ async function followModels ($: EngineInterface): Promise<boolean> {
     await $.store.set('models', listed).catch(() => undefined)
     $.ui.invalidate('ui.render')
   }
+  toldModels = [...new Set([...toldModels, ...(await keptTold($))])]
   const names = newModelNames(toldModels, listed)
   if (names.length) {
     toldModels = [...toldModels, ...names].slice(-MODELS_TOLD_MOST)
@@ -7226,8 +7227,11 @@ export const register: Register = on => {
     $.clock.every(1500, () => followModel($))
     // The models the menu offers: the list an earlier session kept, then Anthropic's own, asked now and every hour.
     offered = (await keptModels($)) ?? BUILT_IN
-    toldModels = [...new Set([...BUILT_IN.map(one => one.name), ...(await keptTold($)), ...offered.map(one => one.name)])]
+    const told = await keptTold($)
+    toldModels = [...new Set([...BUILT_IN.map(one => one.name), ...told, ...offered.map(one => one.name)])]
     if (e.isInteractive) {
+      // The names the kept list has are kept as told now: once one leaves that list, nothing else remembers it.
+      if (toldModels.some(name => !told.includes(name))) await $.store.set('modelsTold', toldModels).catch(() => undefined)
       // A start with no answer (no network yet, Anthropic overloaded) asks once more a minute later.
       void followModels($).then(isRead => isRead ? undefined : $.clock.sleep(MODELS_RETRY_MS).then(() => followModels($))).catch(() => undefined)
       $.clock.every(MODELS_CHECK_MS, () => followModels($).catch(() => false))

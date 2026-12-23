@@ -2951,6 +2951,47 @@ test('a list that lacks a model for a while, or names it under a dated id, tells
   await ui.unmount()
 })
 
+test('a store with a list and no names told yet keeps them at once, so a model that leaves that list is not new when it is back', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  const answers = [{ data: ANTHROPIC_LIST.data.filter(one => one.line !== 'opus') }, ANTHROPIC_LIST]
+  on('session.model', () => ({ value: 'claude-haiku-5-5' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(answers.shift() ?? ANTHROPIC_LIST) } }))
+  // The store of the version before: the list is kept, the names told are not.
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, models: NEWEST })
+  await w.clock.advance(200)
+  expect(w.kept.modelsTold).toEqual(['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 5.6', 'Sonnet 5.6'])
+  expect((w.kept.models as Array<{ line: string }>).map(one => one.line)).toEqual(['fable', 'sonnet', 'haiku'])
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await w.clock.advance(200)
+  expect((w.kept.models as Array<{ name: string }>).map(one => one.name)).toEqual(['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'])
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
+  await ui.unmount()
+})
+
+test('a model another window told while this one was asking is not told again here', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  // Anthropic's answer waits until the other window has had its own.
+  let answer = () => {}
+  const isAnswered = new Promise<void>(resolve => { answer = resolve })
+  on('http.fetch', async () => {
+    await isAnswered
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ANTHROPIC_LIST) } }
+  })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  expect(w.kept.models).toBeUndefined()
+  // The other window got its answer first: it kept the names and told them.
+  w.kept.modelsTold = ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 5.6', 'Sonnet 5.6']
+  answer()
+  await w.clock.advance(200)
+  // The menu follows the list all the same.
+  expect((w.kept.models as Array<{ name: string }>).map(one => one.name)).toEqual(['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5'])
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
+  await ui.unmount()
+})
+
 test('a request the engine refuses, as with nonessential traffic off, tells nothing; a start with no answer asks once more a minute later', { timeoutMs: 60000 }, async ($, on) => {
   TOASTS.length = 0
   let asked = 0

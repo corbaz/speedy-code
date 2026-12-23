@@ -137,8 +137,10 @@ adds the notice: it asks `agy models` as it starts and every hour (hidden), and 
 not list before, a note on the bar says so once: **speedy: hay un modelo nuevo: Claude Opus 5.6. Está en el
 menú del modelo.** (several: `hay modelos nuevos: A · B · C (+2 más)`). A model is its name without the
 effort agy lists it at (`Claude Opus 5.6 (High)` and `(Low)` are one). The names seen are kept in
-`model-names.json`, in the host's state folder, for every host; the first list ever is remembered in silence, with
-nothing to compare it with, and agy failing or listing nothing changes nothing.
+`model-names.json`, in the host's state folder, for every host, and read again at each look: with several
+hosts open the first to see a model tells it, the others do not. The first list ever is remembered in silence,
+with nothing to compare it with. agy failing or listing nothing changes nothing, and is asked again five
+minutes later, not an hour.
 
 ## speedy-code's version (vyy.mmdd(hhmm))
 
