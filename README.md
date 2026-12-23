@@ -120,6 +120,7 @@ plugins/speedy-code/              the plugin: what Claude Code copies and runs
   hooks/speak.py, play.py, player.py  the voice on macOS (afplay)
   hooks/listen.py                   dictation: microphone, pauses, streamed words
   hooks/polish.py                   the 🖋️ button: Groq, in ASCII both ways
+  hooks/leave.py                    leaving: outlives Claude Code to clear the terminal and write the command back
   hooks/view_file.ps1, view_file.py the viewer's popup: documents, sheets, slides, images, sound, video
   hooks/legacy_office.py            Office's old files (.doc, .xls, .ppt) read with no Office
   hooks/remote.py                   another machine's disks, by ssh

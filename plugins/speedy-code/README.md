@@ -68,7 +68,8 @@ closes it, as its ✕ does.
   the same text read again is kept once.
 - A session resumed from another folder goes back to its own: the mod keeps the folder of each session 📍 moved
   (or a `/cd` typed by hand moved), and `claude --resume <id>` typed in another folder's terminal is moved back
-  there at the start, with the toast **esta conversación sigue en \<folder\>**.
+  there at the start, with the toast **esta conversación sigue en \<folder\>**. The folder is kept again as the
+  session ends, under the id it leaves with: a **Nuevo Chat** started after a move got its id after it moved.
 - 📎 has **≡ leer los últimos commits** after the rows that read: it shows the working folder's last 20
   commits instead of the audios, newest first, each with ▶, its subject, its short hash and its date;
   **‹ volver al historial** goes back. ▶ (or a press on the row) reads the whole message, subject then body, in
