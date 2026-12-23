@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { offeredModels, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -2818,8 +2818,116 @@ test('modelOf knows a model by its id, a dated or [1m] id, and its alias', () =>
   expect(modelOf('sonnet')?.[1]).toBe('Sonnet 5.5')
   expect(modelOf('claude-fable-5-2')?.[1]).toBe('Fable 5.2')
   expect(modelOf('claude-opus-4-8')).toBeUndefined()
-  expect(modelLabel('claude-opus-4-8')).toBe('opus-4-8')
+  // A model the menu lacks is still named as its line and version, dated or not; what is no Claude id stays as written.
+  expect(modelLabel('claude-opus-4-8')).toBe('Opus 4.8')
+  expect(modelLabel('claude-opus-4-5-20251101[1m]')).toBe('Opus 4.5')
+  expect(modelLabel('claude-opus-5')).toBe('Opus 5')
+  expect(modelLabel('gpt-9')).toBe('gpt-9')
   expect(modelLabel('')).toBe('modelo')
+})
+
+/** One model as `GET /v1/models` lists it. */
+const listed = (id: string, name: string, at: string, line?: string) => ({ type: 'model', id, display_name: name, created_at: `${at}T00:00:00Z`, ...(line ? { line } : {}), max_tokens: 128000 })
+/** Anthropic's list on 2026-12-23, the newest first: Opus 5.6 and Sonnet 5.6 are the ones the mod's own list lacks. */
+const ANTHROPIC_LIST = {
+  data: [
+    listed('claude-sonnet-5-6', 'Claude Sonnet 5.6', '2026-12-21', 'sonnet'),
+    listed('claude-opus-5-6', 'Claude Opus 5.6', '2026-12-21', 'opus'),
+    listed('claude-fable-5-2', 'Claude Fable 5.2', '2026-11-09', 'fable'),
+    listed('claude-haiku-5-5', 'Claude Haiku 5.5', '2026-10-07', 'haiku'),
+    listed('claude-sonnet-5-5', 'Claude Sonnet 5.5', '2026-09-28', 'sonnet'),
+    listed('claude-opus-5-5', 'Claude Opus 5.5', '2026-09-21', 'opus'),
+    listed('claude-opus-4-5-20251101', 'Claude Opus 4.5', '2025-11-24', 'opus'),
+  ],
+  has_more: false,
+}
+const NEWEST = [
+  { id: 'claude-fable-5-2', name: 'Fable 5.2', line: 'fable' },
+  { id: 'claude-opus-5-6', name: 'Opus 5.6', line: 'opus' },
+  { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', line: 'sonnet' },
+  { id: 'claude-haiku-5-5', name: 'Haiku 5.5', line: 'haiku' },
+]
+
+test('offeredModels: the newest model of each line, the most capable line first, out of rows that are well made alone', () => {
+  expect(offeredModels(ANTHROPIC_LIST)).toEqual(NEWEST)
+  // The order asked in does not matter, and a line the answer does not name is read off the id.
+  expect(offeredModels({ data: [listed('claude-opus-5-5', 'Claude Opus 5.5', '2026-09-21'), listed('claude-opus-5-6', 'Claude Opus 5.6', '2026-12-21')] }))
+    .toEqual([{ id: 'claude-opus-5-6', name: 'Opus 5.6', line: 'opus' }])
+  // A line the mod does not know yet has its row, after the known ones.
+  expect(offeredModels({ data: [listed('claude-saga-1', 'Claude Saga 1', '2027-03-01', 'saga'), ...ANTHROPIC_LIST.data] }))
+    .toEqual([...NEWEST, { id: 'claude-saga-1', name: 'Saga 1', line: 'saga' }])
+  // What is handed to /model and drawn in the menu is never taken as it comes: an id or a name that is not one is left out.
+  expect(offeredModels({ data: [listed('claude-opus-9; calc', 'Claude Opus 9', '2027-01-01', 'opus'), listed('claude-opus-9', 'Opus\u001b[2J 9', '2027-01-01', 'opus'), listed('gpt-9', 'GPT 9', '2027-01-01', 'opus'), { id: 'claude-opus-9' }, null, 'x'] })).toEqual([])
+  expect(offeredModels('nothing')).toEqual([])
+  expect(offeredModels({ data: 'nothing' })).toEqual([])
+  expect(offeredModels(undefined)).toEqual([])
+})
+
+test('newModelsNote names the models that were not offered before, three at most, and says nothing with none', () => {
+  const before = [{ id: 'claude-opus-5-5', name: 'Opus 5.5', line: 'opus' }, { id: 'claude-haiku-5-5', name: 'Haiku 5.5', line: 'haiku' }]
+  expect(newModelsNote(before, before)).toBe('')
+  expect(newModelsNote(before, [{ id: 'claude-opus-5-6', name: 'Opus 5.6', line: 'opus' }, before[1]])).toBe('speedy-code: hay un modelo nuevo: Opus 5.6. Está en el menú del modelo.')
+  expect(newModelsNote(before, NEWEST)).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.')
+  expect(newModelsNote([], [...NEWEST, { id: 'claude-saga-1', name: 'Saga 1', line: 'saga' }])).toBe('speedy-code: hay modelos nuevos: Fable 5.2 · Opus 5.6 · Sonnet 5.6 (+2 más). Están en el menú del modelo.')
+})
+
+test('the model menu follows Anthropic’s list: asked with the session’s sign-in, a model not offered before is told once and the menu has it', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  const asked: Array<{ url: string; auth?: string; version?: string }> = []
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  on('http.fetch', (_, e) => {
+    asked.push({ url: e.url, auth: e.init?.auth, version: e.init?.headers?.['anthropic-version'] })
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ANTHROPIC_LIST) } }
+  })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+  await w.clock.advance(200)
+  // Anthropic alone is asked, with the handle the engine gave: the mod holds no credential.
+  expect(asked).toEqual([{ url: 'https://api.anthropic.com/v1/models?limit=100', auth: 'held-1', version: '2023-06-01' }])
+  const told = 'speedy-code: hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del modelo.'
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([told])
+  expect(w.kept.models).toEqual(NEWEST)
+  // The model in use is an older one now: the footer still names it, and the menu offers the newest of each line.
+  expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.5 ▾ ')
+  await ui.post({ isClicked: true }, { in: 'speedy:model' })
+  const band = await $.ui.mount(BAND)
+  expect((await band.find({ type: 'Text', text: /Modelo de Claude/ }))?.text).toBe(' Modelo de Claude (Opus 5.5) ')
+  expect((await band.findAll({ type: 'Text', text: /^ [●○] \S+ [\d.]+ +$/ })).map(text => text.text.trim())).toEqual(['○ Fable 5.2', '○ Opus 5.6', '○ Sonnet 5.6', '○ Haiku 5.5'])
+  await band.unmount()
+  // The next start finds the list kept: asked again, and nothing is told again.
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await w.clock.advance(200)
+  expect(asked.length).toBe(2)
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([told])
+  await ui.unmount()
+})
+
+test('the list kept from an earlier session is the menu’s at once, and with no answer nothing is told nor lost', { timeoutMs: 30000 }, async ($, on) => {
+  TOASTS.length = 0
+  let isAsked = false
+  on('session.model', () => ({ value: 'claude-opus-5-6' }))
+  on('session.authorize', () => ({ value: { handle: 'held-1', kind: 'bearer' } }))
+  on('http.fetch', () => { isAsked = true; return { value: { status: 529, ok: false, headers: {}, text: 'overloaded' } } })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, models: NEWEST })
+  await w.clock.advance(200)
+  expect(isAsked).toBe(true)
+  expect(TOASTS.filter(text => text.includes('modelo'))).toEqual([])
+  expect(w.kept.models).toEqual(NEWEST)
+  expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.6 ▾ ')
+  await ui.unmount()
+})
+
+test('with no sign-in of Anthropic’s to ask with, the list is not asked for and the menu is the one the mod has', { timeoutMs: 30000 }, async ($, on) => {
+  let isAsked = false
+  on('session.model', () => ({ value: 'opus' }))
+  on('session.authorize', () => ({ value: null }))
+  on('http.fetch', () => { isAsked = true; return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(ANTHROPIC_LIST) } } })
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, models: [{ id: 'claude-opus-9; calc', name: 'Opus 9', line: 'opus' }] })
+  await w.clock.advance(200)
+  expect(isAsked).toBe(false)
+  // What the store holds is read as carefully as an answer: a row that is not well made is not the menu's.
+  expect((await ui.find({ type: 'Text', in: 'speedy:model' }))?.text).toBe(' Opus 5.5 ▾ ')
+  await ui.unmount()
 })
 
 test('the model menu picks a model and an effort, and Aplicar runs /model then /effort', { timeoutMs: 30000 }, async ($, on) => {

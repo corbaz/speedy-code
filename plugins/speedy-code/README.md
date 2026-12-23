@@ -130,11 +130,22 @@ narrow terminals the settings tabs stack their rows and the networks show the ba
 
 The footer shows the model in use and, beside it, the effort in force, in a traffic-light color:
 `low` green, `medium` lime, `high` yellow, `xhigh` orange, `max` red. Both follow `/model` and
-`/effort` typed in the terminal. Click either for the newest Claude models (Fable 5.2, Opus 5.5,
-Sonnet 5.5, Haiku 5.5), each with what it is for, and the effort levels. The menu's title says what
+`/effort` typed in the terminal. Click either for the newest Claude model of each line (Fable, Opus,
+Sonnet, Haiku), each with what it is for, and the effort levels. The menu's title says what
 is in use (`Modelo de Claude (Opus 5.5 · medium)`); the model and effort in use are filled with
 their color. Pick a model, an effort or both, then **Aplicar**: it runs `/model <id>` and then
 `/effort <level>`, as if you typed them.
+
+The menu's models are Anthropic's own list, not one written in the mod: an interactive session asks
+`https://api.anthropic.com/v1/models` as it starts and every hour, and keeps of each line the model made
+last, so a new model is in the menu with no new version of the mod. When the list has a model the menu did
+not offer, a toast says so once: **hay modelos nuevos: Opus 5.6 · Sonnet 5.6. Están en el menú del
+modelo.** The request carries the session's own sign-in as a handle the engine gives
+(`$.session.authorize()`): the mod never holds the credential, and the engine sends it to Anthropic alone.
+With no sign-in of Anthropic's (another provider, a gateway), with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+set, or with no answer, nothing is asked or told and the menu is the last list kept (in the mod's store,
+under `models`); a first start has the one written in the mod. A model in use that the menu lacks (an
+older one of its line) is still named in the footer, as `Opus 5.5`.
 
 ## Icons
 

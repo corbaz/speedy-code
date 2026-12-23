@@ -258,16 +258,28 @@ const MIC_GLYPHS = { off: '🎙️', loading: '🔵', on: '🔴' } as const
 const FEMALE = '#f783ac'
 const MALE = '#74c0fc'
 
-/**
- * The Claude models the model menu offers, the most capable first: id (what `/model` takes), name,
- * what it is for, and its color. The newest of each line, as Anthropic lists them on 2026-10-31.
- */
-const MODELS: ReadonlyArray<readonly [string, string, string, string]> = [
-  ['claude-fable-5-2', 'Fable 5.2', 'el más capaz: razonamiento difícil y tareas largas', '#e599f7'],
-  ['claude-opus-5-5', 'Opus 5.5', 'el Opus actual y el predeterminado', '#ff922b'],
-  ['claude-sonnet-5-5', 'Sonnet 5.5', 'velocidad y capacidad para el día a día', '#4dabf7'],
-  ['claude-haiku-5-5', 'Haiku 5.5', 'el más rápido y barato', '#63e6be']
+/** A model the model menu offers: what `/model` takes, its short name, and the line of models it is of. */
+export type Offered = { id: string; name: string; line: string }
+
+/** What each line of Claude's models is for, and its color, in the menu's order: the most capable first. */
+const LINES: ReadonlyArray<readonly [string, string, string]> = [
+  ['fable', 'el más capaz: razonamiento difícil y tareas largas', '#e599f7'],
+  ['opus', 'el Opus actual y el predeterminado', '#ff922b'],
+  ['sonnet', 'velocidad y capacidad para el día a día', '#4dabf7'],
+  ['haiku', 'el más rápido y barato', '#63e6be']
 ]
+/**
+ * The menu of a first start, before Anthropic's list is known: the newest of each line on 2026-10-31. Kept as
+ * it was then on purpose: what Anthropic lists that this lacks is what the first answer tells as new.
+ */
+const BUILT_IN: readonly Offered[] = [
+  { id: 'claude-fable-5-2', name: 'Fable 5.2', line: 'fable' },
+  { id: 'claude-opus-5-5', name: 'Opus 5.5', line: 'opus' },
+  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', line: 'sonnet' },
+  { id: 'claude-haiku-5-5', name: 'Haiku 5.5', line: 'haiku' }
+]
+/** The models the menu offers now: Anthropic's list as last answered, here or in an earlier session (see followModels). */
+let offered: readonly Offered[] = BUILT_IN
 const MODEL_COLOR = '#ffa94d'
 /**
  * The status line's levels, in percent used, as they start out: the context turns yellow at 60% and red
@@ -5877,7 +5889,7 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   const linked = linkedAccounts(users)
   const current = (await read($, modelNow)) || (await $.session.model().catch(() => ''))
   const model = modelLabel(current)
-  const modelColor = modelOf(current)?.[3] ?? MODEL_COLOR
+  const modelColor = modelColorOf(current)
   const level = await read($, effort)
   // Text glyphs, never emojis: an emoji's width differs from one to the next, a text glyph's does not,
   // so play and pause take the same room. U+FE0E asks for the text form.
@@ -6744,19 +6756,126 @@ async function micMenu ($: EngineInterface, e: Drawn) {
   )
 }
 
-/**
- * The model menu's entry for what the session runs: `claude-opus-5-5`, `claude-opus-5-5[1m]` and the
- * alias `opus` all name Opus 5.5. Undefined for a model the menu does not offer.
- */
-export function modelOf (current: string) {
-  const name = current.toLowerCase().replace(/\[.*\]$/, '').trim()
-  return MODELS.find(([id]) => name === id || name.startsWith(`${id}-`)) ??
-    MODELS.find(([id]) => id.split('-')[1] === name)
+/** Where Anthropic lists the models the signed-in account can use; a hundred is far more than it has. */
+const MODELS_URL = 'https://api.anthropic.com/v1/models?limit=100'
+/** How often the list is asked for again while a session runs. */
+const MODELS_CHECK_MS = 3600000
+/** The rows the menu has at most: a line each, and Anthropic has four. */
+const MODELS_MOST = 8
+/** What `/model` is handed: a Claude model's id and nothing else, whoever wrote it. */
+const MODEL_ID = /^claude-[a-z0-9]+(?:-[a-z0-9]+){0,5}$/
+const MODEL_NAME = /^[\p{L}\p{N} .()-]{1,30}$/u
+const MODEL_LINE = /^[a-z]{1,20}$/
+
+/** Whether `one` is a model as the menu keeps it: an id `/model` takes, a name that is plain text, a line. */
+function isOffered (one: unknown): one is Offered {
+  const { id, name, line } = (one ?? {}) as Record<string, unknown>
+  return typeof id === 'string' && MODEL_ID.test(id) && typeof name === 'string' && MODEL_NAME.test(name) &&
+    typeof line === 'string' && MODEL_LINE.test(line)
 }
 
-/** The footer's label for the model in use: its short name, or the id itself if the menu lacks it. */
+/**
+ * The menu's models out of what Anthropic answers to `GET /v1/models`: of each line (fable, opus, sonnet, haiku,
+ * or one not known here yet) the model made last, the most capable line first. Rows that are not well made
+ * are left out, since the id goes to `/model` and the name is drawn; with none left, none.
+ */
+export function offeredModels (answer: unknown): Offered[] {
+  const listed = (answer as { data?: unknown } | null | undefined)?.data
+  if (!Array.isArray(listed)) return []
+  const newest = new Map<string, Offered & { at: string }>()
+  for (const row of listed) {
+    const { id, display_name: shown, created_at: at, line } = (row ?? {}) as Record<string, unknown>
+    if (typeof id !== 'string' || typeof shown !== 'string' || typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT/.test(at)) continue
+    const one = { id, name: shown.replace(/^Claude\s+/, '').trim(), line: typeof line === 'string' ? line : id.split('-')[1] ?? '', at }
+    if (!isOffered(one)) continue
+    const had = newest.get(one.line)
+    if (!had || at > had.at) newest.set(one.line, one)
+  }
+  const rank = (line: string) => { const at = LINES.findIndex(([known]) => known === line); return at < 0 ? LINES.length : at }
+  return [...newest.values()]
+    .sort((a, b) => rank(a.line) - rank(b.line) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    .slice(0, MODELS_MOST)
+    .map(({ id, name, line }) => ({ id, name, line }))
+}
+
+/** The notice of the models `now` has that `before` lacked, three named at most; empty with none. */
+export function newModelsNote (before: readonly Offered[], now: readonly Offered[]): string {
+  const names = now.filter(one => !before.some(had => had.id === one.id)).map(one => one.name)
+  if (!names.length) return ''
+  const shown = `${names.slice(0, 3).join(' · ')}${names.length > 3 ? ` (+${names.length - 3} más)` : ''}`
+  return names.length === 1
+    ? `speedy-code: hay un modelo nuevo: ${shown}. Está en el menú del modelo.`
+    : `speedy-code: hay modelos nuevos: ${shown}. Están en el menú del modelo.`
+}
+
+/** The list an earlier session kept in the store, when every row of it is well made. */
+async function keptModels ($: EngineInterface): Promise<readonly Offered[] | undefined> {
+  const kept = await $.store.get('models').catch(() => undefined)
+  return Array.isArray(kept) && kept.length > 0 && kept.length <= MODELS_MOST && kept.every(isOffered)
+    ? kept.map(({ id, name, line }) => ({ id, name, line }))
+    : undefined
+}
+
+/**
+ * Asks Anthropic which models there are, so the menu offers a new one with no new version of the mod. The
+ * request carries the session's own sign-in as the engine's handle (the mod never holds the credential, and
+ * the engine sends it to Anthropic alone); with no such sign-in (another provider, a gateway) nothing is asked.
+ * A list that differs is kept for the next sessions, and the models it adds are told once.
+ */
+async function followModels ($: EngineInterface) {
+  const held = await $.session.authorize().catch(() => null)
+  if (!held) return
+  const answered = await $.http.fetch(MODELS_URL, { headers: { 'anthropic-version': '2023-06-01' }, auth: held.handle, timeoutMs: 15000 }).catch(() => undefined)
+  if (!answered?.ok) return
+  let answer: unknown
+  try { answer = JSON.parse(answered.text) } catch { return }
+  const listed = offeredModels(answer)
+  if (!listed.length || (listed.length === offered.length && listed.every((one, at) => one.id === offered[at]?.id && one.name === offered[at]?.name))) return
+  const note = newModelsNote(offered, listed)
+  offered = listed
+  await $.store.set('models', listed).catch(() => undefined)
+  if (note) $.ui.toast(note)
+  $.ui.invalidate('ui.render')
+}
+
+/** The menu's rows: each model's id, its name, what its line is for, and its color. */
+function modelRows (): Array<readonly [string, string, string, string]> {
+  return offered.map(({ id, name, line }) => {
+    const known = LINES.find(([one]) => one === line)
+    return [id, name, known?.[1] ?? 'una línea nueva de Claude', known?.[2] ?? MODEL_COLOR] as const
+  })
+}
+
+/** What the session runs, as an id is compared: lower case, without `[1m]`. */
+const plainModel = (current: string) => current.toLowerCase().replace(/\[.*\]$/, '').trim()
+
+/**
+ * The model menu's entry for what the session runs: `claude-opus-5-5`, `claude-opus-5-5[1m]` and the
+ * alias `opus` all name the menu's Opus 5.5. Undefined for a model the menu does not offer.
+ */
+export function modelOf (current: string) {
+  const name = plainModel(current)
+  const at = offered.findIndex(({ id }) => name === id || name.startsWith(`${id}-`))
+  const found = at >= 0 ? at : offered.findIndex(({ line }) => line === name)
+  return found >= 0 ? modelRows()[found] : undefined
+}
+
+/** A Claude model's line and short name read off its id: `claude-opus-4-5-20251101` is opus, `Opus 4.5`. */
+function modelNamed (current: string) {
+  const parts = /^claude-([a-z]+)((?:-\d{1,2})+)(?:-\d{8})?$/.exec(plainModel(current))
+  if (!parts) return undefined
+  const [, line = '', version = ''] = parts
+  return { line, name: `${line[0]?.toUpperCase() ?? ''}${line.slice(1)} ${version.slice(1).replace(/-/g, '.')}` }
+}
+
+/** The footer's label for the model in use: its short name, the menu's or read off its id; else as written. */
 export function modelLabel (current: string) {
-  return modelOf(current)?.[1] ?? (current.replace(/^claude-/, '') || 'modelo')
+  return modelOf(current)?.[1] ?? modelNamed(current)?.name ?? (current.replace(/^claude-/, '') || 'modelo')
+}
+
+/** The color of the model in use: its line's, whether the menu offers that model or an older one of the line. */
+function modelColorOf (current: string) {
+  return modelOf(current)?.[3] ?? LINES.find(([line]) => line === modelNamed(current)?.line)?.[2] ?? MODEL_COLOR
 }
 
 /**
@@ -6802,13 +6921,14 @@ async function modelMenu ($: EngineInterface, e: Drawn, room = 90) {
   // The one chosen is a Client: a Button inverts under the pointer, and its fill would go.
   const elements = glyphed($.ui.resolve(e))
   const { Box, Button, Text } = elements
-  const width = Math.max(...MODELS.map(([, name]) => name.length)) + 4
+  const rows = modelRows()
+  const width = Math.max(...rows.map(([, name]) => name.length)) + 4
   // Narrow: the use goes on the line below its model, so neither is cut.
-  const isNarrow = room - 4 < width + Math.max(...MODELS.map(([, , use]) => use.length)) + 2
+  const isNarrow = room - 4 < width + Math.max(...rows.map(([, , use]) => use.length)) + 2
   return (
     <Box flexDirection="column">
       <Text bold dimColor>MODELO</Text>
-      {MODELS.map(([id, name, use, color]) => {
+      {rows.map(([id, name, use, color]) => {
         const isChosen = id === chosenModel
         const label = ` ${id === current ? '●' : '○'} ${name.padEnd(width - 4)} `
         return (
@@ -7023,6 +7143,7 @@ async function voiceMenu ($: EngineInterface, e: Drawn, width = 90, rows = 40) {
 
 export const register: Register = on => {
   isInteractive = true
+  offered = BUILT_IN
   current = undefined
   lastAnswer = ''
   takenSelection = ''
@@ -7074,6 +7195,12 @@ export const register: Register = on => {
     await update($, isShooting, () => false)
     // The model in use, followed as it changes: see followModel.
     $.clock.every(1500, () => followModel($))
+    // The models the menu offers: the list an earlier session kept, then Anthropic's own, asked now and every hour.
+    offered = (await keptModels($)) ?? BUILT_IN
+    if (e.isInteractive) {
+      void followModels($)
+      $.clock.every(MODELS_CHECK_MS, () => followModels($))
+    }
     // The draft's [Image #N], painted and with a chip each above the prompt: see followDraft.
     if (e.isInteractive) $.clock.every(500, () => followDraft($))
     // The texts and images copied, kept by clipboard.py while the session runs, and shown as they come.
