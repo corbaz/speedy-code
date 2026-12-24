@@ -712,6 +712,20 @@ for line in said:
         self.wait(lambda: self.infos)
         self.assertEqual(self.infos, [(self.image, False)])
 
+    def test_image_button_pastes_a_gif_file_from_the_history_and_any_other_image_as_agy_does(self):
+        one = self.host()
+        saved = host.speedy.keep_gif
+        try:
+            host.speedy.keep_gif = lambda: '5'
+            one.act('image')
+            # The file attached is the history's, the one its popup and the viewer show moving.
+            self.assertEqual((self.put, one.sent, one.attaching), ([self.image], [host.PASTE], [self.image]))
+            host.speedy.keep_gif = lambda: ''
+            one.act('image')
+            self.assertEqual((self.put, one.sent, one.attaching), ([self.image], [host.PASTE] * 2, [self.image]))
+        finally:
+            host.speedy.keep_gif = saved
+
     def test_capture_goes_into_the_prompt_and_its_preview_comes_up(self):
         one = self.host()
         one.show_info = lambda path, brief=False: self.infos.append((path, brief))

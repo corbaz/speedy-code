@@ -1974,7 +1974,7 @@ const copied = new Set<string>()
  * Code's file is gone. One with the same bytes as a copy already kept is not copied again.
  */
 async function keepImages ($: EngineInterface) {
-  const session = (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
+  const session = await sessionMark($)
   if (!session) return
   const dir = await imagesDir($)
   const ours = new Set((await $.fs.list(dir).catch(() => [])).flatMap(entry => {
@@ -2045,6 +2045,8 @@ async function pasteImageFile ($: EngineInterface, path: string) {
     '$picture = [System.Drawing.Image]::FromFile($env:SPEEDY_IMAGE)',
     '$data = New-Object System.Windows.Forms.DataObject',
     '$data.SetImage($picture)',
+    // A GIF goes with its file too: a picture of it does not move, and 🖼️ pressed again finds the GIF.
+    "if ($env:SPEEDY_IMAGE -like '*.gif') { $files = New-Object System.Collections.Specialized.StringCollection; [void]$files.Add($env:SPEEDY_IMAGE); $data.SetFileDropList($files) }",
     "$data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object System.IO.MemoryStream(, [byte[]](0, 0, 0, 0))))",
     '[System.Windows.Forms.Clipboard]::SetDataObject($data, $true)',
     '$picture.Dispose()',
@@ -2092,6 +2094,24 @@ async function keepPasted ($: EngineInterface) {
   await readCopies($)
 }
 
+/**
+ * A GIF file the clipboard holds (copied in the Explorer, or Finder), kept in the history as it is and pasted
+ * from there, so its chip shows it moving. Says whether there was one.
+ */
+async function pasteGifFile ($: EngineInterface) {
+  const folder = await nativePath($, await clipboardDir($))
+  const argv = (await osNow($)) === 'mac'
+    ? ['osascript', '-l', 'JavaScript', clipboardScript($), 'keep-gif', folder]
+    : [await python($), `${$.plugin.root}/hooks/clipboard.py`, 'keep-gif', folder]
+  const said = (await $.process.run(argv).catch(() => undefined))?.stdout.trim() ?? ''
+  const id = /^kept (\d+)$/.exec(said)?.[1]
+  if (!id) return false
+  await readCopies($)
+  const kept = (await read($, copiedImages)).find(one => one.id === Number(id))
+  if (kept) await pasteCopy($, kept)
+  return kept !== undefined
+}
+
 /** 🗑️ in a ▾ menu of copies: every text, or every image, forgotten. */
 async function clearCopies ($: EngineInterface, kind: 'texts' | 'images') {
   const folder = await nativePath($, await clipboardDir($))
@@ -2121,6 +2141,17 @@ async function forgetCopy ($: EngineInterface, kind: 'texts' | 'images', id: num
  */
 const pastedCopies = new Map<number, number>()
 
+/**
+ * The GIFs pasted from the history, by `<session>-<N>` as Claude Code numbered them: its own copy of one is a
+ * PNG, which does not move, so the chip opens the history's file.
+ */
+const pastedGifs = new Map<string, string>()
+
+/** The session as a copy's name has it: the first 8 letters of its id. */
+async function sessionMark ($: EngineInterface) {
+  return (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
+}
+
 /** The draft with `[Image #n]` taken out, and one space beside it, so no two are left together. */
 export function withoutImage (draft: string, n: number) {
   const tag = `[Image #${n}]`
@@ -2149,6 +2180,7 @@ async function pasteCopy ($: EngineInterface, image: CopiedImage) {
     const fresh = [...draftImages(await draftText($))].find(n => !before.has(n))
     if (fresh !== undefined) {
       pastedCopies.set(image.id, fresh)
+      if (image.path.endsWith('.gif')) pastedGifs.set(`${await sessionMark($)}-${fresh}`, image.path)
       return
     }
     await new Promise(resolve => setTimeout(resolve, 100))
@@ -2416,11 +2448,19 @@ export function textLine (text: string, most: number) {
   return `${out}…`
 }
 
-/** The image `[Image #N]` names in this session: Claude Code's file, else the mod's copy of it. */
+/**
+ * The image `[Image #N]` names in this session: the GIF it was pasted from, while the history keeps it, else
+ * Claude Code's file, else the mod's copy of it.
+ */
 async function draftImage ($: EngineInterface, id: number) {
+  const session = await sessionMark($)
+  const gif = pastedGifs.get(`${session}-${id}`)
+  if (gif) {
+    await readCopies($)
+    if ((await read($, copiedImages)).some(one => one.path === gif)) return { id, path: gif }
+  }
   const held = (await sessionImages($, Infinity)).find(image => image.id === id)
   if (held) return held
-  const session = (await $.session.id().catch(() => '')).replace(/-/g, '').slice(0, 8)
   const dir = await imagesDir($)
   const name = (await $.fs.list(dir).catch(() => [])).find(entry => {
     const kept = keptImage(entry.name)
@@ -3098,8 +3138,10 @@ export function ascii (text: string) {
  * The image button: pastes the clipboard's image into the prompt, as Claude Code's own Alt+V does.
  * No mod can attach an image to the draft nor run Claude Code's key actions, so Windows presses
  * Alt+V: the terminal, just clicked, has the focus, and Claude Code takes it as the person's key.
+ * A GIF file copied goes in by the history, which keeps it moving.
  */
 async function pasteImage ($: EngineInterface) {
+  if (await pasteGifFile($)) return
   const script = [
     'Add-Type -AssemblyName System.Windows.Forms',
     "if ([System.Windows.Forms.Clipboard]::ContainsImage()) { [System.Windows.Forms.SendKeys]::SendWait('%v'); 'pasted' } else { 'none' }"
@@ -7661,7 +7703,7 @@ export const register: Register = on => {
       const id = Number(e.element.slice('speedy:copied-image:'.length))
       const picked = (await read($, copiedImages)).find(one => one.id === id)
       await closeMenu($, 'copied')
-      if (picked) await pasteImageFile($, picked.path)
+      if (picked) await pasteCopy($, picked)
     } else if (e.element === 'speedy:shot') {
       void takeShot($)
     } else if (e.element === 'speedy:clear') {

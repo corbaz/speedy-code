@@ -728,6 +728,18 @@ def watch_clipboard():
     return spawn([python(), '-u', os.path.join(HOOKS, 'clipboard.py'), 'watch', CLIPBOARD_DIR])
 
 
+def keep_gif():
+    """The number, in the history of images, of the GIF file the clipboard holds (copied in the Explorer, or
+    Finder), kept there as it is, so it still moves; '' when it holds none."""
+    if MAC:
+        said = run(['osascript', '-l', 'JavaScript', os.path.join(HOOKS, 'clipboard.js'), 'keep-gif', CLIPBOARD_DIR],
+                   timeout=20)
+    else:
+        said = clipboard_command('keep-gif')
+    word, _, number = said.strip().partition(' ')
+    return number if word == 'kept' else ''
+
+
 def put_image(path):
     """The image at `path` on the clipboard, marked so the history does not keep it again; whether it is."""
     if MAC:
@@ -739,6 +751,9 @@ def put_image(path):
         '$picture = [System.Drawing.Image]::FromFile($env:SPEEDY_IMAGE)',
         '$data = New-Object System.Windows.Forms.DataObject',
         '$data.SetImage($picture)',
+        # A GIF goes with its file too, as register.tsx's pasteImageFile puts it.
+        "if ($env:SPEEDY_IMAGE -like '*.gif') { $files = New-Object System.Collections.Specialized.StringCollection; "
+        "[void]$files.Add($env:SPEEDY_IMAGE); $data.SetFileDropList($files) }",
         "$data.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object System.IO.MemoryStream(, [byte[]](0, 0, 0, 0))))",
         '[System.Windows.Forms.Clipboard]::SetDataObject($data, $true)',
         '$picture.Dispose()',

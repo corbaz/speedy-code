@@ -66,7 +66,7 @@ const WRITTEN: Array<[string, string]> = []
  * The history of copies, as clipboard.py keeps it, and its popup (copies.ps1, copies.py): what it says once up
  * (`pick <id>`, `clear`), or `missing` where it does not come up, as copies.py on a Mac with no pywebview.
  */
-const COPIES = { history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[], hold: undefined as Promise<void> | undefined, wakes: new Map<string, string>(), waiting: new Map<string, () => void>(), started: 0, said: [] as string[], slow: undefined as Promise<void> | undefined }
+const COPIES = { gif: 'none', history: '', popupSays: '', isPopupMissing: false, popups: [] as string[], checked: [] as string[], hold: undefined as Promise<void> | undefined, wakes: new Map<string, string>(), waiting: new Map<string, () => void>(), started: 0, said: [] as string[], slow: undefined as Promise<void> | undefined }
 /** Another machine's disk, as remote.py answers for it: the machines there are, what was asked, and its folders. */
 const REMOTE = {
   hosts: [] as string[],
@@ -247,7 +247,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     ran.push([...e.argv])
     // The history's own commands: clipboard.py or clipboard.js forget a kind; clipboard.js keeps a paste on macOS.
     if (e.argv.some(arg => arg.endsWith('clipboard.py') || arg.endsWith('clipboard.js'))) {
-      return { value: { exitCode: 0, stdout: (e.argv.includes('clear') ? 'cleared' : e.argv.includes('forget') ? 'forgot' : 'text') + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      return { value: { exitCode: 0, stdout: (e.argv.includes('clear') ? 'cleared' : e.argv.includes('forget') ? 'forgot' : e.argv.includes('keep-gif') ? COPIES.gif : 'text') + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (e.argv.some(arg => arg.endsWith('sessions.py'))) {
       await SESSIONS.gate
@@ -2422,7 +2422,7 @@ test('on a Mac 🖼️ keeps the image it pasted, ▾ opens copies.py at once (t
     await w.clock.settle()
     expect(COPIES.popups).toEqual([`copies.py ${folder}`])
     const scripts = w.ran.filter(argv => argv.some(arg => arg.endsWith('clipboard.js')))
-    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep', folder], ['clear', folder, 'images']])
+    expect(scripts.map(argv => argv.slice(4))).toEqual([['keep-gif', folder], ['keep', folder], ['clear', folder, 'images']])
     await ui.unmount()
   } finally {
     COPIES.history = ''
@@ -3173,6 +3173,80 @@ test('keptImage reads a copy name back, and stampOf writes its stamp', () => {
   expect(keptImage('26-11-04_19-20-07_da0b211f-13.png')).toEqual({ stamp: '26-11-04_19-20-07', session: 'da0b211f', id: 13 })
   expect(keptImage('13.png')).toBeUndefined()
   expect(stampOf(new Date(2026, 10, 4, 9, 5, 7))).toBe('26-11-04_09-05-07')
+})
+
+/** The history with a GIF at its top, as clipboard.py keeps one: its file as it was copied. */
+const HISTORY_GIF = JSON.stringify({ next: 10, texts: [], images: [
+  { id: 9, file: 'images/9.gif', at: '2026-12-24 08:10', width: 8, height: 4, hash: 'g', thumb: { width: 2, height: 2, pixels: ['ff0000', 'ff0000', 'ff0000', 'ff0000'] } },
+  { id: 5, file: 'images/5.png', at: '2026-12-04 08:00', width: 10, height: 10, hash: 'b', thumb: { width: 2, height: 2, pixels: ['000000', '000000', '000000', '000000'] } }
+] })
+
+test('🖼️ with a GIF file copied pastes it from the history, and its chip opens the GIF, not the still Claude Code keeps', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY_GIF
+  COPIES.gif = 'kept 9'
+  IMAGE_VIEW.envs = []
+  // Claude Code numbers what is pasted, and keeps its own copy as a PNG.
+  let pasted: string[] = []
+  on('prompt.read', () => { const text = pasted.map((_, index) => `[Image #${index + 1}]`).join(' '); return { value: { text, cursor: text.length } } })
+  on('session.id', () => ({ value: 'sesion-1' }))
+  on('fs.list', (_, e) => {
+    const path = asWritten(e.path)
+    if (path === 'C:/Users/test/claude') return { value: [{ name: 'proyecto', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }
+    if (path === 'C:/Users/test/claude/proyecto/sesion-1/images') return { value: pasted.map((_, index) => ({ name: `${index + 1}.png`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }
+    return { value: [] }
+  })
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image')
+    pasted = w.pressed
+    await ui.post({ isClicked: true }, { in: 'speedy:image' })
+    await w.clock.settle()
+    expect(w.ran.find(argv => argv.includes('keep-gif'))?.slice(-2)).toEqual(['keep-gif', 'C:\\Users\\test\\speedy-code\\clipboard'])
+    // The history's GIF alone: the clipboard is not pasted besides.
+    expect(w.pressed).toEqual(['image C:\\Users\\test\\speedy-code\\clipboard\\images\\9.gif'])
+    await w.clock.advance(600)
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:draft-image:1' })
+    await w.clock.settle()
+    expect(IMAGE_VIEW.envs.map(env => env.SPEEDY_IMAGE)).toEqual(['C:\\Users\\test\\speedy-code\\clipboard\\images\\9.gif'])
+    // With none copied, 🖼️ pastes the clipboard's image as ever, and its chip opens Claude Code's file.
+    COPIES.gif = 'none'
+    await ui.post({ isClicked: true }, { in: 'speedy:image' })
+    await w.clock.settle()
+    expect(w.pressed.length).toBe(2)
+    expect(w.pressed[1]).toContain('ContainsImage()')
+    await w.clock.advance(600)
+    await band.post({ isClicked: true }, { in: 'speedy:draft-image:2' })
+    await w.clock.settle()
+    expect(IMAGE_VIEW.envs.at(-1)?.SPEEDY_IMAGE).toBe('C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\2.png')
+    // The GIF gone from the history: the chip opens the still.
+    COPIES.history = HISTORY
+    await band.post({ isClicked: true }, { in: 'speedy:draft-image:1' })
+    await w.clock.settle()
+    expect(IMAGE_VIEW.envs.at(-1)?.SPEEDY_IMAGE).toBe('C:\\Users\\test\\claude\\proyecto\\sesion-1\\images\\1.png')
+    await band.unmount()
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+    COPIES.gif = 'none'
+  }
+})
+
+test('on a Mac 🖼️ with a GIF file copied asks clipboard.js for it, and pastes it from the history', { timeoutMs: 30000 }, async ($, on) => {
+  COPIES.history = HISTORY_GIF
+  COPIES.gif = 'kept 9'
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, 'image', { on: false }, undefined, 'mac')
+    await ui.post({ isClicked: true }, { in: 'speedy:image' })
+    await w.clock.settle()
+    const asked = w.ran.find(argv => argv.includes('keep-gif'))
+    expect(asked?.slice(0, 3)).toEqual(['osascript', '-l', 'JavaScript'])
+    expect(asked?.slice(-2)).toEqual(['keep-gif', '/Users/test/Library/Application Support/speedy-code/clipboard'])
+    expect(w.pressed.map(one => one.replace(/ by .*/, ''))).toEqual(['mac image /Users/test/Library/Application Support/speedy-code/clipboard/images/9.gif'])
+    await ui.unmount()
+  } finally {
+    COPIES.history = ''
+    COPIES.gif = 'none'
+  }
 })
 
 test('a draft naming [Image #3] is painted, and its chip above the prompt shows', { timeoutMs: 30000 }, async ($, on) => {

@@ -24,7 +24,7 @@ export type Menu = '' | 'voices' | 'mic' | 'settings' | 'models' | 'more' | 'his
 /** A text copied to the clipboard, as clipboard.py keeps it: its number, the text and when (`yyyy-mm-dd hh:mm`). */
 export type CopiedText = { id: number; text: string; at: string }
 
-/** An image copied to the clipboard: its PNG, whole path, its size and its thumb, `pixels` row by row (`rrggbb`). */
+/** An image copied to the clipboard: its file (a PNG, or the GIF it was), whole path, its size and its thumb, `pixels` row by row (`rrggbb`). */
 export type CopiedImage = { id: number; path: string; at: string; width: number; height: number; thumb: { width: number; height: number; pixels: string[] } }
 
 /** A pasted image: its number, as `[Image #N]` names it, and its file; `stamp`, when the mod kept its

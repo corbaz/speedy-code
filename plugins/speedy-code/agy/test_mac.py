@@ -101,6 +101,12 @@ class Calls(unittest.TestCase):
         speedy.open_link('https://example.com')
         self.assertEqual(self.calls[1][0], ['open', 'https://example.com'])
 
+    def test_a_gif_file_copied_in_finder_is_kept_by_clipboard_js(self):
+        self.said = ['kept 9\n', 'none\n', '']
+        self.assertEqual([speedy.keep_gif(), speedy.keep_gif(), speedy.keep_gif()], ['9', '', ''])
+        self.assertEqual(self.calls[0][0], ['osascript', '-l', 'JavaScript', os.path.join(speedy.HOOKS, 'clipboard.js'),
+                                            'keep-gif', speedy.CLIPBOARD_DIR])
+
     def test_no_watcher_runs_on_a_mac(self):
         self.assertIsNone(speedy.watch_clipboard())
 

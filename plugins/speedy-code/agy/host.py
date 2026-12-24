@@ -2285,8 +2285,8 @@ class Host:
     def act(self, key):
         commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort', 'sessions': '/resume',
                     'compact': '/compact', 'new': '/new', 'agyconfig': '/config'}
-        keys = {'image': PASTE, 'send': ENTER}
-        own = {'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
+        keys = {'send': ENTER}
+        own = {'image': self.press_image, 'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
                'switch': self.press_switch, 'play': self.press_play, 'clip': lambda: self.open_menu('clip'),
                'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics'),
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
@@ -3975,6 +3975,15 @@ class Host:
             self.say('todavía no hay ninguna respuesta para leer')
 
     # The images
+
+    def press_image(self):
+        """🖼️: the clipboard's image into agy's prompt, by agy's own paste. A GIF file copied goes in by the
+        history, which keeps it moving for the images attached."""
+        gif = speedy.keep_gif()
+        if gif:
+            self.paste_copied_image(gif)
+        elif self.free_prompt('image'):
+            self.send(PASTE)
 
     def open_images(self):
         """▾ of the images: the popup of the images copied (copies.ps1). A card pressed or checked goes into
