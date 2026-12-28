@@ -1595,7 +1595,8 @@ class MoreMenus(unittest.TestCase):
         one.placed[0].start = 5
         one.flash = lambda key, note='': said.append(note or key)
         del one.act
-        saved = host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread
+        saved = (host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread,
+                 host.os.getcwd)
         host.speedy.open_link, host.speedy.repo_page_in = opened.append, lambda cwd: page[0] if cwd == os.getcwd() else None
         host.time.monotonic = lambda: clock[0]
         # Done at once: the real one is another thread's.
@@ -1621,8 +1622,20 @@ class MoreMenus(unittest.TestCase):
             page[0] = 'https://github.com/ana/fotos'
             click(1)
             self.assertEqual(len(opened), 3)
+            # Another folder's page is another one: the pause is not its own.
+            host.os.getcwd = lambda: 'C:/otra'
+            host.speedy.repo_page_in = lambda cwd: 'https://github.com/ana/' + cwd
+            click(1)
+            self.assertEqual(opened[3:], ['https://github.com/ana/C:/otra'])
+            # One that fails late leaves the pause of the folder clicked after it alone.
+            def late(cwd):
+                one.repo_asked = 'C:/nueva', clock[0]
+                return None
+            host.speedy.repo_page_in = late
+            click(3)
+            self.assertEqual(one.repo_asked, ('C:/nueva', clock[0]))
         finally:
-            host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread = saved
+            host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread, host.os.getcwd = saved
 
     def test_redes_rows_open_the_profile(self):
         one = self.fake()

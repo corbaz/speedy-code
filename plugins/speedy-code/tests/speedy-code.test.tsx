@@ -4818,7 +4818,8 @@ test('repoPageOf: the remote the branch follows first, then origin, then any oth
 })
 
 test('a click on the branch opens the repository’s page in the browser, green a second, once for a double click; with no page it says so', { timeoutMs: 30000 }, async ($, on) => {
-  on('session.cwd', () => ({ value: 'C:/Users/test/proyectos/facturas' }))
+  let cwd = 'C:/Users/test/proyectos/facturas'
+  on('session.cwd', () => ({ value: cwd }))
   Object.assign(GIT, { branch: 'arreglo', remotes: 'origin\tgit@github.com:ana/fotos.git (fetch)\n', follows: 'origin\n' })
   try {
     const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
@@ -4847,6 +4848,15 @@ test('a click on the branch opens the repository’s page in the browser, green 
     await click()
     await w.clock.advance(100)
     expect([w.opened.length, TOASTS.at(-1)]).toEqual([1, 'speedy-code: no pude leer los remotos de este repo.'])
+    Object.assign(GIT, { remoteFails: false, remotes: 'origin\tgit@github.com:ana/fotos.git (fetch)\n' })
+    await click()
+    await w.clock.advance(100)
+    expect(w.opened.length).toBe(2)
+    // Another folder's page is another one: the pause is not its own.
+    cwd = 'C:/Users/test/proyectos/otra'
+    await click()
+    await w.clock.advance(100)
+    expect(w.opened.length).toBe(3)
     await w.clock.advance(1100)
     await footer.unmount()
   } finally {

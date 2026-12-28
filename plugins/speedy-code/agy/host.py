@@ -2316,12 +2316,14 @@ class Host:
         last, asked = getattr(self, 'repo_asked', (None, 0))
         if folder == last and now - asked < REPO_PAUSE:
             return
-        self.repo_asked = folder, now
+        mine = self.repo_asked = folder, now
         page = speedy.repo_page_in(folder)
         if page:
             speedy.open_link(page)
         else:
-            self.repo_asked = None, 0
+            # The next click asks again at once, unless a newer one, on another folder, has the pause by now.
+            if self.repo_asked is mine:
+                self.repo_asked = None, 0
             self.flash('branch', 'speedy: ' + ('no pude leer los remotos de este repo' if page is None
                                                else 'este repo no tiene una página web'))
 

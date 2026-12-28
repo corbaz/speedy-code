@@ -3636,7 +3636,7 @@ async function openRepo ($: EngineInterface) {
   const now = await $.clock.now()
   const folder = (await $.session.cwd().catch(() => '')).replace(/\\/g, '/')
   if (folder === repoAsked.folder && now - repoAsked.at < FOLDER_PAUSE_MS) return
-  repoAsked = { folder, at: now }
+  const mine = repoAsked = { folder, at: now }
   const git = async (...args: string[]) => {
     const said = await $.process.run(['git', '-C', folder, ...args], { timeoutMs: COMMITS_GIT_MS }).catch(() => undefined)
     return said?.exitCode === 0 ? said.stdout : undefined
@@ -3645,7 +3645,8 @@ async function openRepo ($: EngineInterface) {
   // Git fails for a branch that follows nothing too.
   const page = repoPageOf(listed ?? '', followed ?? '')
   if (page) return openLink($, page)
-  repoAsked = { folder: '', at: 0 }
+  // The next click asks again at once, unless a newer one, on another folder, has the pause by now.
+  if (repoAsked === mine) repoAsked = { folder: '', at: 0 }
   $.ui.toast(`speedy-code: ${listed === undefined ? 'no pude leer los remotos de este repo' : 'este repo no tiene una página web'}.`)
 }
 
