@@ -113,7 +113,10 @@ one starts without asking.
 
 An answer that ends while another audio is being made, sounds or is paused waits for it, in order, and is read
 once that one ends or its popup is closed; what is pressed by hand sounds at once. A voice's sample and a sound
-or a video opened from the explorer count as one. 🔇, 🧹 and the exit forget the ones waiting. 📎 lists, and 🗑️ clears, only the audios of the project agy works in: its git repository, else its
+or a video opened from the explorer count as one. An answer that ends while you are elsewhere (another terminal or tab,
+a browser) does not sound: its popup waits here, paused, until you come back and press play. A popup is seen, and
+sounds, only while you are in agy's terminal: in another one it hides and pauses, and goes on when you are back. The
+host asks the terminal to report its focus (`?1004h`) and passes it on to agy when agy asks for it too. 🔇, 🧹 and the exit forget the ones waiting. 📎 lists, and 🗑️ clears, only the audios of the project agy works in: its git repository, else its
 folder, the same ones Claude Code shows there.
 
 ## The audio history's commits, and the microphone
