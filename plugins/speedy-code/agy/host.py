@@ -2047,7 +2047,8 @@ class Host:
             time.sleep(0.15)
 
     def follow_answers(self):
-        """Each answer agy ends is the one ⏵ reads again, and the narrator, on, reads it as it ends."""
+        """Each answer agy ends is the one ⏵ reads again, and the narrator, on, reads it: as it ends, or once the
+        audio that sounds is over."""
         had = bool(self.answers.last)
         self.know(self.log.state.get('conversation'))
         self.answers.follow(self.log.state.get('conversation'))
@@ -2055,7 +2056,7 @@ class Host:
         for answer in said:
             debug('answer', answer[:200])
         if said and self.narrator_on:
-            self.narrator.narrate(said[-1])
+            self.narrator.answer(said[-1])
         if said or had != bool(self.answers.last):
             self.refresh()
 
@@ -3789,7 +3790,7 @@ class Host:
         """🧹: every popup and menu the host has open goes (the narration's player, the images', the captures',
         the viewer's); the explorer stays, as in Claude Code."""
         self.close_menu()
-        self.narrator.stop()
+        self.narrator.silence()
         self.sampler.stop()
         for process in [self.copies] + self.previews + [self.viewer]:
             speedy.kill(process)
@@ -3889,8 +3890,8 @@ class Host:
                           MUTED, False)], self.open_commits))
         clips = speedy.list_clips()
         if not clips:
-            rows.append(Row([(text_line('  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o el '
-                                        'portapapeles.', width), MUTED, False)]))
+            rows.append(Row([(text_line('  Todavía no hay audios de este proyecto. Se guardan cada vez que se lee una '
+                                        'respuesta o el portapapeles.', width), MUTED, False)]))
         stamp_width = 18
         for path in clips:
             here = source == path
@@ -3948,6 +3949,8 @@ class Host:
         self.settings.narrator = self.narrator_on
         narrator = self.narrator
         if not self.narrator_on:
+            # Off, the answers are not read on their own: the ones waiting neither.
+            narrator.forget_waiting()
             if narrator.state == 'playing':
                 narrator.pause()
                 narrator.paused_by_off = True
@@ -4235,7 +4238,7 @@ class Host:
                 return
             self.cleaned = True
         debug('release', 'agy alive: %s' % bool(self.pty and self.pty.isalive()))
-        self.narrator.stop()
+        self.narrator.silence()
         self.dictation.close()
         self.sampler.stop()
         if self.explorer is not None:

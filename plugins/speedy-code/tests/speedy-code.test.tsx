@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -59,6 +59,10 @@ const SETUP = { ran: [] as string[] }
 const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '', open: 0, started: 0, fail: '' as '' | 'throw' | 'silent', failFrom: 99, closesWaiting: false }
 /** What find_files.py says, a line each, and what each search was asked. */
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
+/** The control file of a sound about to start, written once `gate` opens: what sounded ended and the new one is not up yet. */
+const PLAY_WRITE = { gate: undefined as Promise<void> | undefined, waits: 0 }
+/** The folders of audios cleared by 🗑️. */
+const CLEARED: string[] = []
 /** The files written by the mod: each its path and its text. */
 const WRITTEN: Array<[string, string]> = []
 /** What clipboard.py has kept of the clipboard: its history.json, empty while it has kept nothing. */
@@ -227,7 +231,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   const files: string[] = []
   // A commits mock left on by a test that failed does not answer the tests after it.
   COMMITS.mode = ''
-  on('fs.write', (_, e) => {
+  on('fs.write', async (_, e) => {
+    if (PLAY_WRITE.gate && e.text === 'play') { PLAY_WRITE.waits += 1; await PLAY_WRITE.gate }
     if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
     if (STOP_WRITE.plays && e.text === 'play') throw new Error('EPERM')
     if (e.path.endsWith('levels.json')) files.push(e.text)
@@ -245,6 +250,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   // edge-tts lists the voices of VOICES; PowerShell answers the clipboard.
   on('process.run', async (_, e) => {
     ran.push([...e.argv])
+    if (e.init?.env?.SPEEDY_HISTORY) CLEARED.push(e.init.env.SPEEDY_HISTORY)
     // The history's own commands: clipboard.py or clipboard.js forget a kind; clipboard.js keeps a paste on macOS.
     if (e.argv.some(arg => arg.endsWith('clipboard.py') || arg.endsWith('clipboard.js'))) {
       return { value: { exitCode: 0, stdout: (e.argv.includes('clear') ? 'cleared' : e.argv.includes('forget') ? 'forgot' : e.argv.includes('keep-gif') ? COPIES.gif : 'text') + String.fromCharCode(10), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -765,6 +771,237 @@ async function footerSession ($: Engine, on: On, store: Record<string, unknown>,
   await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
   return { w, ui: await $.ui.mount(FOOTER) }
 }
+
+/** The answers a session whose narrations play in the popup ends, one after another, and what was made of each. */
+async function readingSession ($: Engine, on: On, store: Record<string, unknown> = {}) {
+  on('fs.stat', (_, e) => {
+    if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const session = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' }, ...store })
+  const ended = async (text: string) => { await answer($, text); await session.w.clock.advance(300) }
+  /** The first word of each narration made, in order. */
+  const made = () => session.w.spoken.flatMap(env => env.NARRATOR_TEXT ? [env.NARRATOR_TEXT.split(' ')[0]] : [])
+  return { ...session, ended, made }
+}
+const FIRST = 'Primera respuesta, que se lee en voz alta por la voz de Elena.'
+const SECOND = 'Segunda respuesta, que se lee cuando la de antes termina.'
+const THIRD = 'Tercera respuesta, que se lee la última de las tres.'
+
+test('an answer that ends while another is read waits for it: read in order, as each one before ends or its popup is closed', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await ended(SECOND)
+    await ended(THIRD)
+    // The first goes on sounding in its popup, and nothing else is made.
+    expect([made(), VIEWER.open]).toEqual([['Primera'], 1])
+    // Paused, it is still being listened to: the ones after wait.
+    VIEWER.next.push('media paused')
+    await w.clock.advance(300)
+    expect(made()).toEqual(['Primera'])
+    VIEWER.next.push('media playing')
+    await w.clock.advance(300)
+    // Its sound over, the next one takes its popup's place.
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), VIEWER.open]).toEqual([['Primera', 'Segunda'], 1])
+    // Its popup closed by the person: the one after goes on.
+    VIEWER.stays = false
+    await w.clock.advance(600)
+    expect([made(), VIEWER.open]).toEqual([['Primera', 'Segunda', 'Tercera'], 0])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.next.length = 0
+  }
+  await ui.unmount()
+})
+
+test('with no popup an answer waits for the voice too, and one stopped while it is made leaves its place to the next', { timeoutMs: 30000 }, async ($, on) => {
+  const talks = { on: true }
+  const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', undefined, undefined, 'mac', talks)
+  const said = () => w.spoken.flatMap(env => env.NARRATOR_TEXT ? [env.NARRATOR_TEXT.split(' ')[0]] : [])
+  await answer($, FIRST)
+  await w.clock.advance(200)
+  await answer($, SECOND)
+  await w.clock.advance(200)
+  expect(said()).toEqual(['Primera'])
+  SPEAKER.isSlow = true
+  try {
+    talks.on = false
+    await w.clock.advance(300)
+    expect(said()).toEqual(['Primera', 'Segunda'])
+    // The second is being made: ⏸ ends it, and the third, which came meanwhile, is read.
+    await answer($, THIRD)
+    await w.clock.advance(200)
+    expect(said()).toEqual(['Primera', 'Segunda'])
+    await ui.post({ isClicked: true }, { in: 'speedy:play' })
+    await w.clock.advance(200)
+    expect(said()).toEqual(['Primera', 'Segunda', 'Tercera'])
+  } finally {
+    SPEAKER.isSlow = false
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('a narration the person presses still takes the place of the one sounding at once, and the answers waiting go on after it', { timeoutMs: 30000 }, async ($, on) => {
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').includes('speedy-code/audio') ? [{ name: 'Guardado-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await ended(SECOND)
+    await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+    const band = await $.ui.mount(BAND)
+    await band.post({ isClicked: true }, { in: 'speedy:clip-play:0' })
+    await w.clock.advance(300)
+    expect(w.spoken.at(-1)?.SPEEDY_FILE).toContain('Guardado-')
+    expect([made(), VIEWER.open]).toEqual([['Primera'], 1])
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect(made()).toEqual(['Primera', 'Segunda'])
+    await band.unmount()
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('an answer that ends just as a press puts another sound in place of the one before waits for that one', { timeoutMs: 30000 }, async ($, on) => {
+  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').includes('speedy-code/audio') ? [{ name: 'Guardado-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
+  const { w, ui, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+    const band = await $.ui.mount(BAND)
+    let open = () => {}
+    PLAY_WRITE.gate = new Promise(resolve => { open = resolve })
+    PLAY_WRITE.waits = 0
+    const press = band.post({ isClicked: true }, { in: 'speedy:clip-play:0' })
+    for (let tries = 0; tries < 50 && PLAY_WRITE.waits === 0; tries += 1) await realWait(10)
+    await answer($, FIRST)
+    await realWait(50)
+    open()
+    await press
+    await w.clock.advance(300)
+    expect(w.spoken.at(-1)?.SPEEDY_FILE).toContain('Guardado-')
+    expect([made(), VIEWER.open]).toEqual([[], 1])
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), VIEWER.open]).toEqual([['Primera'], 1])
+    await band.unmount()
+  } finally {
+    PLAY_WRITE.gate = undefined
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('a background task’s notification leaves the voice and the answers waiting; the person’s own prompt silences them', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await $.prompt.submit({ text: '<task-notification>done</task-notification>', origin: { kind: 'task-notification' }, wait: false })
+    await w.clock.advance(300)
+    expect(VIEWER.open).toBe(1)
+    await ended(SECOND)
+    await $.prompt.submit({ text: 'otra cosa', origin: { kind: 'composer' }, wait: false })
+    await w.clock.advance(300)
+    expect([made(), VIEWER.open]).toEqual([['Primera'], 0])
+    // Nothing is left waiting: the next answer is the one read.
+    await ended(THIRD)
+    expect(made()).toEqual(['Primera', 'Tercera'])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('the narrator switched off, /speedy stop and 🧹 forget the answers waiting', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, ended, made } = await readingSession($, on)
+  const quiets: Array<() => Promise<unknown>> = [
+    async () => { await ui.post({ isClicked: true }, { in: 'speedy:switch' }); await ui.post({ isClicked: true }, { in: 'speedy:switch' }) },
+    () => $.command.run({ command: 'speedy', args: 'stop', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } }),
+    () => ui.post({ isClicked: true }, { in: 'speedy:closeall' })
+  ]
+  SPEAKER.makes = true
+  try {
+    for (const quiet of quiets) {
+      const before = made().length
+      VIEWER.stays = true
+      await ended(FIRST)
+      await ended(SECOND)
+      await quiet()
+      await w.clock.advance(300)
+      VIEWER.stays = false
+      await w.clock.advance(600)
+      expect(made().slice(before)).not.toContain('Segunda')
+    }
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+  }
+  await ui.unmount()
+})
+
+test('the audios are kept by repository: 📎 lists, keeps and clears only the ones of the repository the session works in', { timeoutMs: 30000 }, async ($, on) => {
+  const place = { repo: 'C:\\www\\Mi App' as string | null, root: 'C:\\www\\Mi App\\src' }
+  on('session.repo', () => ({ value: place.repo ? { root: place.repo, remote: null, internal: false, name: null } : null }))
+  on('session.root', () => ({ value: place.root }))
+  const audio = (name: string) => ({ name: `${name}-26-11-19_20-30-00.mp3`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })
+  on('fs.list', (_, e) => {
+    const folder = /speedy-code\/audio(.*)$/.exec(e.path.replace(/\\/g, '/'))?.[1]
+    return { value: folder === '/c-www-mi-app' ? [audio('De-aquí')] : folder === '/c-www-otro' ? [audio('De-otro')] : folder === '' ? [audio('De-antes')] : [] }
+  })
+  CLEARED.length = 0
+  const { w, ui, ended } = await readingSession($, on)
+  const listed = async () => {
+    await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+    const band = await $.ui.mount(BAND)
+    const row = (await band.find({ type: 'Text', in: 'speedy:clip-name:0' }))?.text?.trim().split(' ')[0]
+    const second = await band.find({ key: 'speedy:clip-name:1' })
+    if (place.repo === null) await band.post({ isClicked: true }, { in: 'speedy:clip-clear' })
+    await band.unmount()
+    await ui.post({ isClicked: true }, { in: 'speedy:clip' })
+    return [row, second === undefined]
+  }
+  await ended(FIRST)
+  expect(w.spoken[0]?.NARRATOR_SAVE_AS?.replace(/\\/g, '/')).toMatch(/\/speedy-code\/audio\/c-www-mi-app\/Primera-[^/]+\.mp3$/)
+  expect(await listed()).toEqual(['De-aquí', true])
+  // In no repository, the folder the session works in.
+  place.repo = null
+  place.root = 'C:\\www\\otro'
+  expect(await listed()).toEqual(['De-otro', true])
+  expect(CLEARED.map(path => path.replace(/\\/g, '/').replace(/^.*\/speedy-code/, 'speedy-code'))).toEqual(['speedy-code/audio/c-www-otro'])
+  await ui.unmount()
+})
+
+test('a project’s folder of audios is named as its path, the same for every way of writing it', () => {
+  expect(projectKey('C:\\Users\\Sancho\\.claude\\local-mods')).toBe('c-users-sancho-claude-local-mods')
+  expect(projectKey('c:/users/sancho/.claude/local-mods/')).toBe('c-users-sancho-claude-local-mods')
+  expect(projectKey('/Users/ana/Canción nº 2')).toBe('users-ana-canción-nº-2')
+  expect(projectKey('/Users/ana/Cancio\u0301n')).toBe('users-ana-canción')
+  expect(projectKey('/')).toBe('root')
+  // A path too long for a file name keeps its end, which tells it from its neighbors.
+  expect(projectKey(`/${'a'.repeat(200)}/fin`)).toBe(`${'a'.repeat(96)}-fin`)
+})
 
 test('clearing the history blanks the selection’s row too: nothing is left to read until another text is taken', { timeoutMs: 30000 }, async ($, on) => {
   on('ui.selection', () => ({ value: { text: 'Hola, este es el texto que seleccioné en la terminal.' } }))
@@ -3941,7 +4178,7 @@ test('on macOS a narration is spoken by speak.py in the mod’s Python, its path
   const speaker = w.ran.find(argv => argv.some(arg => arg.endsWith('speak.py')))
   expect(speaker?.[0]).toBe('/Users/test/.claude/speedy-code/venv/bin/python')
   expect(w.spoken.at(-1)?.NARRATOR_TEXT).toBe('Hola, este es el texto que seleccioné en la Mac.')
-  expect(w.spoken.at(-1)?.NARRATOR_SAVE_AS).toMatch(/^\/Users\/test\/Library\/Application Support\/speedy-code\/audio\/Hola,-este-es-el-texto-.*\.mp3$/)
+  expect(w.spoken.at(-1)?.NARRATOR_SAVE_AS).toMatch(/^\/Users\/test\/Library\/Application Support\/speedy-code\/audio\/[^/]+\/Hola,-este-es-el-texto-.*\.mp3$/)
   expect(w.ran.filter(argv => argv[0] === 'powershell')).toEqual([])
   await ui.unmount()
 })
@@ -4377,7 +4614,7 @@ test('the conversations menu opens at once, says it is reading them, and lists t
 })
 
 test('the 📎 menu lists the narrations kept from their folder, newest first by the moment in their names, with no program run', { timeoutMs: 30000 }, async ($, on) => {
-  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [
+  on('fs.list', (_, e) => ({ value: /speedy-code\/audio\/[^/]+$/.test(e.path.replace(/\\/g, '/')) ? [
     { name: 'Viejo-26-11-01_09-00-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
     { name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
     { name: 'Nuevo-26-11-19_20-30-00.txt', kind: 'file', size: 1, mtimeMs: 0, isLink: false },
@@ -4714,7 +4951,7 @@ test('while a capture is waited for 📸 shows ⏳ and another press only says s
 })
 
 test('on Windows a narration kept plays in the viewer’s popup, where it can be sought: a row of the 📎 menu, and the play button once the answer was read', { timeoutMs: 30000 }, async ($, on) => {
-  on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('speedy-code/audio') ? [{ name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
+  on('fs.list', (_, e) => ({ value: /speedy-code\/audio\/[^/]+$/.test(e.path.replace(/\\/g, '/')) ? [{ name: 'Nuevo-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
   // The narrations kept are there, as files.
   on('fs.stat', (_, e) => {
     if (!e.path.endsWith('.mp3')) throw new Error('ENOENT')
@@ -4728,7 +4965,7 @@ test('on Windows a narration kept plays in the viewer’s popup, where it can be
   await band.post({ isClicked: true }, { in: 'speedy:clip-play:0' })
   await w.clock.advance(100)
   expect([viewed(), played()]).toEqual([1, 0])
-  expect(w.spoken.at(-1)?.SPEEDY_FILE?.replace(/\\/g, '/').endsWith('speedy-code/audio/Nuevo-26-11-19_20-30-00.mp3')).toBe(true)
+  expect(w.spoken.at(-1)?.SPEEDY_FILE?.replace(/\\/g, '/')).toMatch(/speedy-code\/audio\/[^/]+\/Nuevo-26-11-19_20-30-00\.mp3$/)
   // While the popup plays it, the row shows ⏸, as the footer's play does; pressed, it pauses the popup by
   // its control file and shows ⏵; a play pressed in the popup itself brings ⏸ back; closed, ▶ again.
   const mark = async () => (await band.find({ type: 'Text', in: 'speedy:clip-play:0' }))?.text

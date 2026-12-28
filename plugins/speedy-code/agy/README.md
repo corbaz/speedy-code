@@ -100,6 +100,13 @@ ignored. 📍 in the explorer, once the folder is picked, asks **Nuevo Chat** (a
 **Seguir esta** (this conversation goes on there, and the folder is recorded); with no conversation yet, a new
 one starts without asking.
 
+## The answers that wait, and each project's audios
+
+An answer that ends while another audio is being made, sounds or is paused waits for it, in order, and is read
+once that one ends or its popup is closed; what is pressed by hand sounds at once. 🔇, 🧹 and the exit forget the
+ones waiting. 📎 lists, and 🗑️ clears, only the audios of the project agy works in: its git repository, else its
+folder, the same ones Claude Code shows there.
+
 ## The audio history's commits, and the microphone
 
 📎 has **≡ leer los últimos commits** after the rows that read: the folder's last 20 commits, newest first,

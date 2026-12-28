@@ -172,6 +172,48 @@ class Texts(unittest.TestCase):
             speedy.clear_clips(folder)
             self.assertEqual(os.listdir(folder), [])
 
+    def test_the_audios_are_kept_by_project_the_repository_or_the_folder_itself(self):
+        # register.tsx names them the same (projectKey): Claude Code and agy keep one history of a project.
+        for path, key in (('C:\\Users\\Sancho\\.claude\\local-mods', 'c-users-sancho-claude-local-mods'),
+                          ('c:/users/sancho/.claude/local-mods/', 'c-users-sancho-claude-local-mods'),
+                          ('/Users/ana/Canción nº 2', 'users-ana-canción-nº-2'),
+                          ('/Users/ana/Cancio\u0301n', 'users-ana-canción'), ('/', 'root'),
+                          ('/%s/fin' % ('a' * 200), 'a' * 96 + '-fin')):
+            self.assertEqual(speedy.project_key(path), key)
+        with tempfile.TemporaryDirectory() as root:
+            repo, other, worktree = (os.path.join(root, name) for name in ('repo', 'other', 'tree'))
+            for folder in (os.path.join(repo, '.git', 'worktrees', 'tree'), os.path.join(repo, 'src', 'deep'),
+                           other, os.path.join(worktree, 'src'), os.path.join(repo, 'module')):
+                os.makedirs(folder)
+            for folder, gitdir in ((worktree, os.path.join(repo, '.git', 'worktrees', 'tree')),
+                                   (os.path.join(repo, 'module'), '../.git/modules/module')):
+                with open(os.path.join(folder, '.git'), 'w', encoding='utf-8') as file:
+                    file.write('gitdir: %s\n' % gitdir.replace(os.sep, '/'))
+            found = [speedy.project_folder(folder).replace('\\', '/').rstrip('/') for folder in
+                     (repo, os.path.join(repo, 'src', 'deep'), other, os.path.join(worktree, 'src'), os.path.join(repo, 'module'))]
+            self.assertEqual(found, [folder.replace('\\', '/') for folder in
+                                     (repo, repo, other, repo, os.path.join(repo, 'module'))])
+
+    def test_the_audios_listed_and_cleared_are_the_ones_of_the_folder_worked_in(self):
+        was = os.getcwd()
+        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(speedy, 'AUDIO_DIR', os.path.join(root, 'audio')):
+            one, two = os.path.join(root, 'uno'), os.path.join(root, 'dos')
+            for folder in (one, two):
+                os.makedirs(folder)
+                os.makedirs(speedy.audio_dir(folder))
+                open(os.path.join(speedy.audio_dir(folder), os.path.basename(folder) + '-26-12-08_10-00-00.mp3'), 'w').close()
+            open(os.path.join(speedy.AUDIO_DIR, 'antes-26-12-08_10-00-00.mp3'), 'w').close()
+            try:
+                os.chdir(one)
+                self.assertEqual([os.path.basename(path) for path in speedy.list_clips()], ['uno-26-12-08_10-00-00.mp3'])
+                speedy.clear_clips()
+                self.assertEqual(speedy.list_clips(), [])
+                os.chdir(two)
+                self.assertEqual([os.path.basename(path) for path in speedy.list_clips()], ['dos-26-12-08_10-00-00.mp3'])
+            finally:
+                os.chdir(was)
+            self.assertTrue(os.path.exists(os.path.join(speedy.AUDIO_DIR, 'antes-26-12-08_10-00-00.mp3')))
+
     def test_copied_row_says_when_and_lines(self):
         self.assertEqual(speedy.copied_meta('uno\ndos', '2026-12-04 10:31'), '10:31 · 2 líneas')
         self.assertEqual(speedy.copied_meta('uno', '2026-12-04 10:31'), '10:31')
@@ -379,7 +421,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
                                         lambda: {'SPEEDY_APP': 'Antigravity'})
 
     def tearDown(self):
-        self.narrator.stop()
+        self.narrator.silence()
         for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN',
                     'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY'):
             os.environ.pop(key, None)
@@ -396,7 +438,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.narrator.narrate('hola')
         self.assertEqual(self.narrator.source, 'answer')
         self.assertEqual(self.wait_for('playing'), 'playing')
-        kept = speedy.list_clips(speedy.AUDIO_DIR)
+        kept = speedy.list_clips()
         self.assertEqual(len(kept), 1)
         with open(kept[0], encoding='utf-8') as file:
             self.assertEqual(file.read(), '1')
@@ -409,6 +451,58 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
             self.assertEqual(file.read(), 'pause')
         self.assertEqual(self.wait_for('idle'), 'idle')
         self.assertEqual(self.narrator.source, '')
+
+    def listen_to(self):
+        """The texts asked to be read go to `asked`, in order."""
+        self.asked = []
+        speedy.narration_of = lambda text, lang, mode='answer': self.asked.append(text) or 'dicho: ' + text
+
+    def test_an_answer_that_ends_while_another_is_read_waits_for_it_and_the_ones_before(self):
+        self.listen_to()
+        self.length, os.environ['FAKE_STAY'] = '1.2', '30'
+        for text in ('uno', 'dos', 'tres'):
+            self.narrator.answer(text)
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(self.asked, ['uno'])
+        # Its sound over, though its popup is still up: the next one takes its place.
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'dos']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        # Paused, it is still being listened to; its popup closed by the person, the last one is read.
+        self.narrator.pause()
+        time.sleep(0.4)
+        self.assertEqual(self.asked, ['uno', 'dos'])
+        speedy.kill(self.narrator.process)
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'dos', 'tres']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+
+    def test_what_the_person_presses_takes_the_place_at_once_and_the_answers_waiting_go_on_after_it(self):
+        self.listen_to()
+        self.length = '30'
+        self.narrator.answer('uno')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.narrator.answer('dos')
+        self.length = '0.4'
+        self.narrator.narrate('pulsado', 'whole', 'clipboard')
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'pulsado']))
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'pulsado', 'dos']))
+        # Stopped while the last is made, nothing is left: the voice is idle.
+        self.narrator.stop()
+        self.assertEqual((self.narrator.state, self.narrator.waiting), ('idle', []))
+
+    def test_silenced_it_forgets_the_answers_waiting_and_one_that_cannot_be_made_leaves_its_place(self):
+        self.listen_to()
+        self.length = '30'
+        self.narrator.answer('uno')
+        self.narrator.answer('dos')
+        self.narrator.silence()
+        time.sleep(0.5)
+        self.assertEqual((self.narrator.state, 'dos' in self.asked), ('idle', False))
+        os.environ['FAKE_MAKE_FAIL'] = '1'
+        self.asked.clear()
+        self.narrator.answer('tres')
+        self.narrator.answer('cuatro')
+        self.assertTrue(self.until(lambda: self.asked == ['tres', 'cuatro']))
+        self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
 
     def title_of(self):
         with open(self.narrator.control + '.title', encoding='utf-8') as file:
@@ -498,7 +592,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         # Nothing more is made: no second popup opens and no second audio is kept, however long the reading takes.
         time.sleep(1.8)
         # (the one audio kept is the first reading's)
-        self.assertEqual((self.popups_opened(), self.narrator.state, len(speedy.list_clips(speedy.AUDIO_DIR))),
+        self.assertEqual((self.popups_opened(), self.narrator.state, len(speedy.list_clips())),
                          (1, 'idle', 1))
 
     def test_a_next_popup_that_ends_before_it_is_up_closes_the_waiting_one(self):
@@ -568,10 +662,10 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         speedy.narration_of = lambda text, lang, mode='answer': asked.append(text) or 'dicho: ' + text
         self.length = '5'
         self.read_commit('one')
-        first = speedy.list_clips(speedy.AUDIO_DIR)
+        first = speedy.list_clips()
         self.read_commit('one')
         # The second press asked no model, made no audio and kept no second file, and its popup is the commit's.
-        self.assertEqual((asked, speedy.list_clips(speedy.AUDIO_DIR)), (['one'], first))
+        self.assertEqual((asked, speedy.list_clips()), (['one'], first))
         self.assertEqual(self.popups_opened(), 2)
         shown, steps = self.title_of().split('|')
         self.assertEqual((speedy.from_base64(shown), steps), ('one  x', '1'))
@@ -586,7 +680,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.read_commit('two')
         old = self.narrator.process
         self.read_commit('one', hold=True)
-        self.assertEqual((asked, len(speedy.list_clips(speedy.AUDIO_DIR))), (['one', 'two'], 2))
+        self.assertEqual((asked, len(speedy.list_clips())), (['one', 'two'], 2))
         self.assertTrue(self.until(lambda: old.poll() is not None))
 
     def test_a_commit_in_another_language_is_made_and_a_kept_file_that_is_gone_is_made_again(self):
@@ -614,7 +708,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
             self.assertTrue(self.until(lambda: self.narrator.state == 'playing'))
             # A file is named by its second: the second reading is made a second later.
             time.sleep(1.1)
-        self.assertEqual(len(speedy.list_clips(speedy.AUDIO_DIR)), 2)
+        self.assertEqual(len(speedy.list_clips()), 2)
 
     def test_what_a_popup_that_took_an_arrow_says_later_changes_neither_the_control_nor_the_state(self):
         # The waiting popup, still up while the next one is not, says it paused: the next reading's control stays.

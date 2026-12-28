@@ -35,7 +35,7 @@ From left to right:
 | Foco: off ▾ / Foco: on ▾ | Claude Code's focus view (`/focus`), right of the mode: Foco in light blue, `on` in green, `off` in red. Opens the **Modo Foco** menu, its titles in the same colors: **Foco desactivado (off)** (the default: every step, command and result shows while Claude works, so it can be stopped in time) and **Foco activado (on)** (only the prompt, a summary and the final answer); a click on one runs `/focus off` or `/focus on`. Claude Code keeps the choice in `~/.claude.json` (`briefTranscript`) for the next sessions, and `/focus` typed by hand shows in the footer within two seconds. OpenCode's and agy's bars have the same Foco, on their transcript verbosity (on: low, off: high; medio for medium) |
 | 🔊 / 🔇 | Switches the narrator on and off; off while it reads, it pauses, and on again it goes on |
 | ⏵ / ⏸︎ / ⧗ | Reads the last answer again / pauses / goes on; ⧗ while Haiku writes the narration. Gray only before the first answer; the narrator off (🔇) only keeps the answers from being read on their own, so this and 📎 work all the same |
-| 📎 | Opens the audio menu: reads aloud the text selected with the mouse (or the clipboard's), and lists the last 10 narrations kept, newest first, each with ▶ to play it; 🗑️ clears them from disk. A row's text takes the press as its ▶ does: the whole row plays, pauses and goes on. On Windows a kept narration plays in the viewer's popup, with its bar to seek back and forth; so does ⏵ once the answer was read and kept. With the narrator on, an answer's narration is made whole first and then plays in that popup by itself, as soon as it is ready; the popup of a sound or a video has a switch for the speed, x0.5 x0.75 x1 x1.25 x1.5 x2; a narration's popup has **Resumen** after x2: Groq (the system's `GROQ_API_KEY`) sums the narrated text up as a list of points, shown in a popup of its own over the player, drawn as a Markdown preview, with **Escuchar**, Copiar (the clipboard and the prompt), the move mark and the close mark; pressed again, it shows the same points at once. **Escuchar** reads those points aloud with the narrator's voice: they are made into one more narration, kept in the 📎 history, and play in the player in the narration's place; pressed again, it plays them again at once |
+| 📎 | Opens the audio menu: reads aloud the text selected with the mouse (or the clipboard's), and lists the last 10 narrations kept of the project the session works in, newest first, each with ▶ to play it; 🗑️ clears that project's from disk. A row's text takes the press as its ▶ does: the whole row plays, pauses and goes on. On Windows a kept narration plays in the viewer's popup, with its bar to seek back and forth; so does ⏵ once the answer was read and kept. With the narrator on, an answer's narration is made whole first and then plays in that popup by itself, as soon as it is ready; the popup of a sound or a video has a switch for the speed, x0.5 x0.75 x1 x1.25 x1.5 x2; a narration's popup has **Resumen** after x2: Groq (the system's `GROQ_API_KEY`) sums the narrated text up as a list of points, shown in a popup of its own over the player, drawn as a Markdown preview, with **Escuchar**, Copiar (the clipboard and the prompt), the move mark and the close mark; pressed again, it shows the same points at once. **Escuchar** reads those points aloud with the narrator's voice: they are made into one more narration, kept in the 📎 history, and play in the player in the narration's place; pressed again, it plays them again at once |
 | 🎙️ ▾ | Dictates into the prompt; ▾ picks the microphone |
 | 🖋️ | **Corregir Prompt**: sends the draft to Groq, which returns it with grammar, order and misheard technical words fixed; ⏳ while it works |
 | ⏎ | **Enviar prompt**: sends the prompt (the system presses Enter for you, so pasted images and @ mentions go along) |
@@ -62,10 +62,18 @@ closes it, as its ✕ does.
 - Any other answer goes to Haiku first: translated in full when short, summarized when long.
 - The text is cut in up to five parts: the first plays as soon as it is made while the rest are made.
 - Reading an answer again reuses its audio for an hour: it starts at once.
-- A new prompt stops the narration.
+- An answer that ends while another audio is being made, sounds or is paused does not cut it: it waits, and is
+  read once that one ends or its popup is closed. Several wait in order. ⏸ on one being made skips it, and what
+  is pressed by hand (⏵, a row of 📎, a voice's ▶) sounds at once, the ones waiting after it.
+- A prompt of yours stops the narration and forgets the answers waiting, as 🔇, `/speedy stop` and 🧹 do. A
+  background task's notification, another session's message or a scheduled prompt does not.
 - A short text whose language cannot be told (a phrase of few words) is read as it is too, never sent to be translated.
 - Every narration is kept in the history from the moment it starts, whole even when it is stopped halfway;
   the same text read again is kept once.
+- The history is each project's own: the git repository the session works in (a worktree's is its repository's),
+  else its folder. The last 10 of each are kept, in `speedy-code/audio/<the project's path>` under the app data,
+  and agy in the same project shows the same ones. The audios kept before this, in `speedy-code/audio` itself,
+  say no project: they stay on disk and are not listed.
 - A session resumed from another folder goes back to its own: the mod keeps the folder of each session 📍 moved
   (or a `/cd` typed by hand moved), and `claude --resume <id>` typed in another folder's terminal is moved back
   there at the start, with the toast **esta conversación sigue en \<folder\>**. The folder is kept again as the

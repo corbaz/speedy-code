@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+import unicodedata
 import uuid
 
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hooks')
@@ -473,8 +474,45 @@ def history_split(name):
     return (name[:found.start()], found.group(1)) if found else (name, '')
 
 
-def list_clips(folder=AUDIO_DIR):
-    """The narrations kept, newest first: the paths of the newest HISTORY_LENGTH."""
+# How much of a project's path names its folder of audios: its end, which tells it from its neighbors.
+PROJECT_KEY_LENGTH = 100
+
+
+def project_key(folder):
+    """The name a project's folder of audios has, from its path: `C:\\www\\Mi App` is `c-www-mi-app`. As
+    register.tsx names it (projectKey): Claude Code and agy keep one history of a project."""
+    name = re.sub(r'[\W_]+', '-', unicodedata.normalize('NFC', folder).lower()).strip('-')
+    return name[-PROJECT_KEY_LENGTH:].lstrip('-') or 'root'
+
+
+def project_folder(folder):
+    """The repository `folder` is in (a worktree's is the one it came from), else `folder` itself."""
+    at = os.path.abspath(folder)
+    while True:
+        mark = os.path.join(at, '.git')
+        if os.path.isdir(mark):
+            return at
+        if os.path.isfile(mark):
+            try:
+                with open(mark, encoding='utf-8') as file:
+                    kept = re.fullmatch(r'gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+', file.read().strip())
+            except (OSError, ValueError):
+                kept = None
+            return os.path.normpath(os.path.join(at, kept.group(1))) if kept else at
+        above = os.path.dirname(at)
+        if above == at:
+            return folder
+        at = above
+
+
+def audio_dir(folder=None):
+    """The folder the narrations of the project `folder` is in are kept in: the one worked in, when none is given."""
+    return os.path.join(AUDIO_DIR, project_key(project_folder(folder or os.getcwd())))
+
+
+def list_clips(folder=None):
+    """The project's narrations kept, newest first: the paths of the newest HISTORY_LENGTH."""
+    folder = folder or audio_dir()
     try:
         names = [name for name in os.listdir(folder) if name.lower().endswith('.mp3')]
     except OSError:
@@ -674,8 +712,9 @@ def commit_list(folder):
     return found
 
 
-def clear_clips(folder=AUDIO_DIR):
-    """Forgets every narration kept: its audio and its text."""
+def clear_clips(folder=None):
+    """Forgets every narration kept of the project: its audio and its text."""
+    folder = folder or audio_dir()
     try:
         names = os.listdir(folder)
     except OSError:
@@ -958,28 +997,72 @@ class Narrator:
         # is told the arrow, as 1 or -1.
         self.held = None
         self.on_step = None
+        # The answers that ended while another audio was made or sounded, oldest first. `ended`: the one in the
+        # popup came to its end; the popup stays up, paused there, and nothing is listened to.
+        self.waiting = []
+        self.ended = False
 
-    def set(self, state, source=None, serial=None):
+    def set(self, state, source=None, serial=None, ended=False):
         with self.lock:
             if serial is not None and serial != self.serial:
                 return False
-            self.state = state
+            self.state, self.ended = state, ended
             if source is not None:
                 self.source = source
         self.changed()
+        if state == 'idle' or ended:
+            self.read_waiting()
         return True
 
-    def start(self, hold=False):
+    def answer(self, text):
+        """An answer that ended: read now, or once what sounds, and the answers that came before it, are over."""
+        with self.lock:
+            self.waiting.append(text)
+        self.read_waiting()
+
+    def read_waiting(self):
+        """Reads the answer that waits first, when nothing is made nor listened to."""
+        with self.lock:
+            if not self.waiting or not (self.state == 'idle' or self.state == 'paused' and self.ended):
+                return
+            text = self.waiting.pop(0)
+            # Its turn is taken before the lock is let go: an answer that ends now waits for this one, and a press
+            # that comes now ends it.
+            serial, over = self._take(state='thinking', source='answer')
+        self._end(over)
+        self._begin(text, 'answer', 'answer', serial)
+
+    def forget_waiting(self):
+        with self.lock:
+            self.waiting = []
+
+    def silence(self):
+        """Ends what is made or sounds, and forgets the answers waiting."""
+        self.forget_waiting()
+        self.stop()
+
+    def _take(self, hold=False, state='', source=''):
+        """The number of a new narration, whose `state` and `source` are the voice's from now on, and the processes
+        it ends. The lock is held by the caller."""
+        self.serial += 1
+        process, self.process = self.process, None
+        held, self.held = self.held, process if hold else None
+        if state:
+            self.state, self.source, self.ended = state, source, False
+        return self.serial, [held] if hold else [held, process]
+
+    def _end(self, processes):
+        for process in processes:
+            kill(process)
+        self.changed()
+
+    def start(self, hold=False, state='', source=''):
         """A new narration's number: one started after it ends it (and closes its popup), unless it is asked to
         `hold` the popup up: it then waits there until the new one is up, or cannot be made."""
         with self.lock:
-            self.serial += 1
-            process, self.process = self.process, None
-            held, self.held = self.held, process if hold else None
-        kill(held)
-        if not hold:
-            kill(process)
-        return self.serial
+            serial, over = self._take(hold, state, source)
+        self._end(over)
+        return serial
 
     def drop_held(self, serial):
         """The popup that waited for narration `serial` closed: it is up, or could not be made."""
@@ -990,6 +1073,7 @@ class Narrator:
         kill(held)
 
     def stop(self):
+        """Ends what is made or sounds; the answers waiting go on."""
         self.start()
         self.forget_control()
         self.set('idle', '')
@@ -1032,8 +1116,9 @@ class Narrator:
         """Reads `text` aloud, ending what was read before; it goes to the 📎 history. In `lang`, with its voice,
         when given (else the narrator's); with a `title`, the popup shows it and has the arrows that tell `on_step`;
         with `hold`, the popup before stays up until this one is."""
-        serial = self.start(hold)
-        self.set('thinking', source)
+        self._begin(text, mode, source, self.start(hold, 'thinking', source), lang, title)
+
+    def _begin(self, text, mode, source, serial, lang=None, title=''):
         threading.Thread(target=self._narrate_guarded, args=(text, mode, source, serial, lang, title),
                          daemon=True).start()
 
@@ -1070,8 +1155,9 @@ class Narrator:
             self.set('idle', '', serial)
             return
         self.written = {key: spoken}
-        os.makedirs(AUDIO_DIR, exist_ok=True)
-        save_as = os.path.join(AUDIO_DIR, history_name(spoken, datetime.datetime.now()))
+        folder = audio_dir()
+        os.makedirs(folder, exist_ok=True)
+        save_as = os.path.join(folder, history_name(spoken, datetime.datetime.now()))
         env = {'NARRATOR_TEXT': spoken, 'NARRATOR_VOICE': voice, 'NARRATOR_SPEED': str(SPEED),
                'NARRATOR_CONTROL': self.new_control(), 'NARRATOR_PYTHON': python(), 'NARRATOR_SAVE_AS': save_as,
                'NARRATOR_ONLY_MAKE': '1'}
@@ -1102,8 +1188,7 @@ class Narrator:
 
     def play_clip(self, path, source=None):
         """Plays a narration kept, from its start, in the player popup."""
-        serial = self.start()
-        self.set('playing', path if source is None else source)
+        serial = self.start(state='playing', source=path if source is None else source)
         threading.Thread(target=self._view, args=(path, serial), daemon=True).start()
 
     def _view(self, path, serial, voice=None, title=''):
@@ -1139,7 +1224,7 @@ class Narrator:
                 self.set('playing', serial=serial)
             elif said in ('media paused', 'media ended'):
                 self.word('pause')
-                self.set('paused', serial=serial)
+                self.set('paused', serial=serial, ended=said == 'media ended')
         process.wait()
         cancelled, following = False, None
         with self.lock:

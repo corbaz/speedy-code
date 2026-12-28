@@ -27,7 +27,7 @@ const SHORT_ANSWER = 3000
  * at once never pause each other. speak.ps1 removes it as it ends. */
 const CONTROL_DIR = '.claude/speedy-code'
 /** The narrations kept for the 📎 menu: a folder under the local app data, and how many of the newest.
- * history.py keeps the same count when it saves. */
+ * history.py keeps the same count when it saves. Inside, a folder for each project (projectKey). */
 const HISTORY_DIR = 'speedy-code/audio'
 const HISTORY_LENGTH = 10
 /** How much of a narration's text names its file. */
@@ -1142,6 +1142,9 @@ async function closeMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
 
 const openPicker = ($: EngineInterface) => openMenu($, 'voices')
 
+/** Where a prompt the person sent comes from: their Enter, their phone's, or what a press of theirs set going. */
+const PERSON_ORIGINS: ReadonlySet<string> = new Set(['composer', 'bridge', 'auto-continuation'])
+
 /** Whether someone is at the session: `claude -p` is not narrated. */
 let isInteractive = true
 /** The narration under way: ending it stops Haiku and the voice. */
@@ -1159,9 +1162,65 @@ let historyPlay: AbortController | undefined
 /** The 📎 row pressed last: one ended or followed by another while the clipboard is read makes nothing. */
 let readRun = 0
 
+/** The answers that ended while another audio was made or sounded, oldest first: each is read once the one before is over. */
+let waitingAnswers: string[] = []
+/** Whether the narration in the popup came to its end: the popup stays up, paused there, and nothing is listened to. */
+let hasEnded = false
+/** The sounds that ended the one before and have not taken its place yet: in between, the voice is not free. */
+let startingSounds = 0
+/** Whether an audio ended, or an answer came, since the answers waiting were last looked at. */
+let isWaitingAsked = false
+
+/** An answer that ended: read now, or once what sounds, and the answers that came before it, are over. */
+async function readAnswer ($: EngineInterface, answer: string) {
+  waitingAnswers.push(answer)
+  await readWaiting($)
+}
+
+/** Reads the answer that waits first, when nothing is made nor listened to. Called as each audio ends, by itself or by the person. */
+async function readWaiting ($: EngineInterface) {
+  isWaitingAsked = true
+  while (isWaitingAsked && startingSounds === 0 && waitingAnswers.length > 0) {
+    isWaitingAsked = false
+    startingSounds += 1
+    try {
+      const now = await read($, speech)
+      const isFree = startingSounds === 1 && current === undefined && (now === 'idle' || (now === 'paused' && hasEnded))
+      const answer = isFree ? waitingAnswers.shift() : undefined
+      if (answer !== undefined) void narrate($, answer, '', true)
+    } finally {
+      startingSounds -= 1
+    }
+  }
+}
+
+/** Runs `start`, which ends what sounds and puts another in its place; an answer that ends meanwhile waits for that one. */
+async function takeVoice<Result> ($: EngineInterface, start: () => Promise<Result>) {
+  startingSounds += 1
+  try {
+    return await start()
+  } finally {
+    startingSounds -= 1
+    void readWaiting($)
+  }
+}
+
+/** Ends what is made or sounds because the person said so: the answers waiting go on. */
+async function skip ($: EngineInterface) {
+  await stop($)
+  void readWaiting($)
+}
+
+/** Ends what is made or sounds, and forgets the answers waiting. */
+async function silence ($: EngineInterface) {
+  waitingAnswers = []
+  await stop($)
+}
+
 /** Ends the narration under way and its popup. `isMarkKept`: its row stays marked, as one that goes on at once does. */
 async function stop ($: EngineInterface, isMarkKept = false) {
   isPausedByOff = false
+  hasEnded = false
   current?.abort()
   current = undefined
   historyPlay?.abort()
@@ -1263,13 +1322,15 @@ const COMMIT_SOURCE = 'commit:'
 async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer', reading?: CommitReading) {
   // A 📎 row that reads shows its ⏸ from the press: it is not blinked off here.
   const isRead = READ_ROWS.includes(source) || source.startsWith(COMMIT_SOURCE)
-  await stop($, isRead)
-  if (isRead) {
-    await update($, clipNow, () => source)
-    await update($, speech, () => 'thinking')
-  }
   const controller = new AbortController()
-  current = controller
+  await takeVoice($, async () => {
+    await stop($, isRead)
+    if (isRead) {
+      await update($, clipNow, () => source)
+      await update($, speech, () => 'thinking')
+    }
+    current = controller
+  })
   const hasPopup = inPopup && ((await osNow($)) === 'windows' || await macHasPopup($))
   if (source) await update($, clipNow, () => source)
   const chosen = await read($, picks)
@@ -1334,6 +1395,7 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
       if (source) await update($, clipNow, () => '')
       await update($, speech, () => 'idle')
       void refreshClipsLater($)
+      void readWaiting($)
     }
   }
 }
@@ -1347,9 +1409,11 @@ let sampleRun: AbortController | undefined
  * history, and the voice narrating stays the one picked.
  */
 async function sampleVoice ($: EngineInterface, voice: Voice) {
-  await stop($)
   const controller = new AbortController()
-  current = controller
+  await takeVoice($, async () => {
+    await stop($)
+    current = controller
+  })
   sampleRun = controller
   await update($, sampling, () => voice.value)
   try {
@@ -1374,7 +1438,8 @@ async function sampleVoice ($: EngineInterface, voice: Voice) {
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
-    if (current === controller) {
+    const isOver = current === controller
+    if (isOver) {
       current = undefined
       await update($, speech, () => 'idle')
     }
@@ -1382,12 +1447,13 @@ async function sampleVoice ($: EngineInterface, voice: Voice) {
       sampleRun = undefined
       await update($, sampling, () => '')
     }
+    if (isOver) void readWaiting($)
   }
 }
 
 /** A voice's ▶ pressed says its sample; its ⏸, pressed while the sample is made or sounds, ends it. */
 async function pressSample ($: EngineInterface, voice: Voice) {
-  if ((await read($, sampling)) === voice.value) await stop($)
+  if ((await read($, sampling)) === voice.value) await skip($)
   else await sampleVoice($, voice)
 }
 
@@ -1411,6 +1477,7 @@ async function refreshClipsLater ($: EngineInterface) {
 
 async function control ($: EngineInterface, asked: 'pause' | 'play') {
   if (controlFile) await $.fs.write(controlFile, asked)
+  hasEnded = false
   await update($, speech, () => (asked === 'pause' ? 'paused' : 'playing'))
 }
 
@@ -1419,6 +1486,8 @@ async function setEnabled ($: EngineInterface, value: boolean) {
   await $.store.set('isEnabled', value)
   const now = await read($, speech)
   if (!value) {
+    // Off, the answers are not read on their own: the ones waiting neither.
+    waitingAnswers = []
     // Off while it speaks: a pause, the audio kept, so switching on goes on from there.
     if (now === 'playing') { await control($, 'pause'); isPausedByOff = true } else if (now === 'thinking') await stop($)
   } else if (isPausedByOff && now === 'paused') {
@@ -1491,9 +1560,19 @@ export function historySplit (name: string) {
   return match ? { description: name.slice(0, match.index), stamp: match[1] ?? '' } : { description: name, stamp: '' }
 }
 
-/** The folder the narrations are kept in: `speedy-code/audio` under the app data. */
+/** How much of a project's path names its folder of audios: its end, which tells it from its neighbors. */
+const PROJECT_KEY_LENGTH = 100
+
+/** The name a project's folder of audios has, from its path: `C:\\www\\Mi App` is `c-www-mi-app`. agy's speedy.py names it the same. */
+export function projectKey (folder: string) {
+  return folder.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(-PROJECT_KEY_LENGTH).replace(/^-+/, '') || 'root'
+}
+
+/** The folder the project's narrations are kept in, under the app data: the repository's the session works in, else its folder's. */
 async function historyDir ($: EngineInterface) {
-  return appDataDir($, HISTORY_DIR)
+  const repo = await $.session.repo().catch(() => null)
+  const project = repo?.root || await $.session.root().catch(() => '') || await $.session.cwd().catch(() => '')
+  return `${await appDataDir($, HISTORY_DIR)}/${projectKey(project)}`
 }
 
 /**
@@ -1510,7 +1589,7 @@ async function listClips ($: EngineInterface): Promise<HistoryClip[]> {
     .slice(0, HISTORY_LENGTH)
 }
 
-/** Deletes every narration kept, from the disk, and empties the menu's list. */
+/** Deletes every narration kept of this project, from the disk, and empties the menu's list. */
 async function clearClips ($: EngineInterface) {
   await $.process.run(
     (await osNow($)) === 'windows'
@@ -1527,7 +1606,7 @@ async function clearClips ($: EngineInterface) {
   // What the clipboard holds now was there before the clearing: it is not read again, only a text copied after.
   clearedClipboard = await clipboardText($)
   lastNarration.file = ''
-  if (await read($, clipNow)) await stop($)
+  if (await read($, clipNow)) await skip($)
   $.ui.toast('speedy-code: historial borrado.')
 }
 
@@ -1537,14 +1616,16 @@ async function clearClips ($: EngineInterface) {
  * `clipNow` holds meanwhile: the row that shows it playing (the clip's own, unless another row started it).
  */
 async function playClip ($: EngineInterface, clip: HistoryClip, mark = clip.path) {
-  await stop($)
   const controller = new AbortController()
-  historyPlay = controller
   const control = await homeFile($, `${CONTROL_DIR}/clip-${crypto.randomUUID()}.txt`)
-  controlFile = control
-  await $.fs.write(control, 'play')
-  await update($, speech, () => 'playing')
-  await update($, clipNow, () => mark)
+  await takeVoice($, async () => {
+    await stop($)
+    historyPlay = controller
+    controlFile = control
+    await $.fs.write(control, 'play')
+    await update($, speech, () => 'playing')
+    await update($, clipNow, () => mark)
+  })
   const player = $.process.spawn({
     argv: (await osNow($)) === 'windows'
       ? ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/play.ps1`]
@@ -1564,6 +1645,7 @@ async function playClip ($: EngineInterface, clip: HistoryClip, mark = clip.path
       historyPlay = undefined
       await update($, clipNow, () => '')
       await update($, speech, () => 'idle')
+      void readWaiting($)
     }
   }
 }
@@ -1586,15 +1668,18 @@ async function playInViewer ($: EngineInterface, path: string, source = '', read
   if (reading?.isCancelled) return true
   if ((await osNow($)) !== 'windows' && !(await macHasPopup($))) return false
   if (!(await $.fs.stat(path).then(found => found.kind === 'file', () => false))) return false
-  await stop($)
   // It is driven as a narration is: the same speech state and a control file, so the footer's ⏸ and the
   // row's pause it and go on, and their marks follow what the popup's own button does.
   const control = await homeFile($, `${CONTROL_DIR}/popup-${crypto.randomUUID()}.txt`)
-  controlFile = control
-  await $.fs.write(control, 'play')
+  await takeVoice($, async () => {
+    await stop($)
+    controlFile = control
+    await $.fs.write(control, 'play')
+    if (reading?.isCancelled) return
+    await update($, speech, () => 'playing')
+    await update($, clipNow, () => source)
+  })
   if (reading?.isCancelled) return true
-  await update($, speech, () => 'playing')
-  await update($, clipNow, () => source)
   if (reading) reading.isOpened = true
   void runViewer($, 'view_file.ps1', path, control, undefined, '', undefined, undefined, reading?.replacing, undefined, undefined, reading && { title: reading.title, onStep: reading.onStep, onUp: reading.onUp, onEnd: reading.onEnd })
   return true
@@ -1608,14 +1693,17 @@ async function playInViewer ($: EngineInterface, path: string, source = '', read
 async function readPending ($: EngineInterface, row: ReadRow) {
   // Its ⏸, pressed while its narration is being made or sounds, ends it.
   if ((await read($, clipNow)) === row && (await read($, speech)) !== 'idle') {
-    await stop($)
+    await skip($)
     return
   }
   // ⏸ in yellow at once, from the press: the text is being read and its audio made, which takes a while.
-  await stop($, true)
-  const mine = ++readRun
-  await update($, clipNow, () => row)
-  await update($, speech, () => 'thinking')
+  const mine = await takeVoice($, async () => {
+    await stop($, true)
+    const run = ++readRun
+    await update($, clipNow, () => row)
+    await update($, speech, () => 'thinking')
+    return run
+  })
   // A text selected while the menu is open counts too, and it is the newer.
   const selected = (await $.ui.selection().catch(() => undefined))?.text.trim() ?? ''
   if (selected) {
@@ -1627,7 +1715,7 @@ async function readPending ($: EngineInterface, row: ReadRow) {
   // Ended while the clipboard was read (its ⏸, or another row or narration since): nothing is made.
   if (mine !== readRun) return
   if (!text) {
-    await stop($)
+    await skip($)
     $.ui.toast(row === 'clipboard' ? 'speedy-code: copiá un texto primero.' : 'speedy-code: seleccioná o copiá un texto primero.')
     return
   }
@@ -1687,7 +1775,7 @@ async function readCommit ($: EngineInterface, index: number, replacing?: AbortC
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
     if (replacing) {
       replacing.abort()
-      await stop($).catch(() => undefined)
+      await skip($).catch(() => undefined)
     }
   }
 }
@@ -1698,20 +1786,22 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
   if (!commit || replacing?.signal.aborted) {
     replacing?.abort()
     // Closed while the list was read: nothing is made, and the mark of the commit it waited on clears.
-    if (replacing) await stop($)
+    if (replacing) await skip($)
     return
   }
   const source = `${COMMIT_SOURCE}${commit.hash}`
   const mine = ++commitRun
   // A step from the popup of another commit is no press on this one's own ⏸.
   if (!replacing && (await read($, clipNow)) === source && (await read($, speech)) !== 'idle') {
-    await stop($)
+    await skip($)
     return
   }
-  await stop($, true)
-  readRun += 1
-  await update($, clipNow, () => source)
-  await update($, speech, () => 'thinking')
+  await takeVoice($, async () => {
+    await stop($, true)
+    readRun += 1
+    await update($, clipNow, () => source)
+    await update($, speech, () => 'thinking')
+  })
   lastAnswer = commit.message
   // The language the commits are read in: the one set in ⚙, or the narrator's own at this moment.
   const set = await read($, commitLang)
@@ -1734,7 +1824,7 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
         popup.abort()
         // Only while the mark is still this commit's: a narration started meanwhile is not this step's to end.
         if ((await read($, clipNow).catch(() => '')) !== source) return
-        await stop($).catch(error => { $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }) })
+        await skip($).catch(error => { $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }) })
       }
       void read($, commitView)
         .then(view => {
@@ -1756,7 +1846,7 @@ async function readCommitNow ($: EngineInterface, index: number, replacing?: Abo
     if (reading.isUp || reading.isCancelled) return
     reading.isCancelled = true
     commitRun += 1
-    stop($).catch(error => $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }))
+    skip($).catch(error => $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' }))
   }
   replacing?.signal.addEventListener('abort', cancel, { once: true })
   if (replacing?.signal.aborted) cancel()
@@ -1806,7 +1896,7 @@ async function clipPress ($: EngineInterface, clip: HistoryClip) {
   const playing = await read($, clipNow)
   const now = await read($, speech)
   // Being made: its ⏸ ends it.
-  if (playing === clip.path && now === 'thinking') return stop($)
+  if (playing === clip.path && now === 'thinking') return skip($)
   if (playing === clip.path && now === 'playing') return control($, 'pause')
   if (playing === clip.path && now === 'paused') return control($, 'play')
   if (await playInViewer($, clip.path, clip.path)) return
@@ -1895,7 +1985,7 @@ async function historyMenu ($: EngineInterface, e: Drawn, width = 90) {
       {readRow('summary', '✦', 'resumir selección', 'lo resume en pocas oraciones')}
       {readRow('commits', '≡', 'leer los últimos commits', 'muestra los commits de esta carpeta, del último al primero')}
       {list.length === 0
-        ? <Text dimColor>{'  Todavía no hay audios. Se guardan cada vez que se lee una respuesta o una selección.'}</Text>
+        ? <Text dimColor>{'  Todavía no hay audios de este proyecto. Se guardan cada vez que se lee una respuesta o una selección.'}</Text>
         : list.map((clip, index) => {
           // The row playing shows what the footer shows: ⏸ in yellow while it is made and while it plays, ⏵
           // paused, ▶ otherwise.
@@ -2657,10 +2747,13 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           const said = line.slice('media '.length).trim()
           if (said === 'playing' || said === 'paused') {
             await $.fs.write(control, said === 'playing' ? 'play' : 'pause').catch(() => undefined)
+            hasEnded = false
             await update($, speech, () => said)
           } else if (said === 'ended') {
             await $.fs.write(control, 'pause').catch(() => undefined)
+            hasEnded = true
             await update($, speech, () => 'paused')
+            void readWaiting($)
           }
           continue
         }
@@ -2732,6 +2825,8 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
       await update($, clipNow, () => '')
       await update($, speech, () => 'idle')
     }
+    // Closed by the person, not by the mod: the answers that waited for its sound go on.
+    if (kind === 'sound' && !controller.signal.aborted) void readWaiting($)
   }
 }
 
@@ -5010,6 +5105,7 @@ async function ownDrives ($: EngineInterface, os: Os) {
  * images copied end; every pane beside the chat but the explorer's closes.
  */
 async function closeAll ($: EngineInterface) {
+  waitingAnswers = []
   const shown = await read($, menu)
   if (shown) await closeMenu($, shown)
   for (const popup of [viewing.sound, viewing.page, popupPlay, copiesPopup, ...capturePopups]) popup?.abort()
@@ -6364,7 +6460,7 @@ async function pressPlay ($: EngineInterface) {
     if (isKept && await playInViewer($, lastNarration.file)) return
     void narrate($, lastAnswer, '', true)
   }
-  else if (now === 'thinking') await stop($)
+  else if (now === 'thinking') await skip($)
   else if (now === 'playing') await control($, 'pause')
   else if (now === 'paused') await control($, 'play')
 }
@@ -7357,7 +7453,7 @@ export const register: Register = on => {
   }
 
   on('session.end', async ($, e, next) => {
-    await stop($)
+    await silence($)
     await stopListening($)
     // Leaving (not a /clear, nor a resume that goes on in this process): the command that comes
     // back to this session goes to the clipboard, to paste in the terminal Claude Code leaves.
@@ -7369,10 +7465,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A new prompt means the person has moved on: stop talking.
+  // A new prompt of the person's means they have moved on: stop talking. A background task's notification, another
+  // session's message or a scheduled prompt comes here too, and ends neither the voice nor the dictation.
   on('prompt.submit', async ($, e, next) => {
-    await stop($)
-    await stopListening($)
+    if (PERSON_ORIGINS.has(e.origin.kind)) {
+      await silence($)
+      await stopListening($)
+    }
     return next(e)
   })
 
@@ -7395,14 +7494,14 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.agentId === undefined && e.reason === 'answer' && e.answer.trim()) {
       lastAnswer = e.answer
-      if (isInteractive && (await read($, isEnabled))) void narrate($, e.answer, '', true)
+      if (isInteractive && (await read($, isEnabled))) void readAnswer($, e.answer)
     }
     return result
   })
 
   on('command.run', { command: 'speedy' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
-    if (arg === 'stop') { await stop($); return { text: 'speedy-code: callado.' } }
+    if (arg === 'stop') { await silence($); return { text: 'speedy-code: callado.' } }
     if (arg === 'leer') {
       if (!lastAnswer) return { text: 'speedy-code: todavía no hay respuesta para leer.' }
       void narrate($, lastAnswer, '', true)

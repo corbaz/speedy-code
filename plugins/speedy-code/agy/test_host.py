@@ -1009,7 +1009,7 @@ class Guards(unittest.TestCase):
         one.viewer, one.explorer = 'viewer', type('Explorer', (), {'close': lambda self: stops.append(4)})()
         stops, killed = [], []
         one.sampler = type('Sampler', (), {'stop': lambda self: stops.append(3)})()
-        one.narrator = type('Voice', (), {'stop': lambda self: stops.append(1)})()
+        one.narrator = type('Voice', (), {'silence': lambda self: stops.append(1)})()
         one.dictation = type('Dictation', (), {'close': lambda self: stops.append(2)})()
         one.log = type('Log', (), {'path': os.path.join(tempfile.gettempdir(), 'no-such-agy-log')})()
         saved = host.speedy.kill
@@ -1571,7 +1571,7 @@ class MoreMenus(unittest.TestCase):
     def test_closer_ends_every_popup_but_the_explorer(self):
         one = self.fake()
         stopped, killed = [], []
-        one.narrator = type('Voice', (), {'stop': lambda self: stopped.append('voice')})()
+        one.narrator = type('Voice', (), {'silence': lambda self: stopped.append('voice')})()
         one.sampler = type('Sampler', (), {'stop': lambda self: stopped.append('sample')})()
         one.copies, one.previews, one.viewer = 'copies', ['preview'], 'viewer'
         one.explorer = 'explorer'
