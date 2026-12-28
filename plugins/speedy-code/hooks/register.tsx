@@ -3628,22 +3628,25 @@ export function repoPageOf (listed: string, followed: string) {
   return [remotes.get(name) ?? name, remotes.get('origin') ?? '', ...remotes.values()].map(repoPage).find(Boolean) ?? ''
 }
 
-/** When the repository's page was last asked for. */
-let repoAsked = -Infinity
+/** The folder whose repository's page was opened last, and when. */
+let repoAsked = { folder: '', at: 0 }
 
-/** Opens in the browser the page of the session's repository, on the branch the footer shows; a click right after another one, as the second of a double click, opens nothing. */
+/** Opens in the browser the page of the session's repository, on the branch the footer shows; a click on the same one right after it opened, as the second of a double click, opens nothing. */
 async function openRepo ($: EngineInterface) {
   const now = await $.clock.now()
-  if (now - repoAsked < FOLDER_PAUSE_MS) return
-  repoAsked = now
   const folder = (await $.session.cwd().catch(() => '')).replace(/\\/g, '/')
+  if (folder === repoAsked.folder && now - repoAsked.at < FOLDER_PAUSE_MS) return
+  repoAsked = { folder, at: now }
   const git = async (...args: string[]) => {
     const said = await $.process.run(['git', '-C', folder, ...args], { timeoutMs: COMMITS_GIT_MS }).catch(() => undefined)
-    return said?.exitCode === 0 ? said.stdout : ''
+    return said?.exitCode === 0 ? said.stdout : undefined
   }
-  const page = repoPageOf(...await Promise.all([git('remote', '-v'), git('config', '--get', `branch.${place.branch}.remote`)]))
-  if (page) await openLink($, page)
-  else $.ui.toast('speedy-code: este repo no tiene una página web.')
+  const [listed, followed] = await Promise.all([git('remote', '-v'), git('config', '--get', `branch.${place.branch}.remote`)])
+  // Git fails for a branch that follows nothing too.
+  const page = repoPageOf(listed ?? '', followed ?? '')
+  if (page) return openLink($, page)
+  repoAsked = { folder: '', at: 0 }
+  $.ui.toast(`speedy-code: ${listed === undefined ? 'no pude leer los remotos de este repo' : 'este repo no tiene una página web'}.`)
 }
 
 /** Opens a link in the default browser. The link is built by socialLink or repoPage: no sign a shell reads is in it. */

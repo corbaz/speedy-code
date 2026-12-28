@@ -1785,9 +1785,12 @@ def repo_page(remote):
 
 def repo_page_in(cwd):
     """The page of the repository of the folder `cwd`: of the remote its branch follows, of origin, or of any other,
-    the first that has one; '' with none (register.tsx: repoPageOf)."""
+    the first that has one; '' with none, None when git fails or takes too long (register.tsx: repoPageOf)."""
     git = lambda *args: run(['git', '-C', cwd] + list(args), timeout=5)
-    remotes = dict(re.findall(r'^(\S+)\t(.+) \(fetch\)', git('remote', '-v'), re.M))
+    code, listed = run_status(['git', '-C', cwd, 'remote', '-v'], timeout=5)
+    if code:
+        return None
+    remotes = dict(re.findall(r'^(\S+)\t(.+) \(fetch\)', listed, re.M))
     followed = git('config', '--get', 'branch.%s.remote' % git('branch', '--show-current').strip()).strip()
     # A branch can follow an address itself.
     pages = map(repo_page, [remotes.get(followed, followed), remotes.get('origin', '')] + list(remotes.values()))

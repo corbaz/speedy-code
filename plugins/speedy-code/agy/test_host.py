@@ -1614,6 +1614,13 @@ class MoreMenus(unittest.TestCase):
             page[0] = ''
             click(3)
             self.assertEqual((len(opened), said[-1]), (2, 'speedy: este repo no tiene una página web'))
+            # Nothing opened: the next click asks again at once.
+            page[0] = None
+            click(1)
+            self.assertEqual((len(opened), said[-1]), (2, 'speedy: no pude leer los remotos de este repo'))
+            page[0] = 'https://github.com/ana/fotos'
+            click(1)
+            self.assertEqual(len(opened), 3)
         finally:
             host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread = saved
 

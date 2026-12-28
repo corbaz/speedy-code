@@ -27,7 +27,7 @@ const MODEL = { reply: undefined as string | undefined, deaf: undefined as Promi
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false, plays: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
-const GIT = { stamp: '', aborts: 0, branch: '', remotes: '', follows: '', behind: 0, merges: 0, mergeFails: false }
+const GIT = { stamp: '', aborts: 0, branch: '', remotes: '', follows: '', remoteFails: false, behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
 const FOCUS = { json: '{}' }
 /** What code_mode.py keeps in the user's settings, and each action it was run with. */
@@ -295,7 +295,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       return { value: { exitCode: 0, stdout: 'Fast-forward\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // The repository's remotes, and the one the branch follows.
-    if (e.argv[0] === 'git' && (e.argv.includes('remote') || e.argv.includes('--get'))) return { value: { exitCode: 0, stdout: e.argv.includes('remote') ? GIT.remotes : e.argv.at(-1) === `branch.${GIT.branch}.remote` ? GIT.follows : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'git' && (e.argv.includes('remote') || e.argv.includes('--get'))) return { value: { exitCode: GIT.remoteFails ? 128 : 0, stdout: e.argv.includes('remote') ? GIT.remotes : e.argv.at(-1) === `branch.${GIT.branch}.remote` ? GIT.follows : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && e.argv.includes('branch')) return { value: { exitCode: GIT.branch ? 0 : 128, stdout: GIT.branch ? `${GIT.branch}\n` : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git') return { value: { exitCode: GIT.stamp ? 0 : 1, stdout: GIT.stamp ? `${GIT.stamp}\n` : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'pbpaste') return { value: { exitCode: 0, stdout: clipboard, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -4842,10 +4842,15 @@ test('a click on the branch opens the repository’s page in the browser, green 
     await click()
     await w.clock.advance(100)
     expect([w.opened.length, TOASTS]).toEqual([1, ['speedy-code: este repo no tiene una página web.']])
+    // Nothing opened: the next click asks again at once. Git failing is not a repository with no page.
+    GIT.remoteFails = true
+    await click()
+    await w.clock.advance(100)
+    expect([w.opened.length, TOASTS.at(-1)]).toEqual([1, 'speedy-code: no pude leer los remotos de este repo.'])
     await w.clock.advance(1100)
     await footer.unmount()
   } finally {
-    Object.assign(GIT, { branch: '', remotes: '', follows: '' })
+    Object.assign(GIT, { branch: '', remotes: '', follows: '', remoteFails: false })
   }
 })
 

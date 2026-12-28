@@ -1315,6 +1315,8 @@ class RepoPage(unittest.TestCase):
         folder = tempfile.mkdtemp()
         git = lambda *args: subprocess.run(['git', '-C', folder] + list(args), check=True, capture_output=True)
         try:
+            # Git failing is not a repository with no page.
+            self.assertIsNone(speedy.repo_page_in(folder))
             git('init', '-q', '-b', 'arreglo')
             self.assertEqual(speedy.repo_page_in(folder), '')
             git('remote', 'add', 'copia', '/srv/fotos.git')
