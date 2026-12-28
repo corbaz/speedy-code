@@ -897,16 +897,57 @@ test('a sound or a video the person opens takes the voice: the answers wait for 
     VIEWER.media.push('media ended')
     await w.clock.advance(1000)
     expect([made(), shown().at(-1), VIEWER.open]).toEqual([['Primera', 'Segunda'], 'Segunda', 1])
+    // Played again as an answer waits, it takes the voice again: that one is not read over it.
+    VIEWER.media.push('media ended', 'media playing')
+    await openRow(tree, 'C:/datos/tercero.mp4')
+    await w.clock.advance(800)
+    await ended(THIRD)
+    await w.clock.advance(500)
+    expect([made(), shown().at(-1), VIEWER.open]).toEqual([['Primera', 'Segunda'], 'tercero.mp4', 1])
     // An arrow from a video to a picture: nothing sounds any more, and the one that waited is read beside it.
     await openRow(tree, 'C:/datos/otro.mp4')
-    await w.clock.advance(300)
-    await ended(THIRD)
-    expect(made()).toEqual(['Primera', 'Segunda'])
+    await w.clock.advance(600)
+    expect([made(), shown().at(-1), VIEWER.open]).toEqual([['Primera', 'Segunda'], 'otro.mp4', 1])
     VIEWER.media.push(`next ${btoa('C:\\datos\\foto.png')}`)
     await w.clock.advance(1500)
     expect([made(), shown().slice(-2), VIEWER.open]).toEqual([['Primera', 'Segunda', 'Tercera'], ['foto.png', 'Tercera'], 2])
   } finally {
     SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.media.length = 0
+  }
+  await w.clock.advance(300)
+  await tree.unmount()
+  await ui.unmount()
+})
+
+test('a video played again after its end takes the voice from the answer being made, and the one that waits is not read over it', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, made } = await readingSession($, on)
+  const tree = await $.ui.mount({ ...PANE, requestId: 'speedy-code-explorer', props: { ...PANE.props, title: 'Explorador', bodyColumns: 48 }, surface: 'terminal' })
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await openRow(tree, 'C:/datos/video.mp4')
+    await w.clock.advance(500)
+    VIEWER.media.push('media ended')
+    await w.clock.advance(500)
+    SPEAKER.isSlow = true
+    await answer($, FIRST)
+    await w.clock.advance(100)
+    await answer($, SECOND)
+    await w.clock.advance(100)
+    expect(made()).toEqual(['Primera'])
+    VIEWER.media.push('media playing')
+    await w.clock.advance(800)
+    SPEAKER.isSlow = false
+    await w.clock.advance(2000)
+    expect([made(), VIEWER.open]).toEqual([['Primera'], 1])
+    VIEWER.media.push('media ended')
+    await w.clock.advance(1500)
+    expect(made()).toEqual(['Primera', 'Segunda'])
+  } finally {
+    SPEAKER.makes = false
+    SPEAKER.isSlow = false
     VIEWER.stays = false
     VIEWER.media.length = 0
   }

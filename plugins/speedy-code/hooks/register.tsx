@@ -2768,9 +2768,10 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         }
         if (!control && viewing.sound === controller && line.startsWith('media ')) {
           const isOver = line.slice('media '.length).trim() === 'ended'
-          // Played again after its end: it takes the voice again.
-          if (!isOver && openedSound === undefined) await stop($)
+          const isAgain = !isOver && openedSound === undefined
           openedSound = isOver ? undefined : controller
+          // Played again after its end: it takes the voice again.
+          if (isAgain) await stop($)
           if (isOver) void readWaiting($)
           continue
         }

@@ -1853,6 +1853,38 @@ class ExplorerPanel(unittest.TestCase):
         self.assertNotIn('SPEEDY_TITLE', envs[0])
         self.assertNotIn('SPEEDY_STEPS', envs[0])
 
+    def test_an_arrow_to_a_file_of_another_kind_opens_it_in_a_popup_that_takes_the_place_of_the_one_before(self):
+        one, did = self.fake(), []
+        one.explorer, one.viewer, one.sign, one.voice = None, None, lambda: {}, ('es', 'voz')
+        picture, closed = 'C:\\x\\foto.png', threading.Event()
+
+        def spawn(script, env):
+            did.append('open ' + env['SPEEDY_FILE'][-4:])
+            return env['SPEEDY_FILE'][-4:]
+
+        def lines(process):
+            yield 'shown'
+            if process == '.mp4':
+                yield 'media playing'
+                yield 'next ' + base64.b64encode(picture.encode()).decode()
+                closed.wait(5)
+            else:
+                did.append(('sounds', one.viewer_sounds))
+
+        def kill(process):
+            if process is not None:
+                did.append('close ' + process)
+                closed.set()
+        with mock.patch.object(host.speedy, 'spawn', spawn), mock.patch.object(host.speedy, 'lines_of', lines), \
+                mock.patch.object(host.speedy, 'kill', kill):
+            one.view_file('C:\\x\\boca.mp4')
+            for _ in range(100):
+                if one.viewer is None and len(did) > 3:
+                    break
+                time.sleep(0.02)
+        # The video stays up until the picture is, and nothing sounds from then on.
+        self.assertEqual(did, ['open .mp4', 'open .png', 'close .mp4', ('sounds', False)])
+
     def test_a_video_opened_takes_the_voice_and_the_answers_wait_for_its_end_or_its_popups(self):
         one, did = self.fake(), []
         one.explorer, one.viewer, one.viewer_sounds = None, None, False
@@ -1891,7 +1923,7 @@ class ExplorerPanel(unittest.TestCase):
         one.voice = ('es', 'voz')
         saved = host.speedy.spawn, host.speedy.lines_of
         host.speedy.spawn = lambda script, env: type('Popup', (), {'poll': lambda self: 0})()
-        host.speedy.lines_of = lambda process: iter(['shown', 'next ' + base64.b64encode(second.encode()).decode()])
+        host.speedy.lines_of = lambda process: iter(['shown', 'viewing ' + base64.b64encode(second.encode()).decode()])
         try:
             one.view_file('C:\\x\\one.txt')
         finally:

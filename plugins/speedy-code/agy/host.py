@@ -2672,17 +2672,22 @@ class Host:
         elif not sounds:
             self.narrator.read_waiting()
 
-    def view_file(self, path, among=None):
+    def view_file(self, path, among=None, over=None):
         """A file of the explorer in the viewer popup (view_file.ps1), the one before it closed: its arrows go
         through the others of its kind in its folder (or those the filter found); Copiar puts text or a picture
-        in agy's prompt, Info shows what is known of it."""
-        speedy.kill(self.viewer)
+        in agy's prompt, Info shows what is known of it. An arrow to a file of another kind opens it in a popup of
+        that kind, which takes the place of the one before (`over`): that one stays up until this one is."""
+        # Let go of before it ends: its end says nothing of the voice, which the file opened now has.
+        before, self.viewer = self.viewer, None
+        if before is not over:
+            speedy.kill(before)
         # A file of another machine is shown as the copy of it fetched here, among none of its folder's.
         remote = explorer_module().is_remote(path)
         local = path
         if remote:
             local = self.explorer.fetch(path) if self.explorer is not None else ''
             if not local:
+                self.viewer_heard(False)
                 return
             among = None
         env = dict(self.sign(), SPEEDY_FILE=local, SPEEDY_IMAGE=local, SPEEDY_PYTHON=speedy.python(),
@@ -2694,7 +2699,7 @@ class Host:
         try:
             process = self.viewer = speedy.spawn(speedy.script('view_file.ps1'), env)
         except OSError as error:
-            self.viewer = None
+            speedy.kill(over)
             self.viewer_heard(False)
             self.say('no pude abrir %s: %s' % (os.path.basename(path), error))
             return
@@ -2704,6 +2709,9 @@ class Host:
             word, _, value = line.strip().partition(' ')
             if word != '.':
                 debug('viewer', line)
+            if word == 'shown' and over is not None:
+                speedy.kill(over)
+                over = None
             if word in ('shown', 'viewing', 'next'):
                 shown = speedy.from_base64(value) if value else path
                 if shown and not remote:
@@ -2711,6 +2719,8 @@ class Host:
                     if self.explorer is not None:
                         self.explorer.mark_viewed(shown)
                         self.draw_explorer()
+                if word == 'next' and value and self.viewer is process:
+                    threading.Thread(target=self.view_file, args=(shown, among, process), daemon=True).start()
             elif word == 'media':
                 if self.viewer is process:
                     self.viewer_heard(value != 'ended')
@@ -2727,6 +2737,8 @@ class Host:
                 if shown:
                     # Another machine's file: the file there, not its copy here.
                     threading.Thread(target=self.show_info, args=(path if remote else shown,), daemon=True).start()
+        # Never up: the one it was to take the place of goes too.
+        speedy.kill(over)
         if self.viewer is process:
             self.viewer = None
             self.viewer_heard(False)
