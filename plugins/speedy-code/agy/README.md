@@ -73,6 +73,9 @@ chats and the audios, are one history for every project.
 
 ## A panel of agy open
 
+A click on the branch, at the end of the bar, opens the repository's page in the browser, as in Claude Code; with no
+page the bar says so.
+
 A button of the bar works with one of agy's own panels open (`/model`, `/resume`, `/config`…): the host
 presses Esc until agy's prompt is back, then does the button's work (× leaves, 📥 pastes, ⏎ sends…). While agy
 asks something only the person may answer (a permission, whether to trust a folder), no Esc is sent and the bar

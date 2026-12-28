@@ -3589,7 +3589,64 @@ export function socialLink (id: string, user: string) {
   return template.replace('{u}', name)
 }
 
-/** Opens a link in the default browser. The link is built by socialLink: letters, digits, `.`, `-`, `_` alone. */
+/** A remote by http or https; what is before the host, a user and maybe a key, is left out. */
+const BY_WEB = /^(https?):\/\/(?:[^/]*@)?([\w.-]+(?::\d+)?)\/(.+)$/i
+/** One by ssh or git, as an address (its port is ssh's) or as scp writes it (`git@github.com:ana/fotos.git`). */
+const BY_SSH = /^(?:(?:ssh|git|git\+ssh):\/\/(?:[^/]*@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?\/|(?:[^/@:]+@)?([\w-]+(?:\.[\w-]+)+):(?!\/\/))(.+)$/i
+
+/**
+ * The page on the web of the repository `remote` is the address of (GitHub, GitLab, Bitbucket, Azure, a server of
+ * one's own); empty for one with none: a folder, or a name of ssh's settings. Every sign but a path's own goes as
+ * its code: nothing in it is a shell's to read.
+ */
+export function repoPage (remote: string) {
+  const text = remote.trim()
+  const web = BY_WEB.exec(text)
+  const ssh = web ? undefined : BY_SSH.exec(text)
+  let host = (web?.[2] ?? ssh?.[1] ?? ssh?.[2] ?? '').toLowerCase()
+  let path = (web?.[3] ?? ssh?.[3] ?? '').replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
+  if (ssh) {
+    // The hosts some sites have for ssh alone, and Azure's own path for it.
+    host = host.replace(/^(?:alt)?ssh\.(github\.com|gitlab\.com|bitbucket\.org)$/, '$1')
+    const azure = /^(?:ssh\.dev\.azure|vs-ssh\.visualstudio)\.com$/.test(host) ? /^v3\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path) : undefined
+    if (azure) [host, path] = ['dev.azure.com', `${azure[1]}/${azure[2]}/_git/${azure[3]}`]
+  }
+  if (!host || !path) return ''
+  const coded = path.replace(/[^A-Za-z0-9_.~%+/-]/gu, sign => encodeURIComponent(sign).replace(/[!'()*]/g, one => `%${one.charCodeAt(0).toString(16).toUpperCase()}`))
+  return `${web?.[1]?.toLowerCase() ?? 'https'}://${host}/${coded}`
+}
+
+/** The page by what `git remote -v` lists: of the remote the branch follows, of origin, or of any other, the first that has one. */
+export function repoPageOf (listed: string, followed: string) {
+  const remotes = new Map<string, string>()
+  for (const line of listed.split('\n')) {
+    const [, name, address] = /^(\S+)\t(.+) \(fetch\)/.exec(line) ?? []
+    if (name && address) remotes.set(name, address)
+  }
+  const name = followed.trim()
+  // A branch can follow an address itself.
+  return [remotes.get(name) ?? name, remotes.get('origin') ?? '', ...remotes.values()].map(repoPage).find(Boolean) ?? ''
+}
+
+/** When the repository's page was last asked for. */
+let repoAsked = -Infinity
+
+/** Opens in the browser the page of the session's repository, on the branch the footer shows; a click right after another one, as the second of a double click, opens nothing. */
+async function openRepo ($: EngineInterface) {
+  const now = await $.clock.now()
+  if (now - repoAsked < FOLDER_PAUSE_MS) return
+  repoAsked = now
+  const folder = (await $.session.cwd().catch(() => '')).replace(/\\/g, '/')
+  const git = async (...args: string[]) => {
+    const said = await $.process.run(['git', '-C', folder, ...args], { timeoutMs: COMMITS_GIT_MS }).catch(() => undefined)
+    return said?.exitCode === 0 ? said.stdout : ''
+  }
+  const page = repoPageOf(...await Promise.all([git('remote', '-v'), git('config', '--get', `branch.${place.branch}.remote`)]))
+  if (page) await openLink($, page)
+  else $.ui.toast('speedy-code: este repo no tiene una página web.')
+}
+
+/** Opens a link in the default browser. The link is built by socialLink or repoPage: no sign a shell reads is in it. */
 async function openLink ($: EngineInterface, link: string) {
   const argv = (await osNow($)) === 'windows' ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', `Start-Process '${link}'`] : MAC.open(link)
   await $.process.run(argv).catch(() => undefined)
@@ -3909,6 +3966,8 @@ export type FooterFit = { shown: Set<string>, compact: Set<string> }
 /** The colors of the folder and the branch, after the ✕: the status line's own. */
 const FOLDER_COLOR = '#5fd7ff'
 const BRANCH_COLOR = '#d787ff'
+/** The branch in the footer: a click on it opens the repository's page. */
+const BRANCH_KEY = 'speedy:branch'
 /** The most cells the folder takes in the footer: a longer one keeps its end, after a …. */
 const FOLDER_CELLS = 40
 
@@ -7749,6 +7808,7 @@ export const register: Register = on => {
     const branchSign = isGlyphs ? `\uf126${glyphGap}` : '⎇ '
     const folderText = place.folder ? ` ${place.folder}${place.branch ? '' : ' '}` : ''
     const branchText = place.folder && place.branch ? ` ${branchSign}${place.branch} ` : ''
+    const branchColor = (await read($, explorerFlash)) === BRANCH_KEY ? FLASH_COLOR : BRANCH_COLOR
     // A dim bar between × and the folder, as between the footer's other parts.
     const placeWidth = folderText ? 1 + cells(folderText) + cells(branchText) : 0
     const kept = placeWidth ? footerFit(groups, room - placeWidth) : undefined
@@ -7775,9 +7835,9 @@ export const register: Register = on => {
           ? (
             <Box key="speedy:placed" flexShrink={0}>
               <Text dimColor>│</Text>
-              {/* A click opens the folder in the system's file manager. */}
+              {/* A click opens the explorer, and one on the branch the repository's page. */}
               <Client key="speedy:place" module="./control.tsx" width={cells(folderText)} props={{ label: folderText, color: FOLDER_COLOR, bold: true }} />
-              {branchText ? <Text color={BRANCH_COLOR}>{branchText}</Text> : null}
+              {branchText ? <Client key={BRANCH_KEY} module="./control.tsx" width={cells(branchText)} props={{ label: branchText, color: branchColor }} /> : null}
             </Box>
             )
           : null}
@@ -7904,6 +7964,9 @@ export const register: Register = on => {
       }
     } else if (e.element === 'speedy:place') {
       await toggleExplorer($)
+    } else if (e.element === BRANCH_KEY) {
+      void flashTool($, BRANCH_KEY)
+      await openRepo($)
     } else if (e.element === 'speedy:socials') {
       await closeMenu($, 'more')
       await openMenu($, 'socials')

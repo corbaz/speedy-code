@@ -563,6 +563,10 @@ def hex_color(color, background=False):
     return '\x1b[%d;2;%d;%d;%dm' % (48 if background else 38, red, green, blue)
 
 
+# How long a click on the branch opens nothing after another one, in seconds (register.tsx: FOLDER_PAUSE_MS).
+REPO_PAUSE = 3
+
+
 class Button:
     def __init__(self, key, label, color, tip, bold=False, parts=None):
         self.key, self.label, self.color, self.tip, self.bold = key, label, color, tip, bold
@@ -706,7 +710,7 @@ def plain_buttons(state, live=None):
         group = ['|', Button('place', ' %s%s' % (place, '' if branch else ' '), FOLDER_COLOR,
                              'cerrar el explorador' if live.get('exploring') else 'abrir el explorador', True)]
         if branch:
-            group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'rama de git'))
+            group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'abrir el repo'))
         groups.append(group)
     return groups
 
@@ -2305,6 +2309,19 @@ class Host:
             self.send(one)
             time.sleep(0.02)
 
+    def open_repo(self):
+        """The page of this folder's repository, in the browser; a click right after another one, as the second of a
+        double click, opens nothing."""
+        now = time.monotonic()
+        if now - getattr(self, 'repo_asked', -REPO_PAUSE) < REPO_PAUSE:
+            return
+        self.repo_asked = now
+        page = speedy.repo_page_in(os.getcwd())
+        if page:
+            speedy.open_link(page)
+        else:
+            self.flash('branch', 'speedy: este repo no tiene una página web')
+
     def press(self, one):
         """A button's work, away from the thread reading the keys, so they keep coming while it waits on agy.
         A menu of the host's open goes first (but the button's own, which its press closes)."""
@@ -2322,7 +2339,7 @@ class Host:
                'polish': self.polish, 'mic': self.press_mic, 'mics': lambda: self.open_menu('mics'),
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
                'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
-               'branch': lambda: None, 'settings': lambda: self.open_menu('settings'),
+               'branch': self.open_repo, 'settings': lambda: self.open_menu('settings'),
                'mode': lambda: self.open_menu('mode'), 'focus': lambda: self.open_menu('focus'),
                'sessions': self.press_sessions}
         if key in own:

@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterEnded, filterFolder, filterStarted, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { repoPage, repoPageOf, offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterEnded, filterFolder, filterStarted, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -27,7 +27,7 @@ const MODEL = { reply: undefined as string | undefined, deaf: undefined as Promi
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false, plays: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
-const GIT = { stamp: '', aborts: 0, branch: '', behind: 0, merges: 0, mergeFails: false }
+const GIT = { stamp: '', aborts: 0, branch: '', remotes: '', follows: '', behind: 0, merges: 0, mergeFails: false }
 /** `~/.claude.json` as Claude Code keeps it: `briefTranscript` is true while /focus has the focus view on. */
 const FOCUS = { json: '{}' }
 /** What code_mode.py keeps in the user's settings, and each action it was run with. */
@@ -294,6 +294,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
       GIT.behind = 0
       return { value: { exitCode: 0, stdout: 'Fast-forward\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    // The repository's remotes, and the one the branch follows.
+    if (e.argv[0] === 'git' && (e.argv.includes('remote') || e.argv.includes('--get'))) return { value: { exitCode: 0, stdout: e.argv.includes('remote') ? GIT.remotes : e.argv.at(-1) === `branch.${GIT.branch}.remote` ? GIT.follows : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && e.argv.includes('branch')) return { value: { exitCode: GIT.branch ? 0 : 128, stdout: GIT.branch ? `${GIT.branch}\n` : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git') return { value: { exitCode: GIT.stamp ? 0 : 1, stdout: GIT.stamp ? `${GIT.stamp}\n` : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'pbpaste') return { value: { exitCode: 0, stdout: clipboard, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -4788,6 +4790,65 @@ test('footerBlank: as many cells after the footer as are left before it; none wi
   expect(footerBlank(undefined, 100)).toBe(0)
 })
 
+test('repoPage: the repository’s page by its remote, of any site, by https or by ssh, with no user nor key and nothing a shell reads', () => {
+  const pages: Array<[string, string]> = [
+    ['https://github.com/ana/fotos.git', 'https://github.com/ana/fotos'],
+    ['https://ana:clave@github.com/ana/fotos.git', 'https://github.com/ana/fotos'],
+    ['git@github.com:ana/fotos.git', 'https://github.com/ana/fotos'],
+    ['ssh://git@ssh.github.com:443/ana/fotos.git', 'https://github.com/ana/fotos'],
+    ['ssh://git@git.casa.com:2222/ana/fotos.git', 'https://git.casa.com/ana/fotos'],
+    ['git@gitlab.com:grupo/equipo/fotos.git', 'https://gitlab.com/grupo/equipo/fotos'],
+    ['http://git.casa.com:8080/ana/fotos/', 'http://git.casa.com:8080/ana/fotos'],
+    ['git@ssh.dev.azure.com:v3/casa/Mi%20Proyecto/fotos', 'https://dev.azure.com/casa/Mi%20Proyecto/_git/fotos'],
+    ['https://casa@dev.azure.com/casa/web/_git/fotos', 'https://dev.azure.com/casa/web/_git/fotos'],
+    ['https://github.com/ana/x\'; calc \'.git', 'https://github.com/ana/x%27%3B%20calc%20%27'],
+    ['https://github.com/ana/a’bñ.git', 'https://github.com/ana/a%E2%80%99b%C3%B1'],
+  ]
+  expect(pages.map(([remote]) => repoPage(remote))).toEqual(pages.map(([, page]) => page))
+  // A folder, or a name of ssh's own settings, has none.
+  for (const remote of ['', 'C:\\repos\\fotos.git', 'C:/repos/fotos', '\\\\casa\\repos\\fotos', '/srv/fotos.git', '../fotos', 'file:///srv/fotos.git', 'casa:ana/fotos.git']) expect(repoPage(remote)).toBe('')
+})
+
+test('repoPageOf: the remote the branch follows first, then origin, then any other that has a page', () => {
+  const listed = 'copia\t/srv/fotos.git (fetch)\r\ncopia\t/srv/fotos.git (push)\r\norigin\tgit@github.com:ana/fotos.git (fetch)\r\neva\thttps://gitlab.com/eva/fotos.git (fetch) [blob:none]'
+  expect(['eva', '', 'copia', '.'].map(followed => repoPageOf(listed, followed))).toEqual(['https://gitlab.com/eva/fotos', 'https://github.com/ana/fotos', 'https://github.com/ana/fotos', 'https://github.com/ana/fotos'])
+  expect(repoPageOf('eva\thttps://gitlab.com/eva/fotos.git (fetch)', '')).toBe('https://gitlab.com/eva/fotos')
+  expect(repoPageOf('', 'https://gitlab.com/eva/fotos.git')).toBe('https://gitlab.com/eva/fotos')
+  expect(repoPageOf('', '')).toBe('')
+})
+
+test('a click on the branch opens the repository’s page in the browser, green a second, once for a double click; with no page it says so', { timeoutMs: 30000 }, async ($, on) => {
+  on('session.cwd', () => ({ value: 'C:/Users/test/proyectos/facturas' }))
+  Object.assign(GIT, { branch: 'arreglo', remotes: 'origin\tgit@github.com:ana/fotos.git (fetch)\n', follows: 'origin\n' })
+  try {
+    const { w, ui } = await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } })
+    await w.clock.advance(100)
+    await ui.unmount()
+    TOASTS.length = 0
+    const footer = await $.ui.mount({ ...FOOTER, viewport: { columns: 200, rows: 30 } })
+    const click = () => footer.post({ isClicked: true }, { in: 'speedy:branch' })
+    const label = async () => { const found = await footer.find({ type: 'Text', in: 'speedy:branch' }); return [found?.text, found?.props.color] }
+    expect(await label()).toEqual([' ⎇ arreglo ', '#d787ff'])
+    await click()
+    await w.clock.advance(150)
+    await click()
+    await w.clock.advance(100)
+    expect(w.opened).toEqual(["Start-Process 'https://github.com/ana/fotos'"])
+    expect(await label()).toEqual([' ⎇ arreglo ', '#51cf66'])
+    await w.clock.advance(3000)
+    expect(await label()).toEqual([' ⎇ arreglo ', '#d787ff'])
+    expect(TOASTS).toEqual([])
+    GIT.remotes = ''
+    await click()
+    await w.clock.advance(100)
+    expect([w.opened.length, TOASTS]).toEqual([1, ['speedy-code: este repo no tiene una página web.']])
+    await w.clock.advance(1100)
+    await footer.unmount()
+  } finally {
+    Object.assign(GIT, { branch: '', remotes: '', follows: '' })
+  }
+})
+
 test('the footer ends with the folder, home as ~, and the git branch after ✕; it keeps its room before the lowest controls, and only a narrow one drops it', { timeoutMs: 30000 }, async ($, on) => {
   GIT.branch = 'main'
   try {
@@ -4797,10 +4858,11 @@ test('the footer ends with the folder, home as ~, and the git branch after ✕; 
     await ui.unmount()
     const wide = await $.ui.mount({ ...FOOTER, viewport: { columns: 200, rows: 30 } })
     expect((await wide.find({ type: 'Text', in: 'speedy:place' }))?.text).toBe(' ~\\proyectos\\facturas')
-    expect((await wide.find({ type: 'Text', text: /⎇ main/ }))?.text).toBe(' ⎇ main ')
+    expect((await wide.find({ type: 'Text', in: 'speedy:branch' }))?.text).toBe(' ⎇ main ')
     // A dim bar between ✕ and the folder, as between the footer's other parts.
     const order = (await wide.findAll({})).flatMap(element => element.type === 'Client' ? [String(element.key ?? '')] : element.type === 'Text' && element.text === '│' ? ['│'] : [])
     expect(order.slice(order.indexOf('speedy:exit'), order.indexOf('speedy:exit') + 3)).toEqual(['speedy:exit', '│', 'speedy:place'])
+    expect(order.at(order.indexOf('speedy:place') + 1)).toBe('speedy:branch')
     expect(await wide.find({ type: 'Text', text: /v:/ }).then(found => found !== undefined, () => false)).toBe(false)
     const blank = (await wide.findAll({ type: 'Box' })).find(box => String(box.key ?? '') === 'speedy:blank')
     expect(blank === undefined).toBe(false)

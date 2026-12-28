@@ -1550,7 +1550,8 @@ class Places(unittest.TestCase):
         self.assertEqual((found['closeall'].label, found['closeall'].color, found['closeall'].tip),
                          (' 🧹 ', '#ffa94d', 'cerrar ventanas'))
         self.assertEqual((found['place'].label, found['place'].color), (' ~\\cli', '#5fd7ff'))
-        self.assertEqual((found['branch'].label, found['branch'].color), (' ⎇ main ', '#d787ff'))
+        self.assertEqual((found['branch'].label, found['branch'].color, found['branch'].tip),
+                         (' ⎇ main ', '#d787ff', 'abrir el repo'))
         # No accounts: no Redes; no branch: the folder ends the bar with a space.
         bare = {one.key: one for group in host.buttons({}, 'emoji', dict(self.LIVE, socials=False, branch=''))
                 for one in group if one != '|'}
@@ -1586,6 +1587,35 @@ class MoreMenus(unittest.TestCase):
         self.assertEqual([part[0] for part in rows[0].parts], [' 🗣  Tomas · ES ▾', '  voz del narrador'])
         rows[0].action()
         self.assertEqual((one.closed, one.acted), ([1], ['voice']))
+
+    def test_a_click_on_the_branch_opens_the_repositorys_page_once_for_a_double_click_or_the_bar_says_there_is_none(self):
+        one, said, opened, page, clock = self.fake(), [], [], ['https://github.com/ana/fotos'], [100.0]
+        one.rows, one.cols, one.menu, one.explorer = 30, 120, None, None
+        one.placed = [host.Button('branch', ' ⎇ main ', '#d787ff', 'abrir el repo')]
+        one.placed[0].start = 5
+        one.flash = lambda key, note='': said.append(note or key)
+        del one.act
+        saved = host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread
+        host.speedy.open_link, host.speedy.repo_page_in = opened.append, lambda cwd: page[0] if cwd == os.getcwd() else None
+        host.time.monotonic = lambda: clock[0]
+        # Done at once: the real one is another thread's.
+        host.threading.Thread = lambda target, args=(), daemon=None: types.SimpleNamespace(start=lambda: target(*args))
+
+        def click(later):
+            clock[0] += later
+            one.mouse(0, 8, one.bar_row(), True, 'press')
+            one.mouse(0, 8, one.bar_row(), False, 'release')
+        try:
+            click(0)
+            click(0.15)
+            self.assertEqual((opened, said), (['https://github.com/ana/fotos'], ['branch', 'branch']))
+            click(3)
+            self.assertEqual(len(opened), 2)
+            page[0] = ''
+            click(3)
+            self.assertEqual((len(opened), said[-1]), (2, 'speedy: este repo no tiene una página web'))
+        finally:
+            host.speedy.open_link, host.speedy.repo_page_in, host.time.monotonic, host.threading.Thread = saved
 
     def test_redes_rows_open_the_profile(self):
         one = self.fake()

@@ -1755,8 +1755,47 @@ def linked_accounts(users):
     return found
 
 
+# A remote by http or https; what is before the host, a user and maybe a key, is left out.
+BY_WEB = re.compile(r'(https?)://(?:[^/]*@)?([\w.-]+(?::\d+)?)/(.+)', re.I | re.A)
+# One by ssh or git, as an address (its port is ssh's) or as scp writes it (`git@github.com:ana/fotos.git`).
+BY_SSH = re.compile(r'(?:(?:ssh|git|git\+ssh)://(?:[^/]*@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?/'
+                    r'|(?:[^/@:]+@)?([\w-]+(?:\.[\w-]+)+):(?!//))(.+)', re.I | re.A)
+
+
+def repo_page(remote):
+    """The page on the web of the repository `remote` is the address of (GitHub, GitLab, Bitbucket, Azure, a server
+    of one's own); '' for one with none: a folder, or a name of ssh's settings. Every sign but a path's own goes as
+    its code: nothing in it is a shell's to read (register.tsx: repoPage)."""
+    web = BY_WEB.fullmatch(remote.strip())
+    ssh = None if web else BY_SSH.fullmatch(remote.strip())
+    if web is None and ssh is None:
+        return ''
+    host = (web.group(2) if web else ssh.group(1) or ssh.group(2)).lower()
+    path = re.sub(r'\.git$', '', (web or ssh).group(3).strip('/'), flags=re.I)
+    if ssh:
+        # The hosts some sites have for ssh alone, and Azure's own path for it.
+        host = re.sub(r'^(?:alt)?ssh\.(github\.com|gitlab\.com|bitbucket\.org)$', r'\1', host)
+        azure = host in ('ssh.dev.azure.com', 'vs-ssh.visualstudio.com') and re.fullmatch('v3/([^/]+)/([^/]+)/([^/]+)', path)
+        if azure:
+            host, path = 'dev.azure.com', '%s/%s/_git/%s' % azure.groups()
+    if not path:
+        return ''
+    return '%s://%s/%s' % (web.group(1).lower() if web else 'https', host, urllib.parse.quote(path, safe='/%+~'))
+
+
+def repo_page_in(cwd):
+    """The page of the repository of the folder `cwd`: of the remote its branch follows, of origin, or of any other,
+    the first that has one; '' with none (register.tsx: repoPageOf)."""
+    git = lambda *args: run(['git', '-C', cwd] + list(args), timeout=5)
+    remotes = dict(re.findall(r'^(\S+)\t(.+) \(fetch\)', git('remote', '-v'), re.M))
+    followed = git('config', '--get', 'branch.%s.remote' % git('branch', '--show-current').strip()).strip()
+    # A branch can follow an address itself.
+    pages = map(repo_page, [remotes.get(followed, followed), remotes.get('origin', '')] + list(remotes.values()))
+    return next(filter(None, pages), '')
+
+
 def open_link(link):
-    """A link in the default browser (one social_link built: letters, digits, `.`, `-`, `_` alone)."""
+    """A link in the default browser (one social_link or repo_page built: no sign a shell reads is in it)."""
     if MAC:
         run(['open', link], timeout=20)
         return

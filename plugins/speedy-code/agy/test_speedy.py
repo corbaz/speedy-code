@@ -1276,6 +1276,60 @@ class Models(unittest.TestCase):
                          'hay modelos nuevos: A · B · C (+2 más). Están en el menú del modelo.')
 
 
+class RepoPage(unittest.TestCase):
+    """The repository's page on the web, by its remote."""
+
+    def test_of_any_site_by_https_or_by_ssh_with_no_user_nor_key_and_nothing_a_shell_reads(self):
+        for remote, page in (
+                ('https://github.com/ana/fotos.git',
+                 'https://github.com/ana/fotos'),
+                ('https://ana:clave@github.com/ana/fotos.git',
+                 'https://github.com/ana/fotos'),
+                ('git@github.com:ana/fotos.git',
+                 'https://github.com/ana/fotos'),
+                ('ssh://git@ssh.github.com:443/ana/fotos.git',
+                 'https://github.com/ana/fotos'),
+                ('ssh://git@git.casa.com:2222/ana/fotos.git',
+                 'https://git.casa.com/ana/fotos'),
+                ('git@gitlab.com:grupo/equipo/fotos.git',
+                 'https://gitlab.com/grupo/equipo/fotos'),
+                ('http://git.casa.com:8080/ana/fotos/',
+                 'http://git.casa.com:8080/ana/fotos'),
+                ('git@ssh.dev.azure.com:v3/casa/Mi%20Proyecto/fotos',
+                 'https://dev.azure.com/casa/Mi%20Proyecto/_git/fotos'),
+                ('https://casa@dev.azure.com/casa/web/_git/fotos',
+                 'https://dev.azure.com/casa/web/_git/fotos'),
+                ("https://github.com/ana/x'; calc '.git",
+                 'https://github.com/ana/x%27%3B%20calc%20%27'),
+                ('https://github.com/ana/a’bñ.git',
+                 'https://github.com/ana/a%E2%80%99b%C3%B1'),
+        ):
+            self.assertEqual(speedy.repo_page(remote), page)
+
+    def test_a_folder_or_a_name_of_sshs_own_settings_has_none(self):
+        for remote in ('', 'C:\\repos\\fotos.git', 'C:/repos/fotos', '\\\\casa\\repos\\fotos',
+                       '/srv/fotos.git', '../fotos', 'file:///srv/fotos.git', 'casa:ana/fotos.git'):
+            self.assertEqual(speedy.repo_page(remote), '')
+
+    def test_the_remote_the_branch_follows_first_then_origin_then_any_other_with_a_page(self):
+        folder = tempfile.mkdtemp()
+        git = lambda *args: subprocess.run(['git', '-C', folder] + list(args), check=True, capture_output=True)
+        try:
+            git('init', '-q', '-b', 'arreglo')
+            self.assertEqual(speedy.repo_page_in(folder), '')
+            git('remote', 'add', 'copia', '/srv/fotos.git')
+            git('remote', 'add', 'eva', 'https://gitlab.com/eva/fotos.git')
+            self.assertEqual(speedy.repo_page_in(folder), 'https://gitlab.com/eva/fotos')
+            git('remote', 'add', 'origin', 'git@github.com:ana/fotos.git')
+            self.assertEqual(speedy.repo_page_in(folder), 'https://github.com/ana/fotos')
+            git('config', 'branch.arreglo.remote', 'eva')
+            self.assertEqual(speedy.repo_page_in(folder), 'https://gitlab.com/eva/fotos')
+            git('config', 'branch.arreglo.remote', 'copia')
+            self.assertEqual(speedy.repo_page_in(folder), 'https://github.com/ana/fotos')
+        finally:
+            shutil.rmtree(folder, onerror=lambda work, path, _: (os.chmod(path, 0o700), work(path)))
+
+
 if __name__ == '__main__':
     unittest.main()
 
