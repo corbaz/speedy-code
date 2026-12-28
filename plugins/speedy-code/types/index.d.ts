@@ -87,6 +87,8 @@ export type FooterMode = PermissionMode
 declare module 'claude-code' {
   interface PluginState {
     'speedy-code': {
+      /** The file that tells the session's popups whether the person is in its terminal: a reload goes on with it. */
+      hereFile: string
       /** Whether answers are read aloud. */
       isEnabled: boolean
       /** The voices picked, one per language, and the language narrated in. */

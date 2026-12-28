@@ -358,6 +358,7 @@ export function voiceSample (voice: Pick<Voice, 'lang' | 'name' | 'gender'>) {
 const COLUMN_GAP = 2
 
 const isEnabled = atom({ plugin: 'speedy-code', key: 'isEnabled' } as const, false)
+const keptHere = atom({ plugin: 'speedy-code', key: 'hereFile' } as const, '')
 const picks = atom({ plugin: 'speedy-code', key: 'picks' } as const, DEFAULT_PICKS, { shape: 'picks-1' })
 const voices = atom({ plugin: 'speedy-code', key: 'voices' } as const, [] as Voice[], { shape: 'voices-1' })
 const tab = atom({ plugin: 'speedy-code', key: 'tab' } as const, DEFAULT_LANG)
@@ -7480,9 +7481,10 @@ export const register: Register = on => {
     // The first session of the process starts where the terminal is.
     if (!launchFolder) launchFolder = e.cwd
     // Before any popup: whether the person is in this terminal, told as the engine tells it, and looked at again
-    // now and then.
+    // now and then. The mod updated while the session runs starts over: it goes on with the file the popups up have.
     if (isInteractive && !hereFile) {
-      hereFile = await homeFile($, `${CONTROL_DIR}/here-${crypto.randomUUID()}.txt`)
+      hereFile = await read($, keptHere) || await homeFile($, `${CONTROL_DIR}/here-${crypto.randomUUID()}.txt`)
+      await update($, keptHere, () => hereFile)
       hereNative = await nativePath($, hereFile)
       await followHere($)
       $.clock.every(HERE_FOLLOW_MS, () => followHere($).catch(() => undefined))
