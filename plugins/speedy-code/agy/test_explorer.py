@@ -449,6 +449,14 @@ class ExplorerTest(unittest.TestCase):
         self.press(a)
         self.assertEqual(self.ex.selected, a)
         self.assertEqual(self.typed('a*', self.found(a))['SPEEDY_ROOT'], self.cwd)
+        # One after another too, though the ones after it do not find that file; once the filter is off, the folder it is in.
+        for pattern in ('*.docx', '*.md', '*.txt'):
+            self.assertEqual(self.typed(pattern, self.found())['SPEEDY_ROOT'], self.cwd)
+        self.ex.clear()
+        self.assertEqual(self.typed('*.docx', self.found())['SPEEDY_ROOT'], self.path('proj', 'sub'))
+        self.ex.clear()
+        self.ex.selected = None
+        self.typed('a*', self.found(a))
         self.ex.mark_viewed(a)
         self.ex.unmark_viewed(a)
         self.assertEqual(self.ex.selected, self.path('proj', 'sub'))
@@ -492,6 +500,24 @@ class ExplorerTest(unittest.TestCase):
                 mock.patch.object(self.ex, 'asked_name', return_value='casa'):
             self.assertIsNone(self.ex.rename(self.cwd, True))
         self.assertEqual([row['path'] for row in self.ex.rows()], [new, os.path.join(new, 'sub'), os.path.join(new, 'sub', 'a.txt')])
+        # In the trash: there is nothing left to filter, and the tree is whole again.
+        self.ex.selected = new
+        with mock.patch.object(self.ex, 'dialog', return_value=('delete', '')), \
+                mock.patch.object(speedy, 'run', side_effect=lambda *_: shutil.rmtree(new)):
+            self.assertIsNone(self.ex.trash(new, True))
+        self.assertIsNone(self.ex.filter)
+        self.assertEqual(self.ex.text, '')
+        self.assertEqual(self.ex.selected, os.path.dirname(new))
+
+    def test_the_folder_a_filter_searched_moved_is_followed(self):
+        inner = self.path('proj', 'sub')
+        self.ex.navigate(inner)
+        self.typed('*.txt', self.found(os.path.join(inner, 'a.txt')))
+        self.ex.clip = (inner, 'dir')
+        with mock.patch.object(self.ex, 'dialog', return_value=('move', '')):
+            self.assertIsNone(self.ex.paste(self.path('other')))
+        new = self.path('other', 'sub')
+        self.assertEqual([row['path'] for row in self.ex.rows()], [new, os.path.join(new, 'a.txt')])
 
     def test_a_filter_on_another_machine_searches_the_folder_shown_there(self):
         self.ex.drive = 'mac:/'

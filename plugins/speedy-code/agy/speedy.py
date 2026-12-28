@@ -533,7 +533,8 @@ def worktrees_of(repository):
     for name in names:
         try:
             with open(os.path.join(kept, name, 'gitdir'), encoding='utf-8') as file:
-                found.append(os.path.dirname(file.read().strip()))
+                # From that folder of git's own, where git writes it relative (`worktree.useRelativePaths`).
+                found.append(os.path.dirname(os.path.normpath(os.path.join(kept, name, file.read().strip()))))
         except (OSError, ValueError):
             continue
     return found
@@ -667,7 +668,8 @@ def list_conversations(folder, state, path=None):
         if not title or not any(map(is_mine, [moved[conversation]] if conversation in moved else workspaces_of(uris))):
             continue
         try:
-            updated = int(datetime.datetime.fromisoformat(when).timestamp())
+            # Without the fraction, and with the zone in figures: Python before 3.11 reads no other.
+            updated = int(datetime.datetime.fromisoformat(re.sub(r'\.\d+', '', when).replace('Z', '+00:00')).timestamp())
         except (TypeError, ValueError):
             updated = 0
         found.append({'id': conversation, 'title': title, 'updated': updated})

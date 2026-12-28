@@ -997,22 +997,29 @@ class Explorer:
 
     def filter_folder(self):
         """The folder a filter searches, with all under it: the one the path's row shows, where the person stands;
-        a file selected, the folder it is in. A file the filter that is on found, or the folder left selected as
-        its popup closed (`rests`), is no place the person went to: the folder that filter searched stays."""
+        a file selected, the folder it is in. A file the filter that is on found, or the row left selected as its
+        popup closed or as one filter took the place of another (`rests`), is no place the person went to: the
+        folder that filter searched stays."""
         shown = self.shown_path()
         key = key_of(shown)
         if key == key_of(self.drive):
             return self.drive
         flt = self.filter
-        if flt and under(shown, flt['folder']):
-            with self.lock:
-                found = list(flt['paths'])
-            if flt['rests'] == key or any(not one.endswith('/') and key_of(one) == key for one in found):
-                return flt['folder']
+        if flt and under(shown, flt['folder']) and self.is_resting(key):
+            return flt['folder']
         listed = self.listing(folder_of(shown))
         is_file = listed is not None and any(kind != 'dir' and key_of(join(folder_of(shown), name)) == key
                                              for name, kind in listed[0])
         return folder_of(shown) if is_file else shown
+
+    def is_resting(self, key):
+        """Whether the row of `key` is selected only as something the filter that is on, or one before it, came to."""
+        flt = self.filter
+        if not flt:
+            return False
+        with self.lock:
+            found = list(flt['paths'])
+        return flt['rests'] == key or any(not one.endswith('/') and key_of(one) == key for one in found)
 
     def choose(self, path):
         """A row the person selects: the folder a popup left selected is one like any other from then on."""
@@ -1661,8 +1668,10 @@ class Explorer:
         """Looks for `pattern` in the folder shown (filter_folder) and all under it, in a thread, as find_files.py
         says it; on another machine's disk remote.py runs it there."""
         folder = self.filter_folder()
+        key = key_of(self.shown_path())
+        rests = key if self.is_resting(key) else None
         self.stop_search()
-        flt = {'pattern': pattern, 'folder': folder, 'rests': None, 'paths': [], 'seen': 0, 'done': False, 'paused': False, 'cut': False,
+        flt = {'pattern': pattern, 'folder': folder, 'rests': rests, 'paths': [], 'seen': 0, 'done': False, 'paused': False, 'cut': False,
                'closed': set(), 'opened': set(), 'hold': None}
         with self.lock:
             self.filter = flt
@@ -1975,9 +1984,12 @@ class Explorer:
 
     def refound(self, old, new=None):
         """What was at `old` was renamed or moved to `new`, or went: what the filter found there follows it, the
-        folder it searched too."""
+        folder it searched too; that one gone, there is nothing left to filter."""
         flt = self.filter
         if not flt:
+            return
+        if new is None and under(flt['folder'], old):
+            self.clear()
             return
 
         def follow(path):
@@ -1987,7 +1999,7 @@ class Explorer:
             return None if new is None else (new + plain[len(old):]).replace('\\', '/') + ('/' if path.endswith('/') else '')
         with self.lock:
             flt['paths'][:] = [one for one in map(follow, flt['paths']) if one is not None]
-            if new is not None and under(flt['folder'], old):
+            if under(flt['folder'], old):
                 flt['folder'] = new + flt['folder'][len(old):]
 
     def found_too(self, path, kind):
@@ -2053,7 +2065,7 @@ class Explorer:
                 return ('say', 'no pude %s %s' % ('mover' if verb == 'move' else 'copiar', own))
         if verb == 'move':
             self.clip = None
-            self.refound(source)
+            self.refound(source, target if self.filter and under(self.filter['folder'], source) else None)
         self.found_too(target, kind)
         self.expanded.add(key_of(folder))
         self.selected = target

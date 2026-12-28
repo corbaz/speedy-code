@@ -307,18 +307,23 @@ class ConversationFolders(unittest.TestCase):
     def test_the_chats_listed_are_the_projects_alone_newest_first(self):
         with tempfile.TemporaryDirectory() as root:
             root = os.path.realpath(root)
-            app, web, copy, inner = (os.path.join(root, *one) for one in (('mi app',), ('web',), ('copia',), ('mi app', 'vendor')))
-            for one in (os.path.join(app, '.git', 'worktrees', 'copia'), os.path.join(app, 'src'), os.path.join(web, '.git'),
-                        os.path.join(inner, '.git'), copy):
+            app, web, copy, inner, near = (os.path.join(root, *one) for one in (('mi app',), ('web',), ('copia',), ('mi app', 'vendor'), ('cerca',)))
+            for one in (os.path.join(app, '.git', 'worktrees', 'copia'), os.path.join(app, '.git', 'worktrees', 'cerca'), os.path.join(app, 'src'),
+                        os.path.join(web, '.git'), os.path.join(inner, '.git'), copy, near):
                 os.makedirs(one)
             with open(os.path.join(copy, '.git'), 'w', encoding='utf-8') as file:
                 file.write('gitdir: %s\n' % os.path.join(app, '.git', 'worktrees', 'copia'))
             with open(os.path.join(app, '.git', 'worktrees', 'copia', 'gitdir'), 'w', encoding='utf-8') as file:
                 file.write(os.path.join(copy, '.git') + '\n')
+            # As git writes them with `worktree.useRelativePaths`.
+            with open(os.path.join(near, '.git'), 'w', encoding='utf-8') as file:
+                file.write('gitdir: ../mi app/.git/worktrees/cerca\n')
+            with open(os.path.join(app, '.git', 'worktrees', 'cerca', 'gitdir'), 'w', encoding='utf-8') as file:
+                file.write('../../../../cerca/.git\n')
 
             def uri(path):
                 return json.dumps([pathlib.Path(path).as_uri().replace('file:///C:', 'file:///c%3A')])
-            ids = ['%08d-789d-4497-a2f5-b333a1f2b392' % number for number in range(9)]
+            ids = ['%08d-789d-4497-a2f5-b333a1f2b392' % number for number in range(10)]
             path = self.summaries(root, [
                 (ids[0], 'Facturas', 'lo primero', 5, '2026-12-20 10:00:00.5+00:00', uri(app), '', 'antigravity-cli'),
                 (ids[1], '', 'arreglá  el\nlogin', 3, '2026-12-22 10:00:00+00:00', uri(os.path.join(app, 'src')), '', 'antigravity-cli'),
@@ -328,13 +333,15 @@ class ConversationFolders(unittest.TestCase):
                 (ids[5], '', '', 0, '2026-12-23 10:00:00+00:00', uri(app), '', 'antigravity-cli'),
                 (ids[6], 'De un agente', '', 4, '2026-12-23 10:00:00+00:00', uri(app), ids[0], 'antigravity-cli'),
                 (ids[7], 'Del editor', '', 4, '2026-12-23 10:00:00+00:00', uri(app), '', 'antigravity'),
-                (ids[8], 'Traída acá por 📍', '', 4, '2026-12-19 10:00:00+00:00', uri(web), '', 'antigravity-cli')])
+                (ids[8], 'Traída acá por 📍', '', 4, '2026-12-19 10:00:00+00:00', uri(web), '', 'antigravity-cli'),
+                (ids[9], 'De la de cerca', '', 4, '2026-12-18 10:00:00.1234567Z', uri(near), '', 'antigravity-cli')])
             with tempfile.TemporaryDirectory() as state:
                 speedy.record_folder(state, ids[8], app)
                 found = speedy.list_conversations(os.path.join(app, 'src'), state, path)
                 self.assertEqual([(one['id'], one['title']) for one in found],
-                                 [(ids[1], 'arreglá el login'), (ids[2], 'De la copia'), (ids[0], 'Facturas'), (ids[8], 'Traída acá por 📍')])
-                self.assertEqual(found[0]['updated'], 1797933600)
+                                 [(ids[1], 'arreglá el login'), (ids[2], 'De la copia'), (ids[0], 'Facturas'), (ids[8], 'Traída acá por 📍'), (ids[9], 'De la de cerca')])
+                # A fraction of a second of any length is read, by every Python the host runs in.
+                self.assertEqual([one['updated'] for one in found], [1797933600, 1797847200, 1797760800, 1797674400, 1797588000])
                 # Of the other repository, its own; the one 📍 took away is not.
                 self.assertEqual([one['id'] for one in speedy.list_conversations(web, state, path)], [ids[3]])
                 # What cannot be read is told from an empty list.

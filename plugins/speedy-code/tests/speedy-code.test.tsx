@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterFolder, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterEnded, filterFolder, filterStarted, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -6687,6 +6687,17 @@ test('filterFolder: a filter searches the folder the path’s row shows; a file 
   expect(filterFolder({ ...state, picked: '/Users/ana/b/acta.docx', filter })).toBe('/Users/ana')
   expect(filterFolder({ ...state, picked: '/Users/ana/b', filter: { ...filter, rests: '/Users/ana/b' } })).toBe('/Users/ana')
   expect(filterFolder({ ...state, picked: '/Users/ana/b', filter })).toBe('/Users/ana/b')
+  // The next filter goes on from there: the same row left selected is still no place the person went to.
+  const found = { ...state, picked: '/Users/ana/b/acta.docx', filter }
+  const next = filterStarted(found, '*.txt', filterFolder(found))
+  expect(filterFolder(next)).toBe('/Users/ana')
+  expect(filterFolder(filterStarted(next, '*.md', filterFolder(next)))).toBe('/Users/ana')
+  const rested = { ...state, picked: '/Users/ana/b', filter: { ...filter, rests: '/Users/ana/b' } }
+  expect(filterFolder(filterStarted(rested, '*.txt', '/Users/ana'))).toBe('/Users/ana')
+  // With no filter, that file is known as one though its folder was never listed: the folder it is in.
+  expect(filterFolder(filterEnded(found))).toBe('/Users/ana/b')
+  expect(filterFolder(filterEnded(next))).toBe('/Users/ana/b')
+  expect(filterEnded(found)).toMatchObject({ filter: undefined, cleared: 1 })
   // The session's folder on another disk: the whole disk shown.
   expect(filterFolder({ ...state, drives: ['/', 'mac:/'], drive: 'mac:/' })).toBe('mac:/')
   // The tree starts at the folder searched, and holds nothing from outside it.
@@ -6698,6 +6709,9 @@ test('filterFolder: a filter searches the folder the path’s row shows; a file 
   expect(filterAdded({ ...state, filter }, '/Users/ana/otra.docx').filter?.paths).toEqual([...filter.paths, '/Users/ana/otra.docx'])
   // The folder searched renamed: the filter follows it.
   expect(filterMoved({ ...state, filter }, '/Users/ana', '/Users/eva').filter).toMatchObject({ folder: '/Users/eva', paths: ['/Users/eva/b/acta.docx', '/Users/eva/b/'] })
+  // In the trash, it or one over it: there is nothing left to filter.
+  expect(filterMoved({ ...state, filter }, '/Users/ana')).toMatchObject({ filter: undefined, cleared: 1 })
+  expect(filterMoved({ ...state, filter }, '/Users')).toMatchObject({ filter: undefined, cleared: 1 })
 })
 
 test('matchSpans: what of a name a filter’s pattern matched, for the tree to mark', () => {
