@@ -240,7 +240,8 @@ class Texts(unittest.TestCase):
 class Copies(unittest.TestCase):
     def test_the_copies_are_one_history_for_every_project(self):
         self.assertEqual(speedy.CLIPBOARD_DIR, os.path.join(speedy.LOCAL, 'clipboard'))
-        self.assertNotEqual(speedy.audio_dir('C:/www/uno'), speedy.audio_dir('C:/www/dos'))
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            self.assertNotEqual(speedy.audio_dir(one), speedy.audio_dir(two))
 
 
 class ConversationFolders(unittest.TestCase):
@@ -767,6 +768,8 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.narrator.narrate('pulsado', 'whole', 'clipboard')
         self.assertEqual((sampler.voice, self.still_waiting()), ('', ['dos']))
         self.assertTrue(self.until(lambda: self.asked == ['pulsado']))
+        # Up before the test is over, or its popup's file would go to the folder put back then.
+        self.assertEqual(self.wait_for('playing'), 'playing')
 
     def test_answers_that_end_just_as_the_person_stops_what_is_over_are_read_in_order(self):
         self.listen_to()
