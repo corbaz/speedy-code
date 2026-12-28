@@ -536,7 +536,17 @@ with open(control + '.title', 'w', encoding='utf-8') as file:
 if os.environ.get('FAKE_NO_SHOWN'):
     sys.exit(0)
 time.sleep(float(os.environ.get('FAKE_SHOW_DELAY', '0')))
+unseen = os.environ.get('FAKE_UNSEEN') and asked == 'play'
+back = os.path.join(os.path.dirname(control), 'back')
+if unseen and not os.path.exists(back):
+    print('media late', flush=True)
 print('shown', flush=True)
+if unseen and not os.path.exists(back):
+    print('terminal away', flush=True)
+    while not os.path.exists(back):
+        time.sleep(0.02)
+    print('terminal here', flush=True)
+    time.sleep(60)
 if asked == 'pause':
     print('media paused', flush=True)
     while asked == 'pause':
@@ -585,7 +595,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
     def tearDown(self):
         self.narrator.silence()
         for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN',
-                    'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY', 'FAKE_AWAY'):
+                    'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY', 'FAKE_AWAY', 'FAKE_UNSEEN'):
             os.environ.pop(key, None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
@@ -626,6 +636,33 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         """What the popup up now found in its control file as it opened, and whether it was told it comes by itself."""
         with open(self.narrator.control + '.came', encoding='utf-8') as file:
             return file.read()
+
+    def test_an_answer_its_popup_says_came_late_waits_paused_and_so_do_the_ones_that_end_meanwhile(self):
+        # herdr minimized: the session is told nothing (`away` stays false), the popup sees it.
+        self.listen_to()
+        self.length, os.environ['FAKE_UNSEEN'] = '30', '1'
+        self.narrator.answer('uno')
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        with open(self.narrator.control, encoding='utf-8') as file:
+            self.assertEqual((file.read(), self.narrator.reading.late), ('pause', True))
+        self.assertTrue(self.until(self.narrator.is_away))
+        self.narrator.answer('dos')
+        time.sleep(0.3)
+        self.assertEqual((self.asked, self.still_waiting(), self.narrator.waiting[0].late), (['uno'], ['dos'], True))
+        # Back in the terminal, one that ends takes the place of the one nobody played.
+        open(os.path.join(speedy.CONTROL_DIR, 'back'), 'w').close()
+        self.assertTrue(self.until(lambda: not self.narrator.is_away()))
+        self.narrator.answer('tres')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual((self.asked, self.still_waiting()), (['uno', 'tres'], ['dos']))
+
+    def test_what_a_popup_saw_of_the_window_goes_with_it(self):
+        self.listen_to()
+        self.length, os.environ['FAKE_UNSEEN'] = '30', '1'
+        self.narrator.answer('uno')
+        self.assertTrue(self.until(self.narrator.is_away))
+        self.narrator.stop()
+        self.assertTrue(self.until(lambda: not self.narrator.is_away()))
 
     def test_answers_that_end_while_the_person_is_elsewhere_wait_for_them_paused_until_one_is_played(self):
         self.listen_to()

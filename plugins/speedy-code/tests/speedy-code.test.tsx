@@ -954,6 +954,48 @@ test('an answer that ends with the person here takes the place of one that waits
   await ui.unmount()
 })
 
+test('a terminal that tells nothing of its window: an answer its popup says came late waits paused, and the ones that end meanwhile wait too', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  const controls = () => w.spoken.flatMap(env => env.SPEEDY_CONTROL ? [w.written.findLast(one => one.path === asWritten(env.SPEEDY_CONTROL ?? ''))?.text] : [])
+  const play = async () => (await ui.find({ type: 'Text', in: 'speedy:play' }))?.text
+  try {
+    // herdr minimized: the session was told nothing, the popup sees it.
+    VIEWER.says = 'media late\r\nterminal away\r\n'
+    await ended(FIRST)
+    await w.clock.advance(300)
+    expect([made(), controls(), await play()]).toEqual([['Primera'], ['pause'], expect.stringContaining('⏵')])
+    await ended(SECOND)
+    await w.clock.advance(300)
+    expect(made()).toEqual(['Primera'])
+    // Back in the terminal, one that ends takes the place of the one nobody played.
+    VIEWER.says = ''
+    VIEWER.next.push('terminal here')
+    await w.clock.advance(300)
+    await ended(THIRD)
+    await w.clock.advance(300)
+    expect([made(), controls()]).toEqual([['Primera', 'Tercera'], ['pause', 'play']])
+    // The popup that saw them go is over: what it saw goes with it.
+    VIEWER.next.push('terminal away')
+    await w.clock.advance(300)
+    VIEWER.stays = false
+    await w.clock.advance(600)
+    expect([made(), controls().at(-1)]).toEqual([['Primera', 'Tercera', 'Segunda'], 'pause'])
+    await w.clock.advance(600)
+    await ended(FOURTH)
+    expect([made().at(-1), controls().at(-1)]).toEqual(['Cuarta', 'play'])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.says = ''
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
 test('an answer that ends while the person is in a popup of this session is read as always: they are here', { timeoutMs: 30000 }, async ($, on) => {
   heldFocus(on)
   const { w, ui, ended } = await readingSession($, on)

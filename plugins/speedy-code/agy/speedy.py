@@ -1193,7 +1193,7 @@ class Narrator:
     the popup's own button. `state` is idle, thinking (the text being made and its audio), playing or paused
     (its end too, the popup still up); `source` what it reads: 'answer', a 📎 row's name ('clipboard',
     'summary') or a kept file's path. `sign` gives what the popup signs its bottom line with, and `away` whether
-    the person is out of this session."""
+    the person is out of this session, as far as its terminal tells it."""
 
     def __init__(self, changed, said, sign=dict, away=lambda: False):
         self.changed = changed
@@ -1225,6 +1225,8 @@ class Narrator:
         # sounds, and the answers wait while one does. `press` is told a reading the person asked for starts.
         self.others = []
         self.press = lambda: None
+        # The popups up that see the person out of the terminal's window, which some terminals do not tell (herdr).
+        self.out_by = set()
 
     def set(self, state, source=None, serial=None, ended=False):
         with self.lock:
@@ -1238,10 +1240,14 @@ class Narrator:
             self.read_waiting()
         return True
 
+    def is_away(self):
+        """Whether the person is out of this session, by its terminal or by what a popup sees of its window."""
+        return bool(self.out_by) or self.away()
+
     def answer(self, text):
         """An answer that ended: read now, or once what sounds, and the answers that came before it, are over. The
         late ones let the others go first."""
-        coming = Coming(text, self.away())
+        coming = Coming(text, self.is_away())
         with self.lock:
             late = [at for at, one in enumerate(self.waiting) if one.late and not coming.late]
             self.waiting.insert(late[0] if late else len(self.waiting), coming)
@@ -1442,7 +1448,7 @@ class Narrator:
         """The player popup playing `path`, followed until it is closed: its play, pause and end. With a `title`
         it is shown in place of the file's name, and its arrows say `step 1` or `step -1`. An answer read opens out
         of sight while the person is elsewhere, and a late one waits there, paused."""
-        away = self.away()
+        away = self.is_away()
         with self.lock:
             coming = self.reading if serial == self.serial else None
             if coming is not None and away:
@@ -1461,7 +1467,11 @@ class Narrator:
             return
         for line in lines_of(process):
             said = line.strip()
-            if said.startswith('step '):
+            if said == 'terminal away':
+                self.out_by.add(process)
+            elif said == 'terminal here':
+                self.out_by.clear()
+            elif said.startswith('step '):
                 if self.on_step is not None and serial == self.serial and said[5:].strip() in ('1', '-1'):
                     try:
                         self.on_step(int(said[5:]))
@@ -1473,6 +1483,13 @@ class Narrator:
                 # A popup that is no longer this narration's (it took an arrow and waits, or another came): what
                 # it says changes neither the control file nor the state, which are the narration's now.
                 continue
+            elif said == 'media late':
+                # The person was not there for it, as the popup saw by itself: it waits, paused, for them to press play.
+                late = True
+                with self.lock:
+                    if coming is not None:
+                        coming.late = True
+                self.word('pause')
             elif said == 'shown':
                 # Said first: closing the popup that waited can take a second.
                 self.set('paused' if late else 'playing', serial=serial)
@@ -1486,6 +1503,7 @@ class Narrator:
             elif said in ('media paused', 'media ended'):
                 self.word('pause')
                 self.set('paused', serial=serial, ended=said == 'media ended')
+        self.out_by.discard(process)
         process.wait()
         cancelled, following = False, None
         with self.lock:

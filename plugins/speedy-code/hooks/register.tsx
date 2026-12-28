@@ -1181,7 +1181,7 @@ let isWaitingAsked = false
 
 /** An answer that ended: read now, or once what sounds, and the answers that came before it, are over. The late ones let the others go first. */
 async function readAnswer ($: EngineInterface, answer: string) {
-  const coming = { text: answer, isLate: hereSaid === 'away' && await isPersonAway($) }
+  const coming = { text: answer, isLate: outBy.size > 0 || (hereSaid === 'away' && await isPersonAway($)) }
   const late = coming.isLate ? -1 : waitingAnswers.findIndex(one => one.isLate)
   waitingAnswers.splice(late < 0 ? waitingAnswers.length : late, 0, coming)
   await readWaiting($)
@@ -1211,6 +1211,8 @@ let hereSaid: '' | 'here' | 'away' = ''
 /** What the file says: one that could not be written is written at the next look. */
 let hereKept: typeof hereSaid = ''
 let hereWritten: Promise<void> = Promise.resolve()
+/** The popups up that see the person out of the terminal's window: some terminals (herdr) tell when a tab is left, not when the window is. */
+const outBy = new Set<AbortController>()
 
 /** The terminal's focus as the engine tells it; one that does not tell it leaves the person here. */
 async function followHere ($: EngineInterface, focus?: 'focused' | 'blurred' | 'unknown') {
@@ -1230,8 +1232,9 @@ async function followHere ($: EngineInterface, focus?: 'focused' | 'blurred' | '
   await hereWritten
 }
 
-/** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front. Where nothing can be written, as if they never left. */
+/** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front; or a popup sees them out of its window. Where nothing can be written, as if they never left. */
 async function isPersonAway ($: EngineInterface) {
+  if (outBy.size > 0) return true
   // The word on its way to the file first.
   await hereWritten
   return hereSaid === 'away' && hereKept === 'away' && (await $.fs.read(`${hereFile}.front`).catch(() => '')).trim() === ''
@@ -2849,6 +2852,12 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           replacing?.abort()
           onShown?.()
         }
+        // `terminal away`, `terminal here`: whether the person is out of the terminal's window, as the popup sees it.
+        if (line.startsWith('terminal ')) {
+          if (line.trim() === 'terminal away') outBy.add(controller)
+          else outBy.clear()
+          continue
+        }
         if (!control && viewing.sound === controller && line.startsWith('media ')) {
           const isOver = line.slice('media '.length).trim() === 'ended'
           const isAgain = !isOver && openedSound === undefined
@@ -2859,15 +2868,20 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           continue
         }
         // `media playing`, `media paused`, `media ended`: the popup's own button, or its sound's end; `media
-        // back`: it sounds again as the person is back in this terminal. The control file is set to match, so the
-        // next pause or play asked from here is a change the popup sees.
+        // back`: it sounds again as the person is back in this terminal; `media late`: it opened paused, as it saw
+        // that they were not there for the answer. The control file is set to match, so the next pause or play asked
+        // from here is a change the popup sees.
         if (control && popupPlay === controller && line.startsWith('media ')) {
           const said = line.slice('media '.length).trim()
-          if (said === 'playing' || said === 'back' || said === 'paused') {
-            await $.fs.write(control, said === 'paused' ? 'pause' : 'play').catch(() => undefined)
+          if (said === 'playing' || said === 'back' || said === 'paused' || said === 'late') {
+            const isPaused = said === 'paused' || said === 'late'
+            if (said === 'late' && readingAnswer) readingAnswer.isLate = true
+            await $.fs.write(control, isPaused ? 'pause' : 'play').catch(() => undefined)
             hasEnded = false
-            await update($, speech, () => (said === 'paused' ? 'paused' : 'playing'))
+            await update($, speech, () => (isPaused ? 'paused' : 'playing'))
             if (said === 'playing') hearAnswers()
+            // One that ended with the person here, while this one opened, takes its place.
+            if (said === 'late') void readWaiting($)
           } else if (said === 'ended') {
             await $.fs.write(control, 'pause').catch(() => undefined)
             hasEnded = true
@@ -2933,6 +2947,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
+    outBy.delete(controller)
     await leaveFront($)
     // Never up: the one it was to take the place of goes too, as it would have.
     replacing?.abort()
