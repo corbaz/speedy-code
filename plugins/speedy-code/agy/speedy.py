@@ -1192,7 +1192,7 @@ class Narrator:
             if source is not None:
                 self.source = source
         self.changed()
-        if state == 'idle' or ended:
+        if state in ('idle', 'paused'):
             self.read_waiting()
         return True
 
@@ -1432,8 +1432,9 @@ class Narrator:
                 # it says changes neither the control file nor the state, which are the narration's now.
                 continue
             elif said == 'shown':
-                self.drop_held(serial)
+                # Said first: closing the popup that waited can take a second.
                 self.set('paused' if late else 'playing', serial=serial)
+                self.drop_held(serial)
             elif said in ('media playing', 'media back'):
                 # `media back`: paused as the person went elsewhere, it goes on by itself: no press.
                 if said == 'media playing':

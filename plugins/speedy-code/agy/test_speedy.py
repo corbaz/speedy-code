@@ -639,6 +639,19 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.assertEqual(self.wait_for('playing'), 'playing')
         self.assertEqual(self.came(), 'play|')
 
+    def test_an_answer_that_ends_with_the_person_here_before_the_late_ones_popup_is_up_takes_its_place_too(self):
+        self.listen_to()
+        self.length, os.environ['FAKE_SHOW_DELAY'] = '30', '0.8'
+        self.away = True
+        self.narrator.answer('uno')
+        self.assertTrue(self.until(lambda: self.narrator.control and os.path.exists(self.narrator.control + '.came')))
+        self.away = False
+        self.narrator.answer('dos')
+        self.assertEqual(self.still_waiting(), ['dos'])
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'dos']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual((self.came(), self.still_waiting()), ('play|1', []))
+
     def test_a_popup_paused_as_the_person_left_goes_on_as_they_are_back(self):
         self.length, os.environ['FAKE_AWAY'] = '30', '1'
         self.narrator.narrate('hola')
