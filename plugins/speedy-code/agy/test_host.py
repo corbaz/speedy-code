@@ -17,6 +17,15 @@ import host  # noqa: E402
 import speedy  # noqa: E402
 
 
+def setUpModule():
+    """A host run here keeps its control files (the one its popups follow the person by) in a folder of the tests'."""
+    folder = tempfile.TemporaryDirectory(prefix='speedy-host-', ignore_cleanup_errors=True)
+    unittest.addModuleCleanup(folder.cleanup)
+    for patch in (mock.patch.object(speedy, 'CONTROL_DIR', folder.name), mock.patch.dict(os.environ)):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
+
+
 class Cells(unittest.TestCase):
     def test_emoji_and_selector_take_two(self):
         self.assertEqual(host.cells(' 📋 '), 4)
