@@ -84,6 +84,9 @@ UNFINISHED = re.compile(r'\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[P_^X][\s\S]
 # The mouse modes the host keeps on for its own buttons: agy turning them off only stops its own reports.
 HOST_MOUSE = {'1000', '1003', '1006'}
 MOUSE_MODES = {'9', '1000', '1001', '1002', '1003', '1005', '1006', '1015', '1016'}
+# The window telling when it gets the focus and when it loses it: the host keeps it on too, for its popups.
+FOCUS_MODE = '1004'
+FOCUS = re.compile(r'\x1b\[([IO])')
 ALT_SCREENS = {'47', '1047', '1049'}
 # Modes agy asks the terminal about (DECRQM) as it starts, answered by the host as Windows Terminal answers
 # them: synchronized output can be set and reset (2), grapheme clusters are always on (3). Passed on, the
@@ -105,6 +108,8 @@ class OutputFilter:
     def __init__(self):
         self.held = ''
         self.mouse = set()
+        # Whether agy asked to be told of the focus.
+        self.focus = False
         # Answers the host gives agy itself, written to agy all at once after the text they came in.
         self.answers = []
 
@@ -151,6 +156,10 @@ class OutputFilter:
                         self.mouse.discard(mode)
                         if mode in HOST_MOUSE:
                             continue
+                if mode == FOCUS_MODE:
+                    self.focus = seq[-1] == 'h'
+                    if not self.focus:
+                        continue
                 if mode in ALT_SCREENS:
                     redraw = True
                 kept.append(mode)
@@ -1572,6 +1581,9 @@ def debug(kind, text):
 
 
 class Host:
+    # What tells the popups whether the person is in this terminal: from the host's start to its end.
+    here = None
+
     def __init__(self, argv):
         self.argv, self.yolo, self.start_mode = launch_mode(argv)
         # The folder the terminal is in: the host moves with its conversation, the shell stays.
@@ -1602,7 +1614,8 @@ class Host:
         # Each agy started (🔄 starts another) has its own loops: one of an agy gone ends.
         self.generation = 0
         self.narrator_on = self.settings.narrator
-        self.narrator = speedy.Narrator(self.voice_changed, self.say, self.sign)
+        self.narrator = speedy.Narrator(self.voice_changed, self.say, self.sign,
+                                        lambda: self.here is not None and self.here.away())
         self.narrator.on_step = self.step_commit
         # 🎙: the dictation, what it still guesses at by phrase (shown over agy's last row), and the
         # microphones ▾ offers (None until listed).
@@ -2022,6 +2035,9 @@ class Host:
             debug('window', text)
             for kind, value in moves_merged(self.splitter.feed(text)):
                 if kind == 'keys':
+                    value = self.follow_focus(value)
+                    if not value:
+                        continue
                     if self.menu is not None:
                         self.menu_keys(value)
                     elif getattr(self, 'explorer', None) is not None and (
@@ -2031,6 +2047,15 @@ class Host:
                         self.forward(value)
                 else:
                     self.mouse(*value)
+
+    def follow_focus(self, text):
+        """What the window says of its focus in `text`, told to the popups; agy gets it only when it asked for it."""
+        told = FOCUS.findall(text)
+        if not told:
+            return text
+        if self.here is not None:
+            self.here.tell(told[-1] == 'I')
+        return text if self.filter.focus else FOCUS.sub('', text)
 
     def watch(self, generation):
         while not self.done.is_set() and generation == self.generation:
@@ -4231,6 +4256,9 @@ class Host:
         # Closing the window ends the host without its finally: what it started ends with it all the same.
         tie_children()
         self.console.on_close(self.release)
+        # Every popup started from here is told whether the person is in this terminal, by its file.
+        self.here = speedy.Here()
+        os.environ['SPEEDY_HERE'] = self.here.file
         try:
             try:
                 self.watcher = speedy.watch_clipboard()
@@ -4248,8 +4276,8 @@ class Host:
                 self.restart = False
                 self.tail = ''
                 with self.lock:
-                    # The host's mouse, so a click on the bar comes even while agy asks for none.
-                    self.console.write('\x1b[?1000h\x1b[?1003h\x1b[?1006h' + self.region())
+                    # The host's mouse, so a click on the bar comes even while agy asks for none, and the focus.
+                    self.console.write('\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?1004h' + self.region())
                     self.redraw()
                     self.console.write(self.panel())
                 self.spawn(argv)
@@ -4268,7 +4296,7 @@ class Host:
             self.closing.set()
             self.release()
             # agy's last screen cleared; the shell's history above stays.
-            self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?25h'
+            self.console.write('\x1b[r\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?1049l\x1b[0m\x1b[?25h'
                                '\x1b[2J\x1b[H')
             # Then how to come back, written for the person, before the shell takes the window again.
             command = self.leave_command()
@@ -4323,6 +4351,8 @@ class Host:
             self.explorer.close()
         for process in [self.copies, self.watcher, self.viewer] + self.previews:
             speedy.kill(process)
+        if self.here is not None:
+            self.here.end()
         shutil.rmtree(os.path.join(state_dir(), 'attached-%d' % os.getpid()), ignore_errors=True)
         # agy keeps its log open while it runs (its window closed, it is ended with the host all the same).
         try:

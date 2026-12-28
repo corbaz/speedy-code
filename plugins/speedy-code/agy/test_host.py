@@ -38,6 +38,14 @@ class Output(unittest.TestCase):
         self.assertEqual(out, '\x1b[?1002l')
         self.assertFalse(found.wants_mouse())
 
+    def test_agy_done_with_the_focus_leaves_it_told_to_the_host(self):
+        found = host.OutputFilter()
+        self.assertFalse(found.focus)
+        self.assertEqual(found.feed('\x1b[?1004;1002h')[0], '\x1b[?1004;1002h')
+        self.assertTrue(found.focus)
+        self.assertEqual(found.feed('\x1b[?1004l\x1b[?1002;1004l')[0], '\x1b[?1002l')
+        self.assertFalse(found.focus)
+
     def test_clear_and_alt_screen_ask_for_the_bar(self):
         self.assertTrue(host.OutputFilter().feed('\x1b[H\x1b[2J')[1])
         self.assertTrue(host.OutputFilter().feed('\x1b[?1049h')[1])
@@ -2309,6 +2317,25 @@ class Footer(unittest.TestCase):
         one.flash('copy', 'speedy: algo pasó')
         self.assertNotIn('algo pasó', ''.join(written))
         self.assertEqual(one.flashed, 'copy')
+
+    def test_the_focus_the_window_tells_reaches_the_popups_file_and_agy_only_when_it_asked_for_it(self):
+        one, _ = self.fake(True, True)
+        folder = tempfile.mkdtemp()
+        try:
+            here = one.here = host.speedy.Here(folder)
+            one.filter = host.OutputFilter()
+            self.assertEqual(one.follow_focus('a\x1b[Ob'), 'ab')
+            self.assertTrue(here.away())
+            self.assertEqual(one.follow_focus('\x1b[O\x1b[I'), '')
+            self.assertFalse(here.away())
+            one.filter.feed('\x1b[?1004h')
+            self.assertEqual(one.follow_focus('a\x1b[Ob'), 'a\x1b[Ob')
+            self.assertTrue(here.away())
+            # The arrows and what is typed say nothing of the focus.
+            self.assertEqual(one.follow_focus('\x1b[A\x1bOB[I'), '\x1b[A\x1bOB[I')
+            self.assertTrue(here.away())
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_the_narrator_off_forgets_the_answers_waiting_and_pauses_the_one_read(self):
         one, _ = self.fake(True, True)

@@ -1087,18 +1087,75 @@ def remove_file(path):
         pass
 
 
+class Here:
+    """Whether the person is in this terminal, told to the popups by a file of this session's own that says
+    `here` or `away` (SPEEDY_HERE; hooks/owner.ps1 tells the whole of it): they are seen, and sound, only here.
+    Beside it `<file>.front` has the process of the popup in front, written by that popup: the terminal loses the
+    focus to it too, and the person has not left. A terminal that never tells its focus leaves the person here."""
+
+    def __init__(self, folder=None):
+        folder = folder or CONTROL_DIR
+        self.file = os.path.join(folder, 'here-%s.txt' % uuid.uuid4())
+        self.said = ''
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            # Where it cannot be written the popups are always seen, as if the person never left.
+            pass
+        self.tell(True)
+
+    def tell(self, focused):
+        """The terminal got the focus, or lost it."""
+        said = 'here' if focused else 'away'
+        if said == self.said:
+            return
+        self.said = said
+        # The terminal has the focus: no popup is in front.
+        for path, word in [(self.file, said)] + ([(self.file + '.front', '')] if focused else []):
+            try:
+                with open(path, 'w', encoding='utf-8') as file:
+                    file.write(word)
+            except OSError:
+                pass
+
+    def away(self):
+        """Whether the person is out of this session: its terminal has no focus, and none of its popups is in front."""
+        if self.said != 'away':
+            return False
+        try:
+            with open(self.file + '.front', encoding='utf-8') as file:
+                return not file.read().strip()
+        except OSError:
+            return True
+
+    def end(self):
+        """The session is over: its files go."""
+        remove_file(self.file)
+        remove_file(self.file + '.front')
+
+
+class Coming:
+    """An answer to read; `late` when it ended, or its audio was ready, while the person was elsewhere: its popup is
+    there when they come, paused, and it and the ones after sound once they press play."""
+
+    def __init__(self, text, late=False):
+        self.text, self.late = text, late
+
+
 class Narrator:
     """The voice, as Claude Code's speedy plays it on Windows: speak.ps1 makes the narration (kept in the 📎
     history) and view_file.ps1 plays it in its player popup, whose bar pauses, seeks and sets the speed; a
     narration kept plays there too. It pauses and goes on by the word left in its control file, and follows
     the popup's own button. `state` is idle, thinking (the text being made and its audio), playing or paused
     (its end too, the popup still up); `source` what it reads: 'answer', a 📎 row's name ('clipboard',
-    'summary') or a kept file's path. `sign` gives what the popup signs its bottom line with."""
+    'summary') or a kept file's path. `sign` gives what the popup signs its bottom line with, and `away` whether
+    the person is out of this session."""
 
-    def __init__(self, changed, said, sign=dict):
+    def __init__(self, changed, said, sign=dict, away=lambda: False):
         self.changed = changed
         self.said = said
         self.sign = sign
+        self.away = away
         self.lock = threading.Lock()
         self.state, self.source = 'idle', ''
         self.process = None
@@ -1114,9 +1171,11 @@ class Narrator:
         # is told the arrow, as 1 or -1.
         self.held = None
         self.on_step = None
-        # The answers that ended while another audio was made or sounded, oldest first. `ended`: the one in the
-        # popup came to its end; the popup stays up, paused there, and nothing is listened to.
+        # The answers (Coming) that ended while another audio was made or sounded, oldest first, and the one read
+        # now, None while what sounds is something the person pressed. `ended`: the one in the popup came to its
+        # end; the popup stays up, paused there, and nothing is listened to.
         self.waiting = []
+        self.reading = None
         self.ended = False
         # What else the person listens to (a voice's sample, a sound or a video opened): each says whether it
         # sounds, and the answers wait while one does. `press` is told a reading the person asked for starts.
@@ -1136,24 +1195,38 @@ class Narrator:
         return True
 
     def answer(self, text):
-        """An answer that ended: read now, or once what sounds, and the answers that came before it, are over."""
+        """An answer that ended: read now, or once what sounds, and the answers that came before it, are over. The
+        late ones let the others go first."""
+        coming = Coming(text, self.away())
         with self.lock:
-            self.waiting.append(text)
+            late = [at for at, one in enumerate(self.waiting) if one.late and not coming.late]
+            self.waiting.insert(late[0] if late else len(self.waiting), coming)
         self.read_waiting()
 
+    def heard(self):
+        """The person pressed play: when a late answer waited for it, they are listening, to the ones after it too."""
+        with self.lock:
+            if self.reading is None or not self.reading.late:
+                return
+            for one in [self.reading] + self.waiting:
+                one.late = False
+
     def read_waiting(self):
-        """Reads the answer that waits first, when nothing is made nor listened to."""
+        """Reads the answer that waits first, when nothing is made nor listened to. A sound paused by the person is
+        still being listened to; a late answer nobody played yet leaves its place to one that is not late."""
         with self.lock:
             if not self.waiting or any(sounds() for sounds in self.others):
                 return
-            if not (self.state == 'idle' or self.state == 'paused' and self.ended):
+            unheard = self.reading is not None and self.reading.late and not self.waiting[0].late
+            if not (self.state == 'idle' or self.state == 'paused' and (self.ended or unheard)):
                 return
-            text = self.waiting.pop(0)
+            coming = self.waiting.pop(0)
             # Its turn is taken before the lock is let go: an answer that ends now waits for this one, and a press
             # that comes now ends it.
             serial, over = self._take(state='thinking', source='answer')
+            self.reading = coming
         self._end(over)
-        self._begin(text, 'answer', 'answer', serial)
+        self._begin(coming.text, 'answer', 'answer', serial)
 
     def forget_waiting(self):
         with self.lock:
@@ -1168,6 +1241,7 @@ class Narrator:
         """The number of a new narration, whose `state` and `source` are the voice's from now on, and the processes
         it ends. The lock is held by the caller."""
         self.serial += 1
+        self.reading = None
         process, self.process = self.process, None
         held, self.held = self.held, process if hold else None
         if state:
@@ -1205,12 +1279,12 @@ class Narrator:
         remove_file(control)
         self.read_waiting()
 
-    def new_control(self):
+    def new_control(self, word='play'):
         self.forget_control()
         os.makedirs(CONTROL_DIR, exist_ok=True)
         path = os.path.join(CONTROL_DIR, 'popup-%s.txt' % uuid.uuid4())
         with open(path, 'w', encoding='utf-8') as file:
-            file.write('play')
+            file.write(word)
         self.control = path
         return path
 
@@ -1234,6 +1308,7 @@ class Narrator:
     def resume(self):
         serial = self.serial
         if self.state == 'paused':
+            self.heard()
             self.word('play')
             self.set('playing', serial=serial)
 
@@ -1321,9 +1396,19 @@ class Narrator:
 
     def _view(self, path, serial, voice=None, title=''):
         """The player popup playing `path`, followed until it is closed: its play, pause and end. With a `title`
-        it is shown in place of the file's name, and its arrows say `step 1` or `step -1`."""
-        env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path, SPEEDY_CONTROL=self.new_control(),
+        it is shown in place of the file's name, and its arrows say `step 1` or `step -1`. An answer read opens out
+        of sight while the person is elsewhere, and a late one waits there, paused."""
+        away = self.away()
+        with self.lock:
+            coming = self.reading if serial == self.serial else None
+            if coming is not None and away:
+                coming.late = True
+            late = coming is not None and coming.late
+        env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path,
+                   SPEEDY_CONTROL=self.new_control('pause' if late else 'play'),
                    SPEEDY_PYTHON=python(), SPEEDY_VOICE=voice or voice_now()[1], SPEEDY_SPEED=str(SPEED))
+        if coming is not None:
+            env['SPEEDY_CAME'] = '1'
         if title:
             env.update(SPEEDY_TITLE=base64.b64encode(title.encode('utf-8')).decode('ascii'), SPEEDY_STEPS='1')
         process = self._spawn(script('view_file.ps1'), env, serial)
@@ -1344,11 +1429,14 @@ class Narrator:
                 # A popup that is no longer this narration's (it took an arrow and waits, or another came): what
                 # it says changes neither the control file nor the state, which are the narration's now.
                 continue
-            elif said in ('shown', 'media playing'):
-                if said != 'shown':
-                    self.word('play')
-                else:
-                    self.drop_held(serial)
+            elif said == 'shown':
+                self.drop_held(serial)
+                self.set('paused' if late else 'playing', serial=serial)
+            elif said in ('media playing', 'media back'):
+                # `media back`: paused as the person went elsewhere, it goes on by itself: no press.
+                if said == 'media playing':
+                    self.heard()
+                self.word('play')
                 self.set('playing', serial=serial)
             elif said in ('media paused', 'media ended'):
                 self.word('pause')

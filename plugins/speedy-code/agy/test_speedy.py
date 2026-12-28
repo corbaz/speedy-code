@@ -440,6 +440,38 @@ class Answers(unittest.TestCase):
             self.assertEqual(answers.poll(), ['primera'])
 
 
+class Here(unittest.TestCase):
+    """The file that tells the popups whether the person is in this terminal."""
+
+    def test_it_says_here_away_and_here_again_and_a_popup_of_its_own_in_front_is_here(self):
+        with tempfile.TemporaryDirectory() as folder:
+            here = speedy.Here(os.path.join(folder, 'control'))
+
+            def said(end=''):
+                with open(here.file + end, encoding='utf-8') as file:
+                    return file.read()
+            self.assertRegex(os.path.basename(here.file), r'^here-[0-9a-f-]{36}\.txt$')
+            self.assertEqual((said(), said('.front'), here.away()), ('here', '', False))
+            here.tell(False)
+            self.assertEqual((said(), here.away()), ('away', True))
+            with open(here.file + '.front', 'w', encoding='utf-8') as file:
+                file.write('4321')
+            self.assertFalse(here.away())
+            here.tell(True)
+            self.assertEqual((said(), said('.front'), here.away()), ('here', '', False))
+            here.end()
+            self.assertEqual(os.listdir(os.path.join(folder, 'control')), [])
+
+    def test_a_folder_that_cannot_be_written_leaves_the_person_here(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'a-file')
+            open(path, 'w').close()
+            here = speedy.Here(path)
+            self.assertFalse(here.away())
+            here.tell(False)
+            here.end()
+
+
 class Narrator(unittest.TestCase):
     """The voice's states, with a script in place of speak.ps1 (it makes the narration) and view_file.ps1 (the
     player popup it plays in) that says what they say."""
@@ -453,6 +485,10 @@ if name == 'speak.ps1':
     print('made', flush=True)
     sys.exit(0)
 control = os.environ['SPEEDY_CONTROL']
+with open(control) as file:
+    asked = file.read()
+with open(control + '.came', 'w') as file:
+    file.write(asked + '|' + os.environ.get('SPEEDY_CAME', ''))
 with open(control + '.env', 'w', encoding='utf-8') as file:
     file.write(os.environ['SPEEDY_FILE'] + '|' + os.environ['SPEEDY_APP'] + '|' + os.environ['SPEEDY_VOICE'])
 with open(control + '.title', 'w', encoding='utf-8') as file:
@@ -461,7 +497,19 @@ if os.environ.get('FAKE_NO_SHOWN'):
     sys.exit(0)
 time.sleep(float(os.environ.get('FAKE_SHOW_DELAY', '0')))
 print('shown', flush=True)
+if asked == 'pause':
+    print('media paused', flush=True)
+    while asked == 'pause':
+        time.sleep(0.05)
+        try:
+            with open(control) as file:
+                asked = file.read() or asked
+        except OSError:
+            sys.exit(0)
 print('media playing', flush=True)
+if os.environ.get('FAKE_AWAY'):
+    print('media paused', flush=True)
+    print('media back', flush=True)
 marker = os.path.join(os.path.dirname(control), 'stepped')
 if os.environ.get('FAKE_STEP') and not os.path.exists(marker):
     open(marker, 'w').close()
@@ -490,13 +538,14 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         speedy.AUDIO_DIR = os.path.join(self.folder.name, 'audio')
         speedy.CONTROL_DIR = os.path.join(self.folder.name, 'control')
         self.seen = []
+        self.away = False
         self.narrator = speedy.Narrator(lambda: self.seen.append(self.narrator.state), lambda note: None,
-                                        lambda: {'SPEEDY_APP': 'Antigravity'})
+                                        lambda: {'SPEEDY_APP': 'Antigravity'}, lambda: self.away)
 
     def tearDown(self):
         self.narrator.silence()
         for key in ('FAKE_PAUSE', 'FAKE_STAY', 'FAKE_STEP', 'FAKE_MAKE_DELAY', 'FAKE_MAKE_FAIL', 'FAKE_NO_SHOWN',
-                    'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY'):
+                    'FAKE_SHOW_DELAY', 'FAKE_LATE', 'FAKE_LATE_DELAY', 'FAKE_AWAY'):
             os.environ.pop(key, None)
         speedy.script, speedy.narration_of, speedy.voice_now, speedy.AUDIO_DIR, speedy.CONTROL_DIR = self.saved
         self.folder.cleanup()
@@ -529,6 +578,66 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         """The texts asked to be read go to `asked`, in order."""
         self.asked = []
         speedy.narration_of = lambda text, lang, mode='answer': self.asked.append(text) or 'dicho: ' + text
+
+    def still_waiting(self):
+        return [one.text for one in self.narrator.waiting]
+
+    def came(self):
+        """What the popup up now found in its control file as it opened, and whether it was told it comes by itself."""
+        with open(self.narrator.control + '.came', encoding='utf-8') as file:
+            return file.read()
+
+    def test_answers_that_end_while_the_person_is_elsewhere_wait_for_them_paused_until_one_is_played(self):
+        self.listen_to()
+        self.length, os.environ['FAKE_STAY'] = '0.4', '30'
+        self.away = True
+        for text in ('uno', 'dos', 'tres'):
+            self.narrator.answer(text)
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        self.assertEqual((self.asked, self.came()), (['uno'], 'pause|1'))
+        # Back in the terminal nothing sounds by itself; its popup closed without a press, the next one is there, paused.
+        self.away = False
+        time.sleep(0.3)
+        self.assertEqual((self.narrator.state, self.asked), ('paused', ['uno']))
+        speedy.kill(self.narrator.process)
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'dos']))
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        self.assertEqual(self.came(), 'pause|1')
+        # Played, the person is listening: the one after it sounds by itself.
+        self.narrator.resume()
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'dos', 'tres']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(self.came(), 'play|1')
+
+    def test_an_answer_that_ends_with_the_person_here_goes_before_the_late_ones_and_waits_if_they_go_while_it_is_made(self):
+        self.listen_to()
+        self.length = '30'
+        self.away = True
+        self.narrator.answer('uno')
+        self.narrator.answer('dos')
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        self.away = False
+        self.narrator.answer('tres')
+        self.assertTrue(self.until(lambda: self.asked == ['uno', 'tres']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual((self.came(), self.still_waiting()), ('play|1', ['dos']))
+        self.narrator.silence()
+        os.environ['FAKE_MAKE_DELAY'] = '0.4'
+        self.narrator.answer('cuatro')
+        self.away = True
+        self.assertEqual(self.wait_for('paused'), 'paused')
+        self.assertEqual(self.came(), 'pause|1')
+        # What the person presses is no answer: it sounds whatever the focus says.
+        self.narrator.narrate('pulsado', 'whole', 'clipboard')
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(self.came(), 'play|')
+
+    def test_a_popup_paused_as_the_person_left_goes_on_as_they_are_back(self):
+        self.length, os.environ['FAKE_AWAY'] = '30', '1'
+        self.narrator.narrate('hola')
+        self.assertTrue(self.until(lambda: self.seen[-3:] == ['playing', 'paused', 'playing']))
+        with open(self.narrator.control, encoding='utf-8') as file:
+            self.assertEqual(file.read(), 'play')
 
     def test_an_answer_that_ends_while_another_is_read_waits_for_it_and_the_ones_before(self):
         self.listen_to()
@@ -601,10 +710,10 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         # Another sample ends what is read; a reading asked for ends the sample, and is the one read.
         self.asked.clear()
         sampler.press(voice)
-        self.assertEqual((self.narrator.state, self.narrator.waiting), ('idle', ['dos']))
+        self.assertEqual((self.narrator.state, self.still_waiting()), ('idle', ['dos']))
         self.assertTrue(self.until(lambda: sampler.process is not None))
         self.narrator.narrate('pulsado', 'whole', 'clipboard')
-        self.assertEqual((sampler.voice, self.narrator.waiting), ('', ['dos']))
+        self.assertEqual((sampler.voice, self.still_waiting()), ('', ['dos']))
         self.assertTrue(self.until(lambda: self.asked == ['pulsado']))
 
     def test_answers_that_end_just_as_the_person_stops_what_is_over_are_read_in_order(self):
@@ -620,7 +729,7 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
             self.narrator.answer('dos')
         self.narrator.changed = arrive
         self.narrator.stop()
-        self.assertEqual((self.narrator.state, self.narrator.waiting), ('thinking', ['dos']))
+        self.assertEqual((self.narrator.state, self.still_waiting()), ('thinking', ['dos']))
         self.assertEqual(self.wait_for('playing'), 'playing')
         self.assertEqual(self.asked, ['uno'])
 
