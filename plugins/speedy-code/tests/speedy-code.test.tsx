@@ -223,6 +223,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('fs.read', (_, e) => {
     if (COPIES.history && e.path.replace(/\\/g, '/').endsWith('speedy-code/clipboard/history.json')) return { value: COPIES.history }
     if (e.path.replace(/\\/g, '/').endsWith('/.claude.json')) return { value: FOCUS.json }
+    if (e.path.endsWith('.front') && TERMINAL.front) return { value: TERMINAL.front }
     throw new Error('missing')
   })
   // What is installed beside the code: all of it, unless the test says nothing is.
@@ -236,6 +237,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
     if (STOP_WRITE.plays && e.text === 'play') throw new Error('EPERM')
     if (e.path.endsWith('levels.json')) files.push(e.text)
+    else if (/[\\/]here-/.test(e.path)) { TERMINAL.said.push(`${e.path.endsWith('.front') ? 'front ' : ''}${e.text}`); return { value: undefined } }
     else written.push({ path: asWritten(e.path), text: e.text })
     WRITTEN.push([asWritten(e.path), e.text])
     // A wake file: the popup of images standing by on it comes up.
@@ -789,6 +791,7 @@ async function readingSession ($: Engine, on: On, store: Record<string, unknown>
 const FIRST = 'Primera respuesta, que se lee en voz alta por la voz de Elena.'
 const SECOND = 'Segunda respuesta, que se lee cuando la de antes termina.'
 const THIRD = 'Tercera respuesta, que se lee la última de las tres.'
+const FOURTH = 'Cuarta respuesta, que se lee después de las tres.'
 
 test('an answer that ends while another is read waits for it: read in order, as each one before ends or its popup is closed', { timeoutMs: 30000 }, async ($, on) => {
   const { w, ui, ended, made } = await readingSession($, on)
@@ -819,6 +822,144 @@ test('an answer that ends while another is read waits for it: read in order, as 
     VIEWER.stays = false
     VIEWER.next.length = 0
   }
+  await ui.unmount()
+})
+
+/** The terminal of a session gets or loses the focus: the engine's own value, looked at again now and then. */
+const TERMINAL: { focus: 'focused' | 'blurred' | 'unknown'; front: string; said: string[] } = { focus: 'unknown', front: '', said: [] }
+const heldFocus = (on: On) => {
+  Object.assign(TERMINAL, { focus: 'focused', front: '', said: [] })
+  on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: TERMINAL.focus, version: 1 } }))
+}
+const focusTold = async (w: { clock: { advance: (ms: number) => Promise<void> } }, focus: 'focused' | 'blurred') => {
+  TERMINAL.focus = focus
+  await w.clock.advance(1100)
+}
+
+test('the popups are told whether the person is in this terminal: a file of the session’s says here or away, and goes as it ends', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const removed: string[] = []
+  on('fs.remove', (_, e) => { removed.push(asWritten(e.path)); return { value: undefined } })
+  const { w, ui, ended } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    const popup = w.spoken.at(-1) ?? {}
+    const file = asWritten(popup.SPEEDY_HERE ?? '')
+    expect(file).toMatch(/\/\.claude\/speedy-code\/here-[0-9a-f-]{36}\.txt$/)
+    // What the session says in its file, and beside it.
+    expect(TERMINAL.said).toEqual(['here', 'front '])
+    await focusTold(w, 'blurred')
+    await w.clock.advance(50)
+    // Back, no popup is the one in front any more: the terminal is.
+    await focusTold(w, 'focused')
+    await w.clock.advance(50)
+    expect(TERMINAL.said).toEqual(['here', 'front ', 'away', 'here', 'front '])
+    // An answer read comes by itself: it opens out of sight while the person is in any other program.
+    expect([popup.SPEEDY_CAME, w.written.find(one => one.path === asWritten(popup.SPEEDY_CONTROL ?? ''))?.text]).toEqual(['1', 'play'])
+    VIEWER.stays = false
+    await w.clock.advance(300)
+    // The popup's own control file goes with it.
+    expect(removed).toContain(asWritten(popup.SPEEDY_CONTROL ?? ''))
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
+    expect(removed.filter(path => path.startsWith(file))).toEqual([file, `${file}.front`])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+  }
+  await ui.unmount()
+})
+
+test('an answer that ends while the person is elsewhere opens paused, and so do the ones that wait for it; once they press play, those are read on', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  const controls = () => w.spoken.flatMap(env => env.SPEEDY_CONTROL ? [w.written.find(one => one.path === asWritten(env.SPEEDY_CONTROL ?? ''))?.text] : [])
+  try {
+    await focusTold(w, 'blurred')
+    await ended(FIRST)
+    await ended(SECOND)
+    // They come back: what ended without them is there, paused, and the footer offers to play it.
+    await focusTold(w, 'focused')
+    await w.clock.advance(300)
+    expect([made(), controls()]).toEqual([['Primera'], ['pause']])
+    expect((await ui.find({ type: 'Text', in: 'speedy:play' }))?.text).toContain('⏵')
+    // What sounds again by itself, as they are back, is no press: the next one still waits for one.
+    VIEWER.next.push('media back')
+    await w.clock.advance(300)
+    expect((await ui.find({ type: 'Text', in: 'speedy:play' }))?.text).toContain('⏸')
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), controls()]).toEqual([['Primera', 'Segunda'], ['pause', 'pause']])
+    // Away again, the third ends; back, they press play on the second: the third is read after it.
+    await focusTold(w, 'blurred')
+    await ended(THIRD)
+    await focusTold(w, 'focused')
+    VIEWER.next.push('media playing')
+    await w.clock.advance(300)
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), controls()]).toEqual([['Primera', 'Segunda', 'Tercera'], ['pause', 'pause', 'play']])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('an answer that ends with the person here takes the place of one that waits unplayed, before the late ones; its audio ready with them gone, it waits too', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  const controls = () => w.spoken.flatMap(env => env.SPEEDY_CONTROL ? [w.written.find(one => one.path === asWritten(env.SPEEDY_CONTROL ?? ''))?.text] : [])
+  try {
+    await focusTold(w, 'blurred')
+    await ended(FIRST)
+    await ended(SECOND)
+    await focusTold(w, 'focused')
+    await ended(THIRD)
+    await w.clock.advance(300)
+    expect([made(), controls()]).toEqual([['Primera', 'Tercera'], ['pause', 'play']])
+    // It sounds by itself, no press: the late one after it is there paused all the same.
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), controls()]).toEqual([['Primera', 'Tercera', 'Segunda'], ['pause', 'play', 'pause']])
+    // One that ended with them here, its audio made while they went elsewhere.
+    SPEAKER.isSlow = true
+    await ended(FOURTH)
+    await focusTold(w, 'blurred')
+    SPEAKER.isSlow = false
+    await w.clock.advance(600)
+    expect([made(), controls()]).toEqual([['Primera', 'Tercera', 'Segunda', 'Cuarta'], ['pause', 'play', 'pause', 'pause']])
+  } finally {
+    SPEAKER.makes = false
+    SPEAKER.isSlow = false
+    VIEWER.stays = false
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('an answer that ends while the person is in a popup of this session is read as always: they are here', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended } = await readingSession($, on)
+  TERMINAL.front = '4321'
+  SPEAKER.makes = true
+  try {
+    await focusTold(w, 'blurred')
+    await ended(FIRST)
+    const control = asWritten(w.spoken.at(-1)?.SPEEDY_CONTROL ?? '')
+    expect(w.written.find(one => one.path === control)?.text).toBe('play')
+  } finally {
+    SPEAKER.makes = false
+  }
+  await w.clock.advance(300)
   await ui.unmount()
 })
 

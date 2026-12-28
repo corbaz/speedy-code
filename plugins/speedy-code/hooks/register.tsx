@@ -26,6 +26,8 @@ const SHORT_ANSWER = 3000
 /** Where the pause button leaves its word for speak.ps1: a file per narration, so sessions narrating
  * at once never pause each other. speak.ps1 removes it as it ends. */
 const CONTROL_DIR = '.claude/speedy-code'
+/** How often the terminal's focus is looked at, besides each time the engine tells of it. */
+const HERE_FOLLOW_MS = 1000
 /** The narrations kept for the 📎 menu: a folder under the local app data, and how many of the newest.
  * history.py keeps the same count when it saves. Inside, a folder for each project (projectKey). */
 const HISTORY_DIR = 'speedy-code/audio'
@@ -1163,8 +1165,12 @@ let historyPlay: AbortController | undefined
 /** The 📎 row pressed last: one ended or followed by another while the clipboard is read makes nothing. */
 let readRun = 0
 
+/** An answer to read; `isLate` when it ended, or its audio was ready, while the person was elsewhere (isPersonAway): it is shown paused. */
+interface ComingAnswer { text: string; isLate: boolean }
+/** The answer read now; none while what sounds is something the person pressed. */
+let readingAnswer: ComingAnswer | undefined
 /** The answers that ended while another audio was made or sounded, oldest first: each is read once the one before is over. */
-let waitingAnswers: string[] = []
+let waitingAnswers: ComingAnswer[] = []
 /** Whether the narration in the popup came to its end: the popup stays up, paused there, and nothing is listened to. */
 let hasEnded = false
 /** The sounds that ended the one before and have not taken its place yet: in between, the voice is not free. */
@@ -1172,10 +1178,55 @@ let startingSounds = 0
 /** Whether an audio ended, or an answer came, since the answers waiting were last looked at. */
 let isWaitingAsked = false
 
-/** An answer that ended: read now, or once what sounds, and the answers that came before it, are over. */
+/** An answer that ended: read now, or once what sounds, and the answers that came before it, are over. The late ones let the others go first. */
 async function readAnswer ($: EngineInterface, answer: string) {
-  waitingAnswers.push(answer)
+  const coming = { text: answer, isLate: hereSaid === 'away' && await isPersonAway($) }
+  const late = coming.isLate ? -1 : waitingAnswers.findIndex(one => one.isLate)
+  waitingAnswers.splice(late < 0 ? waitingAnswers.length : late, 0, coming)
   await readWaiting($)
+}
+
+/** The person pressed play: when a late answer waited for it, they are listening, to the ones after it too. */
+function hearAnswers () {
+  if (!readingAnswer?.isLate) return
+  for (const one of [readingAnswer, ...waitingAnswers]) one.isLate = false
+}
+
+/** Marks an answer about to sound as late too when the person is elsewhere, its audio ready. It says whether it is. */
+async function markLate ($: EngineInterface, coming?: ComingAnswer) {
+  readingAnswer = coming
+  if (coming && await isPersonAway($)) coming.isLate = true
+  return coming?.isLate === true
+}
+
+/**
+ * The file that tells this session's popups whether the person is in its terminal, `here` or `away`
+ * (SPEEDY_HERE; owner.ps1 tells the whole of it), '' while there is none; and what it says. Beside it, `.front`
+ * has the process of the popup in front, written by that popup: the terminal loses the focus to it too.
+ */
+let hereFile = ''
+let hereNative = ''
+let hereSaid: '' | 'here' | 'away' = ''
+let hereWritten: Promise<void> = Promise.resolve()
+
+/** The terminal's focus as the engine tells it; one that does not tell it leaves the person here. */
+async function followHere ($: EngineInterface, focus?: 'focused' | 'blurred' | 'unknown') {
+  if (!hereFile) return
+  const now = focus ?? (await $.state.get({ plugin: 'engine', key: 'focus' }).catch(() => undefined))?.value
+  const said = now === 'blurred' ? 'away' : 'here'
+  if (said === hereSaid) return
+  hereSaid = said
+  // One after another, so the last one said is the one that stays.
+  hereWritten = hereWritten.then(async () => {
+    await $.fs.write(hereFile, said)
+    if (said === 'here') await $.fs.write(`${hereFile}.front`, '')
+  }).catch(() => undefined)
+  await hereWritten
+}
+
+/** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front. */
+async function isPersonAway ($: EngineInterface) {
+  return hereSaid === 'away' && !(await $.fs.read(`${hereFile}.front`).catch(() => '')).trim()
 }
 
 /** Reads the answer that waits first, when nothing is made nor listened to. Called as each audio ends, by itself or by the person. */
@@ -1186,9 +1237,11 @@ async function readWaiting ($: EngineInterface) {
     startingSounds += 1
     try {
       const now = await read($, speech)
-      const isFree = startingSounds === 1 && openedSound === undefined && current === undefined && (now === 'idle' || (now === 'paused' && hasEnded))
+      // One paused by the person is still being listened to; a late one nobody played leaves its place to one that is not.
+      const takesPlace = now === 'paused' && readingAnswer?.isLate === true && waitingAnswers[0]?.isLate === false
+      const isFree = startingSounds === 1 && openedSound === undefined && (takesPlace || (current === undefined && (now === 'idle' || (now === 'paused' && hasEnded))))
       const answer = isFree ? waitingAnswers.shift() : undefined
-      if (answer !== undefined) void narrate($, answer, '', true)
+      if (answer !== undefined) void narrate($, answer.text, '', true, 'answer', undefined, answer)
     } finally {
       startingSounds -= 1
     }
@@ -1222,6 +1275,7 @@ async function silence ($: EngineInterface) {
 async function stop ($: EngineInterface, isMarkKept = false) {
   isPausedByOff = false
   hasEnded = false
+  readingAnswer = undefined
   current?.abort()
   current = undefined
   historyPlay?.abort()
@@ -1330,7 +1384,7 @@ const COMMIT_SOURCE = 'commit:'
  * `inPopup`, for an answer: where there is the viewer's popup the narration is made first, whole, and then
  * played in the popup, with its bar to seek and its speeds; elsewhere it is spoken as it is made.
  */
-async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer', reading?: CommitReading) {
+async function narrate ($: EngineInterface, answer: string, source = '', inPopup = false, mode: NarrationMode = 'answer', reading?: CommitReading, coming?: ComingAnswer) {
   // A 📎 row that reads shows its ⏸ from the press: it is not blinked off here.
   const isRead = READ_ROWS.includes(source) || source.startsWith(COMMIT_SOURCE)
   const controller = new AbortController()
@@ -1352,15 +1406,17 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
     // Said again where there is the popup: the file it was kept in plays there. A selection's row in the
     // history is the one marked playing, as it is while it sounds anywhere else.
     const shownFrom = (file: string) => (READ_ROWS.includes(source) ? file : source)
-    if (isSame && hasPopup && await playInViewer($, lastNarration.file, shownFrom(lastNarration.file), reading)) return
+    if (isSame && hasPopup && await playInViewer($, lastNarration.file, shownFrom(lastNarration.file), reading, coming)) return
     // Said again, nothing is written nor made: it shows as playing at once.
-    await update($, speech, () => (isSame ? 'playing' : 'thinking'))
+    await update($, speech, () => (isSame && !coming ? 'playing' : 'thinking'))
     const text = isSame ? lastNarration.text : await narrationOf($, answer, lang, controller.signal, mode)
     if (text) lastNarration = { answer, lang, mode, text, file: isSame ? lastNarration.file : '' }
     if (!text || controller.signal.aborted) return
     const control = await homeFile($, `${CONTROL_DIR}/control-${crypto.randomUUID()}.txt`)
     controlFile = control
-    await $.fs.write(control, 'play')
+    // With no popup, one that ended while the person was elsewhere waits for ⏵ all the same.
+    const isLate = !hasPopup && await markLate($, coming)
+    await $.fs.write(control, isLate ? 'pause' : 'play')
     // A new narration is kept in the history; saying the same one again is not, it is already there.
     const saveAs = isSame && lastNarration.file ? '' : `${await historyDir($)}/${historyName(text, new Date())}`
     // Where this narration is kept once it has played: the play button opens it from there.
@@ -1393,11 +1449,11 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
         isMade = true
         break
       }
-      if (/^voice /m.test(said) && (await read($, speech)) === 'thinking') await update($, speech, () => 'playing')
+      if (/^voice /m.test(said) && (await read($, speech)) === 'thinking') await update($, speech, () => (isLate ? 'paused' : 'playing'))
       if (/^error /m.test(said)) $.ui.log(`speedy: ${said.trim()}`, { to: 'debug' })
     }
     // Made: it plays in the popup at once. The popup takes this narration's place, as any other would.
-    if (isMade && !controller.signal.aborted) await playInViewer($, saveAs, shownFrom(saveAs), reading)
+    if (isMade && !controller.signal.aborted) await playInViewer($, saveAs, shownFrom(saveAs), reading, coming)
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
@@ -1490,6 +1546,7 @@ async function refreshClipsLater ($: EngineInterface) {
 async function control ($: EngineInterface, asked: 'pause' | 'play') {
   if (controlFile) await $.fs.write(controlFile, asked)
   hasEnded = false
+  if (asked === 'play') hearAnswers()
   await update($, speech, () => (asked === 'pause' ? 'paused' : 'playing'))
 }
 
@@ -1667,6 +1724,7 @@ async function playClip ($: EngineInterface, clip: HistoryClip, mark = clip.path
       await update($, speech, () => 'idle')
       void readWaiting($)
     }
+    void $.fs.remove(control).catch(() => undefined)
   }
 }
 
@@ -1680,9 +1738,10 @@ async function macHasPopup ($: EngineInterface) {
 /**
  * A narration kept, played in the viewer's popup, where its bar seeks back and forth: where there is the
  * popup (Windows; macOS with pywebview), and only while the file is there. It says whether it opened;
- * elsewhere the player plays it.
+ * elsewhere the player plays it. An answer read (`coming`) opens out of sight while the person is elsewhere, and one
+ * that ended then opens paused: it is there when they come, and sounds when they press play.
  */
-async function playInViewer ($: EngineInterface, path: string, source = '', reading?: CommitReading) {
+async function playInViewer ($: EngineInterface, path: string, source = '', reading?: CommitReading, coming?: ComingAnswer) {
   if (!path) return false
   // The waiting popup was closed: nothing opens, and nothing else is read in its place.
   if (reading?.isCancelled) return true
@@ -1694,14 +1753,15 @@ async function playInViewer ($: EngineInterface, path: string, source = '', read
   await takeVoice($, async () => {
     await stop($)
     controlFile = control
-    await $.fs.write(control, 'play')
+    const isLate = await markLate($, coming)
+    await $.fs.write(control, isLate ? 'pause' : 'play')
     if (reading?.isCancelled) return
-    await update($, speech, () => 'playing')
+    await update($, speech, () => (isLate ? 'paused' : 'playing'))
     await update($, clipNow, () => source)
   })
   if (reading?.isCancelled) return true
   if (reading) reading.isOpened = true
-  void runViewer($, 'view_file.ps1', path, control, undefined, '', undefined, undefined, reading?.replacing, undefined, undefined, reading && { title: reading.title, onStep: reading.onStep, onUp: reading.onUp, onEnd: reading.onEnd })
+  void runViewer($, 'view_file.ps1', path, control, undefined, '', undefined, undefined, reading?.replacing, undefined, undefined, reading && { title: reading.title, onStep: reading.onStep, onUp: reading.onUp, onEnd: reading.onEnd }, coming !== undefined)
   return true
 }
 
@@ -2717,8 +2777,9 @@ const capturePopups = new Set<AbortController>()
  * (SPEEDY_STEPS) and shows `title` in place of the file's name (SPEEDY_TITLE): an arrow says `step 1` or `step -1`,
  * told there with this popup, for the opener to show that one in a popup that takes this one's place; `onUp` is told
  * when this popup says it is up (before the one it replaces goes), `onEnd` when it ends with no one having ended it.
+ * `isComing`: it opens by itself, an answer read (SPEEDY_CAME), not because the person pressed something.
  */
-async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[], onInfo?: (file: string) => void, steps?: { title: string; onStep: (step: number, popup: AbortController) => void; onUp: () => void; onEnd: () => void }) {
+async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps1', path: string, control = '', onShown?: () => void, saveAs = '', onViewing?: (file: string, was?: string) => void, onNext?: (file: string, popup: AbortController) => void, replacing?: AbortController, among?: string[], onInfo?: (file: string) => void, steps?: { title: string; onStep: (step: number, popup: AbortController) => void; onUp: () => void; onEnd: () => void }, isComing = false) {
   // Windows PowerShell by its path: `powershell` on the PATH can be a shim to PowerShell 7, whose popup
   // never shows, and only Windows PowerShell reads a PDF through Windows' own reader.
   // One popup of a kind at a time: another of its kind closes it. A capture's preview is apart: it stands
@@ -2748,7 +2809,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
         : MAC.popup,
       // view.ps1 and Quick Look read SPEEDY_IMAGE, view_file.ps1 SPEEDY_FILE.
       // view_file.ps1 reads a PDF's text with this mod's Python, SPEEDY_PYTHON.
-      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}), ...(onViewing && among ? { SPEEDY_AMONG: toBase64Utf8(among.join('\n')) } : {}), ...(onInfo ? { SPEEDY_HAS_INFO: '1' } : {}), ...(steps ? { SPEEDY_TITLE: toBase64Utf8(steps.title), SPEEDY_STEPS: '1' } : {}) }
+      env: { ...signEnv(), SPEEDY_IMAGE: await nativePath($, path), SPEEDY_FILE: await nativePath($, path), SPEEDY_PYTHON: await nativePath($, await python($)), SPEEDY_VOICE: voice, SPEEDY_SPEED: String(SPEED), ...(control ? { SPEEDY_CONTROL: await nativePath($, control) } : {}), ...(isComing ? { SPEEDY_CAME: '1' } : {}), ...(saveAs ? { SPEEDY_SAVE: saveAs, SPEEDY_SHIFT: String(shift) } : {}), ...(macPopup ? { SPEEDY_POPUP: macPopup } : {}), ...(onViewing ? { SPEEDY_SIBLINGS: '1' } : {}), ...(onViewing && among ? { SPEEDY_AMONG: toBase64Utf8(among.join('\n')) } : {}), ...(onInfo ? { SPEEDY_HAS_INFO: '1' } : {}), ...(steps ? { SPEEDY_TITLE: toBase64Utf8(steps.title), SPEEDY_STEPS: '1' } : {}) }
     })
     // It says "." ten times a second: leaving the loop ends it, and its window with it. Copiar in the
     // file viewer says `copied <base64>` too: the text goes into the prompt, on a line of its own.
@@ -2775,14 +2836,16 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           if (isOver) void readWaiting($)
           continue
         }
-        // `media playing`, `media paused`, `media ended`: the popup's own button, or its sound's end. The
-        // control file is set to match, so the next pause or play asked from here is a change the popup sees.
+        // `media playing`, `media paused`, `media ended`: the popup's own button, or its sound's end; `media
+        // back`: it sounds again as the person is back in this terminal. The control file is set to match, so the
+        // next pause or play asked from here is a change the popup sees.
         if (control && popupPlay === controller && line.startsWith('media ')) {
           const said = line.slice('media '.length).trim()
-          if (said === 'playing' || said === 'paused') {
-            await $.fs.write(control, said === 'playing' ? 'play' : 'pause').catch(() => undefined)
+          if (said === 'playing' || said === 'back' || said === 'paused') {
+            await $.fs.write(control, said === 'paused' ? 'pause' : 'play').catch(() => undefined)
             hasEnded = false
-            await update($, speech, () => said)
+            await update($, speech, () => (said === 'paused' ? 'paused' : 'playing'))
+            if (said === 'playing') hearAnswers()
           } else if (said === 'ended') {
             await $.fs.write(control, 'pause').catch(() => undefined)
             hasEnded = true
@@ -2860,6 +2923,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
       await update($, speech, () => 'idle')
     }
     if (openedSound === controller) openedSound = undefined
+    if (control) void $.fs.remove(control).catch(() => undefined)
     // The answers that waited for its sound go on, unless another one took its place.
     if (kind === 'sound') void readWaiting($)
   }
@@ -3845,9 +3909,9 @@ async function followPlace ($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
-/** What a popup signs itself with on its bottom line: the program, and the session's folder and branch as the footer has them. */
+/** What every popup is given: what it signs itself with on its bottom line (the program, and the session's folder and branch as the footer has them), and the file that says whether the person is here. */
 function signEnv (): Record<string, string> {
-  return { SPEEDY_APP: APP_NAME, SPEEDY_PLACE: place.folder, SPEEDY_BRANCH: place.branch }
+  return { SPEEDY_APP: APP_NAME, SPEEDY_PLACE: place.folder, SPEEDY_BRANCH: place.branch, ...(hereNative ? { SPEEDY_HERE: hereNative } : {}) }
 }
 
 /** When the folder was last opened, and how long a click after it opens nothing. */
@@ -7415,6 +7479,14 @@ export const register: Register = on => {
     isInteractive = e.isInteractive
     // The first session of the process starts where the terminal is.
     if (!launchFolder) launchFolder = e.cwd
+    // Before any popup: whether the person is in this terminal, told as the engine tells it, and looked at again
+    // now and then.
+    if (isInteractive && !hereFile) {
+      hereFile = await homeFile($, `${CONTROL_DIR}/here-${crypto.randomUUID()}.txt`)
+      hereNative = await nativePath($, hereFile)
+      await followHere($)
+      $.clock.every(HERE_FOLLOW_MS, () => followHere($).catch(() => undefined))
+    }
     // A reload starts the session again: the version is asked of git again, so a pull shows at once.
     versionKnown = undefined
     versionFails = 0
@@ -7509,9 +7581,20 @@ export const register: Register = on => {
     })
   }
 
+  on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => {
+    await followHere($, e.value).catch(() => undefined)
+    return next(e)
+  })
+
   on('session.end', async ($, e, next) => {
     await silence($)
     await stopListening($)
+    if (e.reason !== 'clear' && e.reason !== 'resume' && hereFile) {
+      const files = [hereFile, `${hereFile}.front`]
+      hereFile = hereNative = hereSaid = ''
+      await hereWritten
+      for (const file of files) await $.fs.remove(file).catch(() => undefined)
+    }
     // Leaving (not a /clear, nor a resume that goes on in this process): the command that comes
     // back to this session goes to the clipboard, to paste in the terminal Claude Code leaves.
     if (e.reason !== 'clear' && e.reason !== 'resume' && e.resume?.id) {
