@@ -220,10 +220,12 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('env.get', (_, e) => ({ value: system === 'mac' && e.name in MAC_ENV ? MAC_ENV[e.name] : 'C:/Users/test' }))
   // Every command run or started, its argv whole.
   const ran: string[][] = []
-  on('fs.read', (_, e) => {
+  on('fs.read', async (_, e) => {
+    // Read slowly, what the test has the session do goes on meanwhile.
+    if (e.path.endsWith('.front') && TERMINAL.isSlow) await clock.sleep(100)
     if (COPIES.history && e.path.replace(/\\/g, '/').endsWith('speedy-code/clipboard/history.json')) return { value: COPIES.history }
     if (e.path.replace(/\\/g, '/').endsWith('/.claude.json')) return { value: FOCUS.json }
-    if (e.path.endsWith('.front') && !TERMINAL.fails) return { value: TERMINAL.front }
+    if (e.path.endsWith('.front') && !TERMINAL.fails && TERMINAL.front !== undefined) return { value: TERMINAL.front }
     throw new Error('missing')
   })
   // What is installed beside the code: all of it, unless the test says nothing is.
@@ -233,6 +235,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   // A commits mock left on by a test that failed does not answer the tests after it.
   COMMITS.mode = ''
   on('fs.write', async (_, e) => {
+    if (e.path.endsWith('.front')) TERMINAL.fronts.push(`write ${asWritten(e.path)}`)
     if (PLAY_WRITE.gate && e.text === 'play') { PLAY_WRITE.waits += 1; await PLAY_WRITE.gate }
     if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
     if (STOP_WRITE.plays && e.text === 'play') throw new Error('EPERM')
@@ -831,9 +834,9 @@ test('an answer that ends while another is read waits for it: read in order, as 
 })
 
 /** The terminal of a session gets or loses the focus: the engine's own value, looked at again now and then. */
-const TERMINAL: { focus: 'focused' | 'blurred' | 'unknown'; front: string; said: string[]; fails: boolean } = { focus: 'unknown', front: '', said: [], fails: false }
+const TERMINAL: { focus: 'focused' | 'blurred' | 'unknown'; front: string | undefined; said: string[]; fails: boolean; isSlow: boolean; fronts: string[] } = { focus: 'unknown', front: undefined, said: [], fails: false, isSlow: false, fronts: [] }
 const heldFocus = (on: On) => {
-  Object.assign(TERMINAL, { focus: 'focused', front: '', said: [], fails: false })
+  Object.assign(TERMINAL, { focus: 'focused', front: undefined, said: [], fails: false, isSlow: false, fronts: [] })
   on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: TERMINAL.focus, version: 1 } }))
 }
 const focusTold = async (w: { clock: { advance: (ms: number) => Promise<void> } }, focus: 'focused' | 'blurred') => {
@@ -989,6 +992,51 @@ test('a popup that ends in front takes its process from beside the session’s f
     VIEWER.stays = false
   }
   await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('a session that starts with the person elsewhere: its first answer waits for them, paused', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  TERMINAL.focus = 'blurred'
+  const { w, ui, ended } = await readingSession($, on)
+  SPEAKER.makes = true
+  try {
+    await ended(FIRST)
+    const control = asWritten(w.spoken.at(-1)?.SPEEDY_CONTROL ?? '')
+    expect([TERMINAL.said[0], w.written.find(one => one.path === control)?.text]).toEqual(['away', 'pause'])
+  } finally {
+    SPEAKER.makes = false
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('a popup in front that ends just before the session leaves no file behind', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  on('fs.remove', (_, e) => { if (e.path.endsWith('.front')) TERMINAL.fronts.push(`remove ${asWritten(e.path)}`); return { value: undefined } })
+  const { w, ui, ended } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await focusTold(w, 'blurred')
+    TERMINAL.front = '4321'
+    TERMINAL.fronts.length = 0
+    TERMINAL.isSlow = true
+    VIEWER.stays = false
+    // The popup is over, and the file beside the session's being read.
+    await w.clock.advance(150)
+    const over = $.session.end({ reason: 'prompt_input_exit', sessionId: 'a1b2-c3', resume: { id: 'a1b2-c3' } })
+    await w.clock.advance(300)
+    await over
+    await w.clock.advance(300)
+    expect(TERMINAL.fronts.at(-1)).toMatch(/^remove .+here-[0-9a-f-]{36}\.txt\.front$/)
+    expect(TERMINAL.fronts.filter(one => !/here-/.test(one))).toEqual([])
+  } finally {
+    TERMINAL.isSlow = false
+    SPEAKER.makes = false
+    VIEWER.stays = false
+  }
   await ui.unmount()
 })
 

@@ -1232,12 +1232,18 @@ async function followHere ($: EngineInterface, focus?: 'focused' | 'blurred' | '
 
 /** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front. Where nothing can be written, as if they never left. */
 async function isPersonAway ($: EngineInterface) {
-  return hereSaid === 'away' && (await $.fs.read(`${hereFile}.front`).catch(() => 'none')).trim() === ''
+  // The word on its way to the file first.
+  await hereWritten
+  return hereSaid === 'away' && hereKept === 'away' && (await $.fs.read(`${hereFile}.front`).catch(() => '')).trim() === ''
 }
 
 /** A popup ended: it was in front, maybe, and its process says so beside the session's file. One that still is says it again at its next look. */
 async function leaveFront ($: EngineInterface) {
-  if (hereSaid === 'away' && !(await isPersonAway($))) await $.fs.write(`${hereFile}.front`, '').catch(() => undefined)
+  const file = hereFile
+  // The session may end meanwhile, and take its files along.
+  if (hereSaid !== 'away' || await isPersonAway($) || hereFile !== file) return
+  hereWritten = hereWritten.then(() => $.fs.write(`${file}.front`, '')).catch(() => undefined)
+  await hereWritten
 }
 
 /** Reads the answer that waits first, when nothing is made nor listened to. Called as each audio ends, by itself or by the person. */
