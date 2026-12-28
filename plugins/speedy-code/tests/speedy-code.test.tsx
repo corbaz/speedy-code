@@ -223,7 +223,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('fs.read', (_, e) => {
     if (COPIES.history && e.path.replace(/\\/g, '/').endsWith('speedy-code/clipboard/history.json')) return { value: COPIES.history }
     if (e.path.replace(/\\/g, '/').endsWith('/.claude.json')) return { value: FOCUS.json }
-    if (e.path.endsWith('.front') && TERMINAL.front) return { value: TERMINAL.front }
+    if (e.path.endsWith('.front') && !TERMINAL.fails) return { value: TERMINAL.front }
     throw new Error('missing')
   })
   // What is installed beside the code: all of it, unless the test says nothing is.
@@ -237,7 +237,12 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     if (STOP_WRITE.fails && e.text === 'stop') throw new Error('EPERM')
     if (STOP_WRITE.plays && e.text === 'play') throw new Error('EPERM')
     if (e.path.endsWith('levels.json')) files.push(e.text)
-    else if (/[\\/]here-/.test(e.path)) { TERMINAL.said.push(`${e.path.endsWith('.front') ? 'front ' : ''}${e.text}`); return { value: undefined } }
+    else if (/[\\/]here-/.test(e.path)) {
+      if (TERMINAL.fails) throw new Error('EBUSY')
+      if (e.path.endsWith('.front')) TERMINAL.front = e.text
+      TERMINAL.said.push(`${e.path.endsWith('.front') ? 'front ' : ''}${e.text}`)
+      return { value: undefined }
+    }
     else written.push({ path: asWritten(e.path), text: e.text })
     WRITTEN.push([asWritten(e.path), e.text])
     // A wake file: the popup of images standing by on it comes up.
@@ -826,9 +831,9 @@ test('an answer that ends while another is read waits for it: read in order, as 
 })
 
 /** The terminal of a session gets or loses the focus: the engine's own value, looked at again now and then. */
-const TERMINAL: { focus: 'focused' | 'blurred' | 'unknown'; front: string; said: string[] } = { focus: 'unknown', front: '', said: [] }
+const TERMINAL: { focus: 'focused' | 'blurred' | 'unknown'; front: string; said: string[]; fails: boolean } = { focus: 'unknown', front: '', said: [], fails: false }
 const heldFocus = (on: On) => {
-  Object.assign(TERMINAL, { focus: 'focused', front: '', said: [] })
+  Object.assign(TERMINAL, { focus: 'focused', front: '', said: [], fails: false })
   on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: TERMINAL.focus, version: 1 } }))
 }
 const focusTold = async (w: { clock: { advance: (ms: number) => Promise<void> } }, focus: 'focused' | 'blurred') => {
@@ -962,6 +967,81 @@ test('an answer that ends while the person is in a popup of this session is read
   await w.clock.advance(300)
   await ui.unmount()
 })
+
+test('a popup that ends in front takes its process from beside the session’s file: the person is no longer there', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended } = await readingSession($, on)
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  const control = () => w.written.find(one => one.path === asWritten(w.spoken.at(-1)?.SPEEDY_CONTROL ?? ''))?.text
+  try {
+    await ended(FIRST)
+    await focusTold(w, 'blurred')
+    TERMINAL.front = '4321'
+    VIEWER.stays = false
+    await w.clock.advance(300)
+    expect([control(), TERMINAL.front]).toEqual(['play', ''])
+    VIEWER.stays = true
+    await ended(SECOND)
+    expect(control()).toBe('pause')
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+test('a focus the session’s file could not take is written at the next look; while none can be, the person is here', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended } = await readingSession($, on)
+  SPEAKER.makes = true
+  try {
+    TERMINAL.fails = true
+    await focusTold(w, 'blurred')
+    await ended(FIRST)
+    const control = asWritten(w.spoken.at(-1)?.SPEEDY_CONTROL ?? '')
+    expect([TERMINAL.said, w.written.find(one => one.path === control)?.text]).toEqual([['here', 'front '], 'play'])
+    TERMINAL.fails = false
+    await w.clock.advance(1100)
+    expect(TERMINAL.said).toEqual(['here', 'front ', 'away'])
+  } finally {
+    SPEAKER.makes = false
+    TERMINAL.fails = false
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
+for (const [where, system] of [['in its popup', undefined], ['with no popup', 'mac']] as const) {
+  test(`an answer that ends with the person here while a late one is still being made takes its place once it is there, ${where}`, { timeoutMs: 30000 }, async ($, on) => {
+    heldFocus(on)
+    const talks = { on: true }
+    const { w, ui } = system ? await footerSession($, on, { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }, '', undefined, undefined, system, talks) : await readingSession($, on)
+    const said = () => w.spoken.flatMap(env => env.NARRATOR_TEXT ? [env.NARRATOR_TEXT.split(' ')[0]] : [])
+    SPEAKER.makes = !system
+    SPEAKER.isSlow = true
+    VIEWER.stays = true
+    try {
+      await focusTold(w, 'blurred')
+      await answer($, FIRST)
+      await w.clock.advance(200)
+      await focusTold(w, 'focused')
+      await answer($, SECOND)
+      await w.clock.advance(200)
+      expect(said()).toEqual(['Primera'])
+      SPEAKER.isSlow = false
+      await w.clock.advance(600)
+      expect(said()).toEqual(['Primera', 'Segunda'])
+      expect((await ui.find({ type: 'Text', in: 'speedy:play' }))?.text).toContain('⏸')
+    } finally {
+      talks.on = false
+      SPEAKER.makes = SPEAKER.isSlow = VIEWER.stays = false
+    }
+    await w.clock.advance(300)
+    await ui.unmount()
+  })
+}
 
 test('with no popup an answer waits for the voice too, and one stopped while it is made leaves its place to the next', { timeoutMs: 30000 }, async ($, on) => {
   const talks = { on: true }

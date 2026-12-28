@@ -1208,6 +1208,8 @@ async function markLate ($: EngineInterface, coming?: ComingAnswer) {
 let hereFile = ''
 let hereNative = ''
 let hereSaid: '' | 'here' | 'away' = ''
+/** What the file says: one that could not be written is written at the next look. */
+let hereKept: typeof hereSaid = ''
 let hereWritten: Promise<void> = Promise.resolve()
 
 /** The terminal's focus as the engine tells it; one that does not tell it leaves the person here. */
@@ -1215,19 +1217,27 @@ async function followHere ($: EngineInterface, focus?: 'focused' | 'blurred' | '
   if (!hereFile) return
   const now = focus ?? (await $.state.get({ plugin: 'engine', key: 'focus' }).catch(() => undefined))?.value
   const said = now === 'blurred' ? 'away' : 'here'
-  if (said === hereSaid) return
+  if (said === hereSaid && said === hereKept) return
   hereSaid = said
+  const file = hereFile
   // One after another, so the last one said is the one that stays.
   hereWritten = hereWritten.then(async () => {
-    await $.fs.write(hereFile, said)
-    if (said === 'here') await $.fs.write(`${hereFile}.front`, '')
+    hereKept = ''
+    await $.fs.write(file, said)
+    if (said === 'here') await $.fs.write(`${file}.front`, '')
+    hereKept = said
   }).catch(() => undefined)
   await hereWritten
 }
 
-/** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front. */
+/** Whether the person is out of this session: its terminal has no focus, and no popup of its own is in front. Where nothing can be written, as if they never left. */
 async function isPersonAway ($: EngineInterface) {
-  return hereSaid === 'away' && !(await $.fs.read(`${hereFile}.front`).catch(() => '')).trim()
+  return hereSaid === 'away' && (await $.fs.read(`${hereFile}.front`).catch(() => 'none')).trim() === ''
+}
+
+/** A popup ended: it was in front, maybe, and its process says so beside the session's file. One that still is says it again at its next look. */
+async function leaveFront ($: EngineInterface) {
+  if (hereSaid === 'away' && !(await isPersonAway($))) await $.fs.write(`${hereFile}.front`, '').catch(() => undefined)
 }
 
 /** Reads the answer that waits first, when nothing is made nor listened to. Called as each audio ends, by itself or by the person. */
@@ -1450,7 +1460,11 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
         isMade = true
         break
       }
-      if (/^voice /m.test(said) && (await read($, speech)) === 'thinking') await update($, speech, () => (isLate ? 'paused' : 'playing'))
+      if (/^voice /m.test(said) && (await read($, speech)) === 'thinking') {
+        await update($, speech, () => (isLate ? 'paused' : 'playing'))
+        // One that ended with the person here, while this late one was made, takes its place.
+        if (isLate) void readWaiting($)
+      }
       if (/^error /m.test(said)) $.ui.log(`speedy: ${said.trim()}`, { to: 'debug' })
     }
     // Made: it plays in the popup at once. The popup takes this narration's place, as any other would.
@@ -2455,6 +2469,7 @@ function startCopies ($: EngineInterface, wake: string): CopiesRun {
     } catch (error) {
       $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
     } finally {
+      await leaveFront($)
       run.isAlive = false
       if (copiesPopup === controller) copiesPopup = undefined
       if (copiesStandby === run) copiesStandby = undefined
@@ -2912,6 +2927,7 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   } catch (error) {
     $.ui.log(`speedy: ${error instanceof Error ? error.message : String(error)}`, { to: 'debug' })
   } finally {
+    await leaveFront($)
     // Never up: the one it was to take the place of goes too, as it would have.
     replacing?.abort()
     if (viewing[kind] === controller) viewing[kind] = undefined
@@ -4742,6 +4758,7 @@ async function showDialog ($: EngineInterface, mode: DialogMode, path: string, i
   // macOS: dialog.py's popup, drawn as dialog.ps1's. With no pywebview it says nothing, and macOS's own dialog asks.
   if (!isWindows) {
     const popup = await $.process.run([await python($), `${$.plugin.root}/hooks/dialog.py`], { env }).catch(() => undefined)
+    await leaveFront($)
     const answer = said(popup?.stdout)
     if (answer) return answer
   }
@@ -4749,6 +4766,7 @@ async function showDialog ($: EngineInterface, mode: DialogMode, path: string, i
     ? [await windowsPowerShell($), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/hooks/dialog.ps1`]
     : mode === 'paste' ? MAC.pasteDialog(offered || (path.split('/').pop() ?? path), into) : mode === 'info' ? MAC.info(info.replace(/\t/g, ': ')) : MAC.dialog(mode, offered || (path.split('/').pop() ?? path))
   const result = await $.process.run(argv, { env }).catch(() => undefined)
+  await leaveFront($)
   return said(result?.stdout) ?? 'cancel'
 }
 
@@ -7625,7 +7643,7 @@ export const register: Register = on => {
     await stopListening($)
     if (e.reason !== 'clear' && e.reason !== 'resume' && hereFile) {
       const files = [hereFile, `${hereFile}.front`]
-      hereFile = hereNative = hereSaid = ''
+      hereFile = hereNative = hereSaid = hereKept = ''
       await hereWritten
       for (const file of files) await $.fs.remove(file).catch(() => undefined)
     }

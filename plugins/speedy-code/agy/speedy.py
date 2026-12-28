@@ -1089,6 +1089,29 @@ def remove_file(path):
         pass
 
 
+def is_alive(pid):
+    """Whether a process goes on. On Windows os.kill(pid, 0) is a Ctrl+C: it is asked of the system there."""
+    if os.name != 'nt':
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass
+        return True
+    import ctypes
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    # SYNCHRONIZE: a process over is there while someone keeps it open, and no longer waits.
+    handle = ctypes.c_void_p(kernel32.OpenProcess(0x00100000, False, pid))
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) != 0
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 class Here:
     """Whether the person is in this terminal, told to the popups by a file of this session's own that says
     `here` or `away` (SPEEDY_HERE; hooks/owner.ps1 tells the whole of it): they are seen, and sound, only here.
@@ -1099,6 +1122,7 @@ class Here:
         folder = folder or CONTROL_DIR
         self.file = os.path.join(folder, 'here-%s.txt' % uuid.uuid4())
         self.said = ''
+        self.lock = threading.Lock()
         try:
             os.makedirs(folder, exist_ok=True)
         except OSError:
@@ -1112,13 +1136,26 @@ class Here:
         if said == self.said:
             return
         self.said = said
-        # The terminal has the focus: no popup is in front.
-        for path, word in [(self.file, said)] + ([(self.file + '.front', '')] if focused else []):
+        self.write(said)
+
+    def write(self, said, tries=0):
+        """Puts what was said last in the file. One that something else has open is tried again in a moment, for a
+        second."""
+        with self.lock:
+            if said != self.said:
+                return
             try:
-                with open(path, 'w', encoding='utf-8') as file:
-                    file.write(word)
+                # The terminal has the focus: no popup is in front.
+                for path, word in [(self.file, said)] + ([(self.file + '.front', '')] if said == 'here' else []):
+                    with open(path, 'w', encoding='utf-8') as file:
+                        file.write(word)
+                return
             except OSError:
-                pass
+                if tries >= 20:
+                    return
+        again = threading.Timer(0.05, self.write, (said, tries + 1))
+        again.daemon = True
+        again.start()
 
     def away(self):
         """Whether the person is out of this session: its terminal has no focus, and none of its popups is in front."""
@@ -1126,14 +1163,19 @@ class Here:
             return False
         try:
             with open(self.file + '.front', encoding='utf-8') as file:
-                return not file.read().strip()
-        except OSError:
-            return True
+                front = file.read().strip()
+            # A popup that ended in front left its process there.
+            return not front or not is_alive(int(front))
+        except (OSError, ValueError):
+            # Where nothing can be written, as if they never left.
+            return False
 
     def end(self):
         """The session is over: its files go."""
-        remove_file(self.file)
-        remove_file(self.file + '.front')
+        with self.lock:
+            self.said = ''
+            remove_file(self.file)
+            remove_file(self.file + '.front')
 
 
 class Coming:

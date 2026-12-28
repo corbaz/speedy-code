@@ -462,12 +462,43 @@ class Here(unittest.TestCase):
             here.tell(False)
             self.assertEqual((said(), here.away()), ('away', True))
             with open(here.file + '.front', 'w', encoding='utf-8') as file:
-                file.write('4321')
+                file.write(str(os.getpid()))
             self.assertFalse(here.away())
             here.tell(True)
             self.assertEqual((said(), said('.front'), here.away()), ('here', '', False))
             here.end()
             self.assertEqual(os.listdir(os.path.join(folder, 'control')), [])
+
+    def test_a_popup_that_ended_in_front_its_process_left_in_the_file_is_no_longer_where_the_person_is(self):
+        with tempfile.TemporaryDirectory() as folder:
+            here = speedy.Here(folder)
+            here.tell(False)
+            # Its session may still hold the process it started, over as it is.
+            popup = subprocess.Popen([sys.executable, '-c', ''])
+            popup.wait()
+            with open(here.file + '.front', 'w', encoding='utf-8') as file:
+                file.write(str(popup.pid))
+            self.assertTrue(here.away())
+            here.end()
+
+    def test_a_file_that_cannot_be_written_for_a_moment_gets_what_was_said_last_and_none_is_once_the_session_is_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            here, over = speedy.Here(folder), speedy.Here(folder)
+            for one in (here, over):
+                os.remove(one.file)
+                os.mkdir(one.file)
+                one.tell(False)
+            over.end()
+            for one in (here, over):
+                os.rmdir(one.file)
+            end = time.monotonic() + 3
+            while not os.path.exists(here.file) and time.monotonic() < end:
+                time.sleep(0.01)
+            with open(here.file, encoding='utf-8') as file:
+                self.assertEqual(file.read(), 'away')
+            time.sleep(0.15)
+            self.assertFalse(os.path.exists(over.file))
+            here.end()
 
     def test_a_folder_that_cannot_be_written_leaves_the_person_here(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -476,6 +507,7 @@ class Here(unittest.TestCase):
             here = speedy.Here(path)
             self.assertFalse(here.away())
             here.tell(False)
+            self.assertFalse(here.away())
             here.end()
 
 
