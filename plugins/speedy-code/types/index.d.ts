@@ -72,13 +72,14 @@ export type ExplorerListing = { entries: ExplorerEntry[]; left: number }
  * under its new name): the tree takes `picked` as its row selected each time it goes up. */
 export type Explorer = { drives: string[]; drive: string; open: string[]; listed: Record<string, ExplorerListing | 'denied'>; here: string; caseless: boolean; top: number; found?: string; filter?: ExplorerFilter; cleared?: number; clip?: string; clipKind?: 'dir' | 'file'; viewed?: string; picked?: string; pickTurn?: number }
 
-/** The explorer's filter, while one is on: the pattern typed (`*.pdf`), the files of the disk shown found
- * so far, the entries looked at, whether the search still runs, whether it stopped at the most files it
+/** The explorer's filter, while one is on: the pattern typed (`*.pdf`), the folder searched with all under it
+ * (`folder`; the disk shown when there is none), the files found there so far, the entries looked at, whether the search still runs, whether it stopped at the most files it
  * shows, and the keys of the folders closed by hand in the tree it draws. `cleared` on the explorer counts
  * the times the filter was cleared: each one empties the field. `isPaused`: its search was stopped by hand.
  * A path found that ends in `/` is a folder, found by its name. `opened`: the keys of the folders opened by
- * hand that hold nothing found, shown with all they hold. */
-export type ExplorerFilter = { pattern: string; paths: string[]; seen: number; isBusy: boolean; isCut: boolean; closed: string[]; isPaused?: boolean; opened?: string[] }
+ * hand that hold nothing found, shown with all they hold. `rests`: the key of the folder left selected as the
+ * popup of a file found closed. */
+export type ExplorerFilter = { pattern: string; folder?: string; paths: string[]; seen: number; isBusy: boolean; isCut: boolean; closed: string[]; isPaused?: boolean; opened?: string[]; rests?: string }
 
 /** The mod's own, by another name: inside 'claude-code' the bare name is the engine's own type. */
 export type FooterMode = PermissionMode

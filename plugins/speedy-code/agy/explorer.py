@@ -891,8 +891,8 @@ class Explorer:
         return rows
 
     def filter_rows(self):
-        """The tree of a filter: only the folders that hold what was found, down to each one, all open but those
-        closed by hand; folders first, then files, each by name. A folder found by its name shows closed, and a
+        """The tree of a filter, from the folder searched: only the folders that hold what was found, down to each
+        one, all open but those closed by hand; folders first, then files, each by name. A folder found by its name shows closed, and a
         press opens it with all it holds."""
         flt = self.filter
         with self.lock:
@@ -900,7 +900,8 @@ class Explorer:
             closed, opened = set(flt['closed']), set(flt['opened'])
             busy, cut = not flt['done'] and not flt['paused'], flt['cut']
         only_folders = finds_folders_only(flt['pattern'])
-        remote = is_remote(self.drive)
+        top = flt['folder']
+        remote = is_remote(top)
         seen = lambda name: name if remote else name.casefold()  # noqa: E731
 
         def make(path, name=''):
@@ -911,15 +912,15 @@ class Explorer:
             if one not in node['folders']:
                 node['folders'][one] = make(join(node['path'], name), name)
             return node['folders'][one]
-        root = make(self.drive)
+        root = make(top)
         for item in found:
             is_dir = only_folders or item.endswith('/')
             text = item[:-1] if item.endswith('/') else item
             path = text if remote else os.path.normpath(text)
-            if not under(path, self.drive):
+            if not under(path, top):
                 continue
             posix = remote or POSIX
-            names = [part for part in (path[len(self.drive):] if posix else path[len(self.drive):].replace('/', '\\'))
+            names = [part for part in (path[len(top):] if posix else path[len(top):].replace('/', '\\'))
                      .split('/' if posix else '\\') if part]
             file = None if is_dir else (names.pop() if names else None)
             if (is_dir and not names) or (not is_dir and file is None):
@@ -956,10 +957,10 @@ class Explorer:
             for file in sorted(node['files'], key=name_key):
                 rows.append({'path': join(node['path'], file), 'name': file, 'depth': depth + 1, 'kind': 'file',
                              'open': False, 'here': False, 'match': node['files'][file], 'found': False})
-        walk(root, root_label(self.drive), 0)
+        walk(root, root_label(top) if key_of(top) == key_of(self.drive) else name_of(top), 0)
 
         def note(name):
-            rows.append({'path': '%s#%s' % (self.drive, name), 'name': name, 'depth': 1, 'kind': 'note',
+            rows.append({'path': '%s#%s' % (top, name), 'name': name, 'depth': 1, 'kind': 'note',
                          'open': False, 'here': False})
         if len(rows) == 1:
             note('buscando…' if busy else '(nada coincide)' if not only_folders else '(ninguna carpeta coincide)')
@@ -993,6 +994,31 @@ class Explorer:
             if one and under(one, self.drive):
                 return one
         return self.drive
+
+    def filter_folder(self):
+        """The folder a filter searches, with all under it: the one the path's row shows, where the person stands;
+        a file selected, the folder it is in. A file the filter that is on found, or the folder left selected as
+        its popup closed (`rests`), is no place the person went to: the folder that filter searched stays."""
+        shown = self.shown_path()
+        key = key_of(shown)
+        if key == key_of(self.drive):
+            return self.drive
+        flt = self.filter
+        if flt and under(shown, flt['folder']):
+            with self.lock:
+                found = list(flt['paths'])
+            if flt['rests'] == key or any(not one.endswith('/') and key_of(one) == key for one in found):
+                return flt['folder']
+        listed = self.listing(folder_of(shown))
+        is_file = listed is not None and any(kind != 'dir' and key_of(join(folder_of(shown), name)) == key
+                                             for name, kind in listed[0])
+        return folder_of(shown) if is_file else shown
+
+    def choose(self, path):
+        """A row the person selects: the folder a popup left selected is one like any other from then on."""
+        self.selected = path
+        if self.filter:
+            self.filter['rests'] = None
 
     # ---- Drawing
 
@@ -1462,12 +1488,12 @@ class Explorer:
             return None
         path = row['path']
         if asks_menu or (self.selected and key_of(self.selected) == key_of(path) and col >= self.tree_width() - cells(MORE_MARK)):
-            self.selected = path
+            self.choose(path)
             self.menu = {'path': path, 'dir': row['kind'] == 'dir', 'at': index,
                          'x': col if asks_menu else self.tree_width()}
             self.forget_found()
             return None
-        self.selected = path
+        self.choose(path)
         self.menu = None
         self.forget_found()
         if row['kind'] == 'dir' and 2 * row['depth'] <= col < 2 * row['depth'] + 2:
@@ -1603,11 +1629,11 @@ class Explorer:
         keys = [key_of(row['path']) for row in rows]
         chosen = key_of(self.selected) if self.selected else None
         where = keys.index(chosen) if chosen in keys else -1 if step > 0 else 0
-        self.selected = rows[max(0, min(len(rows) - 1, where + step))]['path']
+        self.choose(rows[max(0, min(len(rows) - 1, where + step))]['path'])
         self.want_visible = True
 
     def submit(self):
-        """The field's Enter: a path is gone to, anything else filters the disk shown."""
+        """The field's Enter: a path is gone to, anything else filters the folder shown."""
         text = self.text
         if is_path_text(text):
             return self.go_to_path(text)
@@ -1632,10 +1658,11 @@ class Explorer:
         return self.navigate(path)
 
     def search(self, pattern):
-        """Looks for `pattern` on the disk shown, in a thread, as find_files.py says it; on another machine's disk
-        remote.py runs it there."""
+        """Looks for `pattern` in the folder shown (filter_folder) and all under it, in a thread, as find_files.py
+        says it; on another machine's disk remote.py runs it there."""
+        folder = self.filter_folder()
         self.stop_search()
-        flt = {'pattern': pattern, 'paths': [], 'seen': 0, 'done': False, 'paused': False, 'cut': False,
+        flt = {'pattern': pattern, 'folder': folder, 'rests': None, 'paths': [], 'seen': 0, 'done': False, 'paused': False, 'cut': False,
                'closed': set(), 'opened': set(), 'hold': None}
         with self.lock:
             self.filter = flt
@@ -1644,16 +1671,16 @@ class Explorer:
         self.scroll = 0
         self.centered = False
         token = uuid.uuid4().hex
-        remote = remote_of(self.drive)
+        remote = remote_of(folder)
         if remote:
             argv = [speedy.python(), os.path.join(speedy.HOOKS, 'remote.py'), 'find']
-            env = {'SPEEDY_HOST': remote[0], 'SPEEDY_PATTERN': pattern, 'SPEEDY_MOST': SEARCH_MOST,
+            env = {'SPEEDY_HOST': remote[0], 'SPEEDY_ROOT': remote[1], 'SPEEDY_PATTERN': pattern, 'SPEEDY_MOST': SEARCH_MOST,
                    'SPEEDY_TOKEN': token}
             flt['hold'] = {'host': remote[0], 'token': token}
         else:
             argv = [speedy.python(), os.path.join(speedy.HOOKS, 'find_files.py')]
             pause = os.path.join(speedy.CONTROL_DIR, 'find-%s.txt' % token)
-            env = {'SPEEDY_ROOT': self.drive, 'SPEEDY_FIRST': self.cwd, 'SPEEDY_PATTERN': pattern,
+            env = {'SPEEDY_ROOT': folder, 'SPEEDY_FIRST': self.cwd, 'SPEEDY_PATTERN': pattern,
                    'SPEEDY_MOST': SEARCH_MOST, 'SPEEDY_PAUSE': pause}
             flt['hold'] = {'file': pause}
         try:
@@ -1750,6 +1777,8 @@ class Explorer:
             self.viewed = None
             if path is not None and not is_remote(path):
                 self.selected = folder_of(path)
+                if self.filter:
+                    self.filter['rests'] = key_of(self.selected)
             self.changed()
 
     # ---- Tools
@@ -1944,6 +1973,34 @@ class Explorer:
         except OSError:
             return set()
 
+    def refound(self, old, new=None):
+        """What was at `old` was renamed or moved to `new`, or went: what the filter found there follows it, the
+        folder it searched too."""
+        flt = self.filter
+        if not flt:
+            return
+
+        def follow(path):
+            plain = path if is_remote(path) else os.path.normpath(path)
+            if not under(plain, old):
+                return path
+            return None if new is None else (new + plain[len(old):]).replace('\\', '/') + ('/' if path.endswith('/') else '')
+        with self.lock:
+            flt['paths'][:] = [one for one in map(follow, flt['paths']) if one is not None]
+            if new is not None and under(flt['folder'], old):
+                flt['folder'] = new + flt['folder'][len(old):]
+
+    def found_too(self, path, kind):
+        """A file or a folder put at `path`: with a filter on, it is one of those found when its name matches and it
+        is under the folder searched."""
+        flt = self.filter
+        if not flt or not under(path, flt['folder']) or not find_files().tester(flt['pattern'])(name_of(path), kind == 'dir'):
+            return
+        one = path.replace('\\', '/') + ('/' if kind == 'dir' else '')
+        with self.lock:
+            if one not in flt['paths']:
+                flt['paths'].append(one)
+
     def paste(self, folder):
         """📥: what 📋 took last is copied or moved into the folder, once the dialog asked which, and whether for
         sure. Nothing is written over and a folder does not go into itself. It goes across machines too: from
@@ -1996,6 +2053,8 @@ class Explorer:
                 return ('say', 'no pude %s %s' % ('mover' if verb == 'move' else 'copiar', own))
         if verb == 'move':
             self.clip = None
+            self.refound(source)
+        self.found_too(target, kind)
         self.expanded.add(key_of(folder))
         self.selected = target
         self.want_visible = True
@@ -2036,6 +2095,7 @@ class Explorer:
             self.selected = new
         if self.clip and key_of(self.clip[0]) == old:
             self.clip = None
+        self.refound(path, new)
         self.want_visible = True
         self.refresh(folder)
         return None
@@ -2069,5 +2129,6 @@ class Explorer:
         self.expanded = {one for one in self.expanded if one != old and not one.startswith(old + sep)}
         if self.selected and (key_of(self.selected) == old or key_of(self.selected).startswith(old + sep)):
             self.selected = folder
+        self.refound(path)
         self.refresh(folder)
         return None

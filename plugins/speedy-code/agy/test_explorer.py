@@ -387,8 +387,10 @@ class ExplorerTest(unittest.TestCase):
 
     # ---- The filter
 
-    def search(self, text, lines):
+    def search(self, text, lines, at=None):
+        """The field's Enter with `text`, the folder `at` (the disk) in the path's row."""
         spawned = []
+        self.ex.selected = at or self.ex.drive
 
         def spawn(argv, env=None, stdin=False):
             spawned.append((argv, env))
@@ -423,6 +425,81 @@ class ExplorerTest(unittest.TestCase):
         self.assertIn('×', self.texts()[FIELD])
         self.assertIn(' ‖ ', self.texts()[FIELD])
         self.changed.assert_called()
+
+    def typed(self, text, lines):
+        """The field's Enter with `text`, the path's row as it is: the environment find_files.py was given."""
+        spawned = []
+
+        def spawn(argv, env=None, stdin=False):
+            spawned.append(env)
+            return Fake(lines)
+        with mock.patch.object(speedy, 'spawn', spawn):
+            self.ex.text = text
+            self.ex.submit()
+            self.ex.thread.join(5)
+        return spawned[0]
+
+    def test_a_filter_searches_the_folder_shown_and_its_tree_starts_there(self):
+        a = self.path('proj', 'sub', 'a.txt')
+        # No row selected: the session's folder.
+        env = self.typed('*.txt', self.found(a, self.path('other', 'c.txt')))
+        self.assertEqual((env['SPEEDY_ROOT'], env['SPEEDY_FIRST']), (self.cwd, self.cwd))
+        self.assertEqual([(row['name'], row['depth']) for row in self.ex.rows()], [('proj', 0), ('sub', 1), ('a.txt', 2)])
+        # A file it found selected, or the folder its popup left selected as it closed: the same folder is searched.
+        self.press(a)
+        self.assertEqual(self.ex.selected, a)
+        self.assertEqual(self.typed('a*', self.found(a))['SPEEDY_ROOT'], self.cwd)
+        self.ex.mark_viewed(a)
+        self.ex.unmark_viewed(a)
+        self.assertEqual(self.ex.selected, self.path('proj', 'sub'))
+        self.assertEqual(self.typed('*.txt', self.found(a))['SPEEDY_ROOT'], self.cwd)
+        # That folder pressed: the person goes there.
+        self.press(self.path('proj', 'sub'))
+        self.assertEqual(self.typed('*.txt', self.found(a))['SPEEDY_ROOT'], self.path('proj', 'sub'))
+        self.assertEqual([row['name'] for row in self.ex.rows()], ['sub', 'a.txt'])
+
+    def test_a_filter_with_a_file_of_the_tree_selected_searches_the_folder_it_is_in(self):
+        self.ex.navigate(self.path('proj', 'readme.md'))
+        self.assertEqual(self.typed('*.txt', self.found())['SPEEDY_ROOT'], self.cwd)
+        self.assertEqual([row['name'] for row in self.ex.rows()], ['proj', '(nada coincide)'])
+
+    def test_what_a_filter_found_follows_a_rename_the_trash_and_a_paste(self):
+        a, c = self.path('proj', 'sub', 'a.txt'), self.path('other', 'c.txt')
+        self.search('*.txt', self.found(a, c))
+        with mock.patch.object(self.ex, 'dialog', return_value=('rename', 'x')), \
+                mock.patch.object(self.ex, 'asked_name', return_value='dos'):
+            self.assertIsNone(self.ex.rename(self.path('proj', 'sub'), True))
+        moved = self.path('proj', 'dos', 'a.txt')
+        self.assertEqual(self.row_of(moved)[0]['match'], True)
+        self.assertNotIn('sub', [row['name'] for row in self.ex.rows()])
+        # Pasted: its name matches the pattern, so it shows; one that does not match does not.
+        for source in (c, self.path('proj', 'readme.md')):
+            self.ex.clip = (source, 'file')
+            with mock.patch.object(self.ex, 'dialog', return_value=('copy', '')):
+                self.assertIsNone(self.ex.paste(self.path('proj', 'dos')))
+        names = [row['name'] for row in self.ex.rows()]
+        self.assertEqual((names.count('c.txt'), names.count('readme.md')), (2, 0))
+        # In the trash: gone from the filter's tree too.
+        with mock.patch.object(self.ex, 'dialog', return_value=('delete', '')), \
+                mock.patch.object(speedy, 'run', side_effect=lambda *_: os.remove(c)):
+            self.assertIsNone(self.ex.trash(c, False))
+        self.assertNotIn('other', [row['name'] for row in self.ex.rows()])
+
+    def test_the_folder_a_filter_searched_renamed_is_followed(self):
+        self.typed('*.txt', self.found(self.path('proj', 'sub', 'a.txt')))
+        new = self.path('casa')
+        with mock.patch.object(self.ex, 'dialog', return_value=('rename', 'x')), \
+                mock.patch.object(self.ex, 'asked_name', return_value='casa'):
+            self.assertIsNone(self.ex.rename(self.cwd, True))
+        self.assertEqual([row['path'] for row in self.ex.rows()], [new, os.path.join(new, 'sub'), os.path.join(new, 'sub', 'a.txt')])
+
+    def test_a_filter_on_another_machine_searches_the_folder_shown_there(self):
+        self.ex.drive = 'mac:/'
+        self.ex.selected = 'mac:/Users/ana'
+        with mock.patch.object(self.ex, 'listing', return_value=None):
+            env = self.typed('*.txt', ['{"paths": ["mac:/Users/ana/docs/a.txt"], "seen": 3, "done": true, "cut": false}'])
+            self.assertEqual((env['SPEEDY_HOST'], env['SPEEDY_ROOT']), ('mac', '/Users/ana'))
+            self.assertEqual([row['name'] for row in self.ex.rows()], ['ana', 'docs', 'a.txt'])
 
     def test_the_rule_says_what_the_filter_found_while_it_searches_and_when_it_is_paused(self):
         self.search('*.txt', self.found(self.path('other', 'c.txt'), done=False))

@@ -4193,8 +4193,8 @@ export function listingOf (entries: readonly FsEntry[], most = EXPLORER_MOST): E
 export type TreeRow = { path: string; name: string; depth: number; kind: ExplorerEntry['kind'] | 'note'; isOpen: boolean; isHere: boolean; isFound?: boolean; isMatch?: boolean }
 
 /**
- * The tree of a filter, flat: the disk, then only the folders that hold what was found, down to each one, all
- * open but those closed by hand. A path found that ends in `/` is a folder (every one, in a filter of folders):
+ * The tree of a filter, flat: the folder searched, then only the folders that hold what was found, down to each
+ * one, all open but those closed by hand. A path found that ends in `/` is a folder (every one, in a filter of folders):
  * it shows closed when it holds nothing found, and a press opens it there, with all it holds (`opened`), the
  * filter staying on. Folders first, then files, each by name, as the whole tree lists them; what was found is
  * `isMatch`, for its name to show what the pattern matched.
@@ -4208,15 +4208,15 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
     if (!next) folder.folders.set(key, next = make(joinPath(folder.path, name)))
     return next
   }
-  const root = make(state.drive)
-  const disk = pathKey(state.drive, state.caseless)
+  const root = make(filter.folder ?? state.drive)
+  const top = pathKey(root.path, state.caseless)
   // A filter of folders finds folders alone, whether or not their paths end in `/`.
   const isFolders = findsFoldersOnly(filter.pattern)
   for (const found of filter.paths) {
     const isDir = isFolders || found.endsWith('/')
     const path = found.endsWith('/') ? found.slice(0, -1) : found
-    if (!isUnder(pathKey(path, state.caseless), disk)) continue
-    const names = path.slice(state.drive.length).split('/').filter(Boolean)
+    if (!isUnder(pathKey(path, state.caseless), top)) continue
+    const names = path.slice(root.path.length).split('/').filter(Boolean)
     const file = isDir ? undefined : names.pop()
     if (isDir ? names.length === 0 : !file) continue
     let folder = root
@@ -4249,9 +4249,9 @@ export function filterRows (state: Explorer, filter: ExplorerFilter): TreeRow[] 
       rows.push({ path: joinPath(folder.path, file), name: file, depth: depth + 1, kind: 'file', isOpen: false, isHere: false, ...(isMatch ? { isMatch: true } : {}) })
     }
   }
-  const label = /^[A-Za-z]:\/$/.test(state.drive) ? `${driveLabel(state.drive)}\\` : state.drive
+  const label = top !== pathKey(state.drive, state.caseless) ? nameOf(root.path) : /^[A-Za-z]:\/$/.test(state.drive) ? `${driveLabel(state.drive)}\\` : state.drive
   walk(root, label, 0)
-  const note = (name: string) => rows.push({ path: `${state.drive}#${name}`, name, depth: 1, kind: 'note', isOpen: false, isHere: false })
+  const note = (name: string) => rows.push({ path: `${root.path}#${name}`, name, depth: 1, kind: 'note', isOpen: false, isHere: false })
   if (rows.length === 1) note(filter.isBusy ? 'buscando…' : !isFolders ? '(nada coincide)' : '(ninguna carpeta coincide)')
   else if (filter.isCut) note(`… hay más: son los primeros ${filter.paths.length}`)
   return rows
@@ -4436,25 +4436,27 @@ export function patternSpans (pattern: string, name: string, isDir: boolean): Ar
 
 /**
  * The explorer after a file (or a folder, `kind`) was pasted to `path`: with a filter on, it shows in the
- * filter's tree when its name matches; a folder (said with `/` at its end) in either filter, a file only in
- * one of files.
+ * filter's tree when its name matches and it is under the folder searched; a folder (said with `/` at its end)
+ * in either filter, a file only in one of files.
  */
 export function filterAdded (state: Explorer, path: string, kind: 'file' | 'dir' = 'file'): Explorer {
   if (!state.filter) return state
   // A pattern of a kind (`*.videos`) finds files alone, one of folders (`videos/`) folders alone.
   if (!patternMatches(state.filter.pattern, path.split('/').pop() ?? path, kind === 'dir')) return state
+  if (!isUnder(pathKey(path, state.caseless), pathKey(state.filter.folder ?? state.drive, state.caseless))) return state
   const found = kind === 'dir' ? `${path}/` : path
   const key = pathKey(found, state.caseless)
   if (state.filter.paths.some(one => pathKey(one, state.caseless) === key)) return state
   return { ...state, filter: { ...state.filter, paths: [...state.filter.paths, found] } }
 }
 
-/** The explorer after a file or a folder was renamed (`to`) or sent to the trash: a filter's files follow it. */
+/** The explorer after a file or a folder was renamed (`to`) or sent to the trash: a filter's files, and the folder it searched, follow it. */
 export function filterMoved (state: Explorer, from: string, to?: string): Explorer {
   if (!state.filter) return state
   const key = pathKey(from, state.caseless)
-  const paths = state.filter.paths.flatMap(path => !isUnder(pathKey(path, state.caseless), key) ? [path] : to ? [`${to}${path.slice(from.length)}`] : [])
-  return { ...state, filter: { ...state.filter, paths } }
+  const follow = (path: string) => !isUnder(pathKey(path, state.caseless), key) ? [path] : to ? [`${to}${path.slice(from.length)}`] : []
+  const [folder] = state.filter.folder === undefined ? [] : follow(state.filter.folder)
+  return { ...state, filter: { ...state.filter, paths: state.filter.paths.flatMap(follow), ...(folder === undefined ? {} : { folder }) } }
 }
 
 /** The tree of the disk shown, flat: the disk, then what each open folder holds under it; with a filter on, its tree. */
@@ -5087,7 +5089,7 @@ async function viewTreeFile ($: EngineInterface, path: string, surface: Paramete
     // The popup closed: its file is no more the one looked at, and the folder it is in is the row selected; a
     // filter stays on. Another file pressed meanwhile (the same one again, too) is left as it is.
     if (turn === viewTurn) await update($, explorer, now => now.viewed !== undefined && now.viewed === pathKey(showing, now.caseless)
-      ? pickRow({ ...now, viewed: undefined }, folderOf(showing))
+      ? pickRow({ ...now, viewed: undefined, ...(now.filter ? { filter: { ...now.filter, rests: pathKey(folderOf(showing), now.caseless) } } : {}) }, folderOf(showing))
       : now).catch(() => undefined)
   }
 }
@@ -5282,7 +5284,7 @@ export function isPathText (text: string) {
   return !isFilterExpression(text) && folderPattern(text) === undefined && pastedPath(text).includes('/')
 }
 
-/** The field's Enter: a path is gone to, anything else filters the disk shown. */
+/** The field's Enter: a path is gone to, anything else filters the folder shown. */
 async function submitField ($: EngineInterface, text: string) {
   if (isPathText(text)) await goToPath($, text)
   else await filterExplorer($, text)
@@ -5295,6 +5297,23 @@ async function submitField ($: EngineInterface, text: string) {
 export function shownPath (state: Explorer) {
   const disk = pathKey(state.drive, state.caseless)
   return [state.picked, state.here].find(one => one !== undefined && one !== '' && isUnder(pathKey(one, state.caseless), disk)) ?? state.drive
+}
+
+/**
+ * The folder a filter searches, with all under it: the one the path's row shows, where the person stands; a file
+ * selected, the folder it is in. A file the filter that is on found, or the folder left selected as its popup
+ * closed (`rests`), is no place the person went to: the folder that filter searched stays.
+ */
+export function filterFolder (state: Explorer) {
+  const shown = shownPath(state)
+  const key = pathKey(shown, state.caseless)
+  if (key === pathKey(state.drive, state.caseless)) return state.drive
+  const searched = state.filter && (state.filter.folder ?? state.drive)
+  const isFound = state.filter?.rests === key || (state.filter?.paths ?? []).some(one => pathKey(one, state.caseless) === key)
+  if (isFound && searched !== undefined && isUnder(key, pathKey(searched, state.caseless))) return searched
+  const around = state.listed[pathKey(folderOf(shown), state.caseless)]
+  const listed = around === undefined || around === 'denied' ? undefined : around.entries.find(entry => pathKey(joinPath(folderOf(shown), entry.name), state.caseless) === key)
+  return listed === undefined || listed.kind === 'dir' ? shown : folderOf(shown)
 }
 
 /**
@@ -5358,8 +5377,9 @@ let filtering: AbortController | undefined
 let filterHold: { file?: string; host?: string; token?: string } | undefined
 
 /**
- * The filter's field, Enter: the disk shown is searched for the files whose names match (find_files.py, the
- * session's folder first), and the tree is drawn with those alone as they are found. An empty field clears it.
+ * The filter's field, Enter: the folder shown (filterFolder) and all under it are searched for the files whose
+ * names match (find_files.py, the session's folder first), and the tree is drawn with those alone as they are
+ * found. An empty field clears it.
  */
 async function filterExplorer ($: EngineInterface, text: string) {
   const pattern = filterPattern(text)
@@ -5369,25 +5389,27 @@ async function filterExplorer ($: EngineInterface, text: string) {
   filtering = controller
   // What && or || put in the field gives way to the pattern searched for.
   fieldSet = undefined
-  const { drive, here } = await read($, explorer)
+  const state = await read($, explorer)
+  const { drive, here } = state
   if (!drive) return
-  await update($, explorer, now => ({ ...now, top: 0, found: undefined, filter: { pattern, paths: [], seen: 0, isBusy: true, isCut: false, closed: [] } }))
+  const folder = filterFolder(state)
+  await update($, explorer, now => ({ ...now, top: 0, found: undefined, filter: { pattern, folder, paths: [], seen: 0, isBusy: true, isCut: false, closed: [] } }))
   // What a line of the search adds, unless another filter took its place meanwhile.
   // A search held says nothing new, only that it is still there: it stays held until let go, or until it ends.
   const add = (paths: string[], seen: number, isBusy: boolean, isCut: boolean) => update($, explorer, now => now.filter && filtering === controller
     ? { ...now, filter: { ...now.filter, paths: paths.length > 0 ? [...now.filter.paths, ...paths] : now.filter.paths, seen: Math.max(seen, now.filter.seen), isBusy: isBusy && !now.filter.isPaused, isPaused: isBusy && now.filter.isPaused === true, isCut } }
     : now)
   try {
-    // Another machine's disk is searched there: remote.py runs find_files.py on it, by ssh.
-    const remote = remoteOf(drive)
+    // Another machine's folder is searched there: remote.py runs find_files.py on it, by ssh.
+    const remote = remoteOf(folder)
     const token = crypto.randomUUID()
     const hold = remote ? { host: remote.host, token } : { file: await homeFile($, `${CONTROL_DIR}/find-${token}.txt`) }
     filterHold = hold
     const search = $.process.spawn(remote
-      ? { argv: [await python($), `${$.plugin.root}/hooks/remote.py`, 'find'], env: { SPEEDY_HOST: remote.host, SPEEDY_PATTERN: pattern, SPEEDY_MOST: String(FILTER_MOST), SPEEDY_TOKEN: token } }
+      ? { argv: [await python($), `${$.plugin.root}/hooks/remote.py`, 'find'], env: { SPEEDY_HOST: remote.host, SPEEDY_ROOT: remote.path, SPEEDY_PATTERN: pattern, SPEEDY_MOST: String(FILTER_MOST), SPEEDY_TOKEN: token } }
       : {
           argv: [await python($), `${$.plugin.root}/hooks/find_files.py`],
-          env: { SPEEDY_ROOT: await nativePath($, drive), SPEEDY_FIRST: await nativePath($, here), SPEEDY_PATTERN: pattern, SPEEDY_MOST: String(FILTER_MOST), SPEEDY_PAUSE: await nativePath($, hold.file ?? '') }
+          env: { SPEEDY_ROOT: await nativePath($, folder), SPEEDY_FIRST: await nativePath($, here), SPEEDY_PATTERN: pattern, SPEEDY_MOST: String(FILTER_MOST), SPEEDY_PAUSE: await nativePath($, hold.file ?? '') }
         })
     let pending = ''
     for await (const { stream, text: piece } of search) {
@@ -7653,7 +7675,11 @@ export const register: Register = on => {
     }
     if (e.element === EXPLORER_TREE) {
       const said = e.data as { pick?: unknown, toggle?: unknown, act?: unknown, path?: unknown, isFolder?: unknown, isMenu?: unknown, drop?: unknown } | null
-      const pick = (path: string | undefined) => update($, explorer, now => now.picked === path ? now : { ...now, picked: path })
+      const pick = (path: string | undefined) => update($, explorer, now => {
+    // A press is where the person goes: the folder a popup left selected is one like any other from then on.
+    const { rests, ...filter } = now.filter ?? { rests: undefined }
+    return now.picked === path && rests === undefined ? now : { ...now, picked: path, ...(now.filter ? { filter: filter as ExplorerFilter } : {}) }
+  })
       if (said?.drop === true) {
         // The row selected was let go of: the path's row shows the session's folder again.
         await forgetFound($)

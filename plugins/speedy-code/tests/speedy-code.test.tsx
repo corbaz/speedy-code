@@ -11,7 +11,7 @@ const typed = (command: string, args?: string) => ({ command, ...(args === undef
 /** A test's registrar, as the kit hands it to a test body. */
 type On = Parameters<TestBody>[1]
 
-import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
+import { offeredModels, newModelNames, newModelsNote, withFolder, leaveCommand, DEFAULT_SOCIALS, MAC, wheeledTop, filterTerms, patternMatches, patternSpans, findsFoldersOnly, joinedField, infoRowsOf, infoText, toBase64Utf8, copiesOf, copiedMeta, withoutImage, copiedNumber, textLine, shotSaid, voiceSample, badFileName, chainOf, cutCells, popupPaste, driveLabel, driveOf, withoutMounted, explorerColumns, fileMention, fromBase64Utf8, listingOf, isPathText, crumbsOf, matchSpans, systemTip, shownPath, popupKind, projectKey, pastedPath, remoteOf, thereOf, cutWhole, narrationAsk, WHOLE_READ, treeRows, filterFolder, filterRows, filterNote, filterLine, filterPattern, filterMoved, windowTop, scrollThumb, MODES, NERD_ICONS, modeAfterHint, nextMode, accountsOf, footerBlank, nerdText, versionLabel, newestCommit, FOCUS_STATES, focusOf, DESKTOP_FONT, DESKTOP_FONT_LINES, DESKTOP_FONT_WHERE, DESKTOP_FONT_COPIED, ascii, barOrderOf, cells, distinctVoices, effortColor, draftImages, footerFit, historyName, historySplit, imageRuns, keptImage, restoreChips, stampOf, shieldChips, guessLanguage, micName, modelLabel, osOf, pythonOf, modelOf, plain, socialLink, startIcons, toolTip, freeName, isInDraft, filterAdded, filterMatches, folderPattern, kindTypes, wakeText } from '../hooks/register'
 
 /** What git answers when asked for the clone's last commit: none, as where the mod is not a clone. */
 /** The notices footerSession's sessions showed, in order. */
@@ -552,7 +552,7 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
     }
     // The filter on another machine's disk: remote.py says what find_files.py found there.
     if (e.argv.some(arg => arg.endsWith('remote.py'))) {
-      REMOTE.asked.push({ mode: e.argv.at(-1) ?? '', host: e.env?.SPEEDY_HOST ?? '', pattern: e.env?.SPEEDY_PATTERN ?? '' })
+      REMOTE.asked.push({ mode: e.argv.at(-1) ?? '', host: e.env?.SPEEDY_HOST ?? '', pattern: e.env?.SPEEDY_PATTERN ?? '', root: e.env?.SPEEDY_ROOT ?? '' })
       for (const line of FINDER.lines) yield { stream: 'stdout' as const, text: `${line}\n` }
       return { value: { code: 0, signal: null } }
     }
@@ -5253,6 +5253,11 @@ async function openRow (ui: Posts, path: string, isFolder = false) {
   await ui.post({ pick: path, isFolder }, { in: TREE_KEY })
 }
 
+/** A path gone to by the explorer's field, which clears the filter: one typed next searches there. */
+async function goTo (ui: Parameters<typeof typeField>[0], path: string) {
+  await typeField(ui, path)
+}
+
 /** A tool pressed in a row's menu, as the tree posts it. */
 async function menuAct (ui: Posts, kind: string, path: string) {
   await ui.post({ act: kind, path }, { in: TREE_KEY })
@@ -6097,16 +6102,43 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(shown).not.toContain('    ▸ System32')
   // Collapsed, nothing is marked: the path found goes.
   expect((await explorerRows(tree)).some(row => row.look.backgroundColor === '#ffd43b')).toBe(false)
-  // The filter: a pattern, Enter, and the disk shown is searched, the session's folder first; the tree holds
-  // only the files found, under their folders, all open, and the rule says how many.
-  FINDER.lines = [
-    JSON.stringify({ paths: ['C:/Users/test/proyectos/informe.pdf'], seen: 40 }),
-    JSON.stringify({ paths: ['C:/Users/Public/Guía.PDF', 'C:/apuntes.pdf'], seen: 90, done: true, cut: false })
-  ]
+  // The filter: a pattern, Enter, and the folder the path's row shows is searched, with all under it: the
+  // session's while no row is selected. The tree starts at that folder.
   const filtered = async () => (await explorerRows(tree)).map(row => row.text.replace(/ {2,}$/, '')).slice(3)
   // With no filter the field's row is the field alone: × and ‖ come with a filter.
   expect(await tree.find({ key: 'speedy:explorer-unfilter:' })).toBeUndefined()
   expect(await tree.find({ key: 'speedy:explorer-pause:' })).toBeUndefined()
+  await goTo(tree, 'C:\\Users\\test\\proyectos')
+  FINDER.lines = [JSON.stringify({ paths: ['C:/Users/test/proyectos/informe.pdf', 'C:/Users/test/proyectos/facturas/enero.pdf'], seen: 40, done: true, cut: false })]
+  await typeField(tree, '*.pdf')
+  await w.clock.advance(100)
+  expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_ROOT: 'C:\\Users\\test\\proyectos', SPEEDY_FIRST: 'C:\\Users\\test\\proyectos', SPEEDY_PATTERN: '*.pdf' })
+  expect(await filtered()).toEqual(['─ *.pdf: 2 archivos ────────────────────────────', '▾ proyectos ●', '  ▾ facturas', '      enero.pdf', '    informe.pdf'])
+  // A file the filter found, viewed and closed, its folder left selected: another pattern still searches the
+  // folder this one did.
+  await openRow(tree, 'C:/Users/test/proyectos/facturas/enero.pdf')
+  await w.clock.advance(300)
+  await typeField(tree, 'enero')
+  await w.clock.advance(100)
+  expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_ROOT: 'C:\\Users\\test\\proyectos', SPEEDY_PATTERN: 'enero' })
+  // That folder pressed: the person goes there, and there is searched.
+  await tree.post({ pick: 'C:/Users/test/proyectos/facturas', isFolder: true }, { in: TREE_KEY })
+  await typeField(tree, 'enero')
+  await w.clock.advance(100)
+  expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_ROOT: 'C:\\Users\\test\\proyectos\\facturas', SPEEDY_PATTERN: 'enero' })
+  await goTo(tree, 'C:\\Users\\test\\proyectos')
+  // Nothing found there says so under the folder searched, not under the disk.
+  FINDER.lines = [JSON.stringify({ paths: [], seen: 4, done: true, cut: false })]
+  await typeField(tree, '*.zip')
+  await w.clock.advance(100)
+  expect(await filtered()).toEqual(['─ *.zip: 0 archivos ────────────────────────────', '▾ proyectos ●', '  (nada coincide)'])
+  // The disk in the path's row, the whole disk: the session's folder first; the tree holds only the files found,
+  // under their folders, all open, and the rule says how many.
+  await goTo(tree, 'C:\\')
+  FINDER.lines = [
+    JSON.stringify({ paths: ['C:/Users/test/proyectos/informe.pdf'], seen: 40 }),
+    JSON.stringify({ paths: ['C:/Users/Public/Guía.PDF', 'C:/apuntes.pdf'], seen: 90, done: true, cut: false })
+  ]
   await typeField(tree, ' *.pdf ')
   await w.clock.advance(100)
   expect(FINDER.asked.at(-1)).toMatchObject({ SPEEDY_ROOT: 'C:\\', SPEEDY_FIRST: 'C:\\Users\\test\\proyectos', SPEEDY_PATTERN: '*.pdf', SPEEDY_MOST: '50000' })
@@ -6141,6 +6173,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   // A filter of files finds the folders by their names too: one found shows closed, and a press opens it
   // there, with all it holds; the filter stays on.
   const pdfs = FINDER.lines
+  await goTo(tree, 'C:\\')
   FINDER.lines = [JSON.stringify({ paths: ['C:/Users/test/proyectos/'], seen: 30, done: true, cut: false })]
   await typeField(tree, 'proyectos')
   await w.clock.advance(100)
@@ -6153,6 +6186,7 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   expect(await filtered()).toContain('      ▸ proyectos ●')
   // A file the filter found has the popup's arrows to the others it found in its folder alone, not to all the
   // folder holds: their names, SPEEDY_AMONG, in Base64, one a line.
+  await goTo(tree, 'C:\\')
   FINDER.lines = [JSON.stringify({ paths: ['C:/Users/test/proyectos/gol 1.mp4', 'C:/Users/test/proyectos/gol 2.mp4', 'C:/Users/Public/gol 3.mp4'], seen: 30, done: true, cut: false })]
   await typeField(tree, 'gol')
   await w.clock.advance(100)
@@ -6443,12 +6477,12 @@ test('the footer’s folder opens the explorer beside the chat: the disks above,
   await typeField(far, 'mac:/Users/ana')
   await w.clock.advance(100)
   expect(REMOTE.asked.some(one => one.mode === 'stat' && one.path === '/Users/ana')).toBe(true)
-  // The filter searches that machine: remote.py is asked, and what it found is drawn under the machine's disk.
+  // The filter searches that machine, the folder shown: remote.py is asked, and what it found is drawn under it.
   FINDER.lines = [JSON.stringify({ paths: ['mac:/Users/ana/informe.pdf'], seen: 12, done: true, cut: false })]
   await typeField(far, '*.pdf')
   await w.clock.advance(100)
-  expect(REMOTE.asked.at(-1)).toEqual({ mode: 'find', host: 'mac', pattern: '*.pdf' })
-  expect((await farRows()).slice(5)).toEqual(['▾ mac:/', '  ▾ Users', '    ▾ ana', '        informe.pdf'])
+  expect(REMOTE.asked.at(-1)).toEqual({ mode: 'find', host: 'mac', pattern: '*.pdf', root: '/Users/ana' })
+  expect((await farRows()).slice(5)).toEqual(['▾ ana', '    informe.pdf'])
   // A machine's disk opens at its person's folder, in the middle and marked; one with Windows, as `mac` here
   // said it was, at its root. Where each one opens is asked once.
   await far.post({ isClicked: true }, { in: 'speedy:explorer-unfilter:' })
@@ -6498,6 +6532,31 @@ test('filterRows, filterNote, filterLine, filterPattern and filterMoved: a filte
   expect(filterAdded({ ...state, filter }, filter.paths[0] ?? '').filter?.paths).toEqual(filter.paths)
   expect(filterAdded(state, '/Users/ana/acta 3.docx')).toBe(state)
   expect([filterMatches('*.dll', 'SyncFusion.XlsIO.Base (2).DLL'), filterMatches('sync', 'SyncFusion.dll'), filterMatches('a?c.txt', 'abc.txt'), filterMatches('*.pdf', 'a.pdf.txt')]).toEqual([true, true, true, false])
+})
+
+test('filterFolder: a filter searches the folder the path’s row shows; a file selected, the folder it is in; its tree starts there', () => {
+  const listed = { '/Users/ana': { entries: [{ name: 'b', kind: 'dir' as const }, { name: 'nota.txt', kind: 'file' as const }], left: 0 } }
+  const state = { drives: ['/'], drive: '/', open: [], listed, here: '/Users/ana', caseless: false, top: 0 }
+  expect(filterFolder(state)).toBe('/Users/ana')
+  expect(filterFolder({ ...state, picked: '/Users/ana/b' })).toBe('/Users/ana/b')
+  expect(filterFolder({ ...state, picked: '/Users/ana/nota.txt' })).toBe('/Users/ana')
+  expect(filterFolder({ ...state, picked: '/' })).toBe('/')
+  // With a filter on, a file it found leaves the search in the folder it had; a folder takes it there.
+  const filter = { pattern: '*.docx', folder: '/Users/ana', paths: ['/Users/ana/b/acta.docx', '/Users/ana/b/'], seen: 3, isBusy: false, isCut: false, closed: [] as string[] }
+  expect(filterFolder({ ...state, picked: '/Users/ana/b/acta.docx', filter })).toBe('/Users/ana')
+  expect(filterFolder({ ...state, picked: '/Users/ana/b', filter: { ...filter, rests: '/Users/ana/b' } })).toBe('/Users/ana')
+  expect(filterFolder({ ...state, picked: '/Users/ana/b', filter })).toBe('/Users/ana/b')
+  // The session's folder on another disk: the whole disk shown.
+  expect(filterFolder({ ...state, drives: ['/', 'mac:/'], drive: 'mac:/' })).toBe('mac:/')
+  // The tree starts at the folder searched, and holds nothing from outside it.
+  const texts = (rows: ReturnType<typeof filterRows>) => rows.map(row => `${'  '.repeat(row.depth)}${row.kind === 'dir' ? (row.isOpen ? '▾ ' : '▸ ') : ''}${row.name}${row.isHere ? ' ●' : ''}`)
+  expect(texts(filterRows(state, { ...filter, paths: ['/Users/ana/b/acta.docx', '/Users/luz/otra.docx'] }))).toEqual(['▾ ana ●', '  ▾ b', '    acta.docx'])
+  expect(texts(filterRows(state, { ...filter, paths: [] }))).toEqual(['▾ ana ●', '  (nada coincide)'])
+  // A file pasted outside it is not the filter's; one inside is.
+  expect(filterAdded({ ...state, filter }, '/Users/luz/otra.docx').filter?.paths).toEqual(filter.paths)
+  expect(filterAdded({ ...state, filter }, '/Users/ana/otra.docx').filter?.paths).toEqual([...filter.paths, '/Users/ana/otra.docx'])
+  // The folder searched renamed: the filter follows it.
+  expect(filterMoved({ ...state, filter }, '/Users/ana', '/Users/eva').filter).toMatchObject({ folder: '/Users/eva', paths: ['/Users/eva/b/acta.docx', '/Users/eva/b/'] })
 })
 
 test('matchSpans: what of a name a filter’s pattern matched, for the tree to mark', () => {
