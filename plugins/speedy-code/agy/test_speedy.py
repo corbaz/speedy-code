@@ -204,8 +204,9 @@ class Texts(unittest.TestCase):
 
     def test_the_audios_listed_and_cleared_are_the_ones_of_the_folder_worked_in(self):
         was = os.getcwd()
-        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(speedy, 'AUDIO_DIR', os.path.join(root, 'audio')):
-            one, two = os.path.join(root, 'uno'), os.path.join(root, 'dos')
+        # By its real path, as the folder worked in is told: macOS's temporary folder is a link.
+        with tempfile.TemporaryDirectory() as made, unittest.mock.patch.object(speedy, 'AUDIO_DIR', os.path.join(os.path.realpath(made), 'audio')):
+            one, two = os.path.join(os.path.realpath(made), 'uno'), os.path.join(os.path.realpath(made), 'dos')
             for folder in (one, two):
                 os.makedirs(folder)
                 os.makedirs(speedy.audio_dir(folder))
