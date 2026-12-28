@@ -176,7 +176,7 @@ fonts; a terminal whose font is not a Nerd Font, and that does not fall back to 
 needs a Nerd Font picked in its settings.
 
 With **Ver labels** on (the default), the pointer on a footer control shows what it does just above it,
-dark on yellow: `copiar`, `pegar`, `pegar imagen`, `salir`. ⚙️ → **Barra de Estado** → **Ocultar labels**
+dark on yellow: `Copiar Selección`, `Pegar Imagen`, `Salir`, and over the folder and the branch `Abrir Explorador` (`Cerrar Explorador` while it is open) and `Abrir Repo`. ⚙️ → **Barra de Estado** → **Ocultar labels**
 turns them off, and the choice is kept.
 
 The same tab sets the terminal's font: **Fuente de la terminal** puts JetBrains Mono or Meslo (their

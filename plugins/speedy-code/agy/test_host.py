@@ -1549,9 +1549,12 @@ class Places(unittest.TestCase):
         self.assertEqual(keys[-4:], ['closeall', 'exit', 'place', 'branch'])
         self.assertEqual((found['closeall'].label, found['closeall'].color, found['closeall'].tip),
                          (' 🧹 ', '#ffa94d', 'cerrar ventanas'))
-        self.assertEqual((found['place'].label, found['place'].color), (' ~\\cli', '#5fd7ff'))
+        self.assertEqual((found['place'].label, found['place'].color, found['place'].tip),
+                         (' ~\\cli', '#5fd7ff', 'abrir explorador'))
+        open_too = host.buttons({}, 'emoji', dict(self.LIVE, exploring=True))
+        self.assertEqual([one.tip for one in open_too[-1] if one != '|'], ['cerrar explorador', 'abrir repo'])
         self.assertEqual((found['branch'].label, found['branch'].color, found['branch'].tip),
-                         (' ⎇ main ', '#d787ff', 'abrir el repo'))
+                         (' ⎇ main ', '#d787ff', 'abrir repo'))
         # No accounts: no Redes; no branch: the folder ends the bar with a space.
         bare = {one.key: one for group in host.buttons({}, 'emoji', dict(self.LIVE, socials=False, branch=''))
                 for one in group if one != '|'}
@@ -1591,7 +1594,7 @@ class MoreMenus(unittest.TestCase):
     def test_a_click_on_the_branch_opens_the_repositorys_page_once_for_a_double_click_or_the_bar_says_there_is_none(self):
         one, said, opened, page, clock = self.fake(), [], [], ['https://github.com/ana/fotos'], [100.0]
         one.rows, one.cols, one.menu, one.explorer = 30, 120, None, None
-        one.placed = [host.Button('branch', ' ⎇ main ', '#d787ff', 'abrir el repo')]
+        one.placed = [host.Button('branch', ' ⎇ main ', '#d787ff', 'abrir repo')]
         one.placed[0].start = 5
         one.flash = lambda key, note='': said.append(note or key)
         del one.act

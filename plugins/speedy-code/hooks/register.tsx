@@ -4056,10 +4056,13 @@ const EXPLORER_SHARE = 0.3
 let terminalColumns = 0
 /** The columns the explorer takes while docked beside the transcript, its border with them; 0 when it is not. */
 let explorerDock = 0
+/** Whether the explorer is on the screen, docked or not: a click on the footer's folder closes it then. */
+let isExploring = false
 
-/** Keeps the explorer's docked width, and draws the footer again when it changed. */
-function followDock ($: EngineInterface, width: number) {
-  if (width === explorerDock) return
+/** Keeps whether the explorer is shown and its docked width, and draws the footer again when either changed. */
+function followExplorer ($: EngineInterface, isShown: boolean, width = 0) {
+  if (isShown === isExploring && width === explorerDock) return
+  isExploring = isShown
   explorerDock = width
   $.ui.invalidate('ui.render')
 }
@@ -6266,6 +6269,26 @@ export function footerFit (groups: ReadonlyArray<{ name: string, width: number, 
   return { shown, compact }
 }
 
+/** The elements of a surface that draws a Client: the terminal's and the desktop's. */
+type WithClient = Extract<ReturnType<EngineInterface['ui']['resolve']>, { Client: unknown }>
+
+/** A control of the footer's row, as wide as its label; given a name (`tip`), it waits hidden above it until the pointer is on the control. */
+function footerControl ({ Box, Client, Text }: WithClient, key: string, label: string, color: string, bold: boolean, tip: string, parts?: ReadonlyArray<{ text: string; color: string }>) {
+  const scope = `tip:${key}`
+  const client = <Client key={key} module="./control.tsx" width={cells(label)} props={{ label, color, bold, ...(parts ? { parts } : {}), ...(tip ? { hover: { scope, color } } : {}) }} />
+  if (!tip) return client
+  // Centered over the control, as much to its left as to its right.
+  const left = Math.floor((cells(label) - cells(` ${tip} `)) / 2)
+  return (
+    <Box key={`tipped:${key}`} flexShrink={0}>
+      {client}
+      <Box key={scope} position="absolute" top={-1} left={left} display="none" hover={{ scope, display: 'flex' }}>
+        <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${labelCase(tip)} `}</Text>
+      </Box>
+    </Box>
+  )
+}
+
 /**
  * The footer's controls, in groups that come and go together, in the order they are drawn, each with
  * the cells it takes. The footer draws those that fit (`node`, or `compactNode` when short of room);
@@ -6304,23 +6327,8 @@ async function footerGroups ($: EngineInterface, e: Drawn) {
   // With ⚙ → Ver labels on, a control of the footer's row given a name (`tip`) carries it hidden above it, and
   // the pointer on the control reveals it: the two share a hover group, so nothing runs and nothing moves.
   const isLabeled = await read($, hasLabels)
-  const control = (key: string, label: string, color: string, bold = false, tip = '', parts?: ReadonlyArray<{ text: string; color: string }>) => {
-    const tint = isNerd ? NERD_COLORS[key] ?? color : color
-    const scope = `tip:${key}`
-    const hasTip = isLabeled && tip !== ''
-    const client = <Client key={key} module="./control.tsx" width={wide(label)} props={{ label: isNerd ? nerdText(label) : label, color: tint, bold, ...(parts ? { parts } : {}), ...(hasTip ? { hover: { scope, color: tint } } : {}) }} />
-    if (!hasTip) return client
-    // Centered over the control, as much to its left as to its right.
-    const left = Math.floor((wide(label) - cells(` ${tip} `)) / 2)
-    return (
-      <Box key={`tipped:${key}`} flexShrink={0}>
-        {client}
-        <Box key={scope} position="absolute" top={-1} left={left} display="none" hover={{ scope, display: 'flex' }}>
-          <Text color={LABEL_TEXT} backgroundColor={LABEL_FILL} bold>{` ${labelCase(tip)} `}</Text>
-        </Box>
-      </Box>
-    )
-  }
+  const control = (key: string, label: string, color: string, bold = false, tip = '', parts?: ReadonlyArray<{ text: string; color: string }>) =>
+    footerControl(elements, key, isNerd ? nerdText(label) : label, isNerd ? NERD_COLORS[key] ?? color : color, bold, isLabeled ? tip : '', parts)
   const modelText = level ? ` ${model} ` : ` ${model} ▾ `
   const effortText = `· ${level} ▾ `
   // Short: the model's family alone (`Opus`), no effort; the status line still shows both.
@@ -7800,7 +7808,9 @@ export const register: Register = on => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
     const groups = (await footerGroups($, e)).filter(group => group.width > 0)
     const beneath = await next(e)
-    const { Box, Client, Text } = glyphed($.ui.resolve(e))
+    const elements = glyphed($.ui.resolve(e))
+    const { Box, Client, Text } = elements
+    const isLabeled = await read($, hasLabels)
     // The room the controls have: the terminal's width less the mode labels, the ` · ` and a margin.
     const modes = e.props.modes.join(' & ')
     // A pane docked beside the transcript narrows the width the footer is told, but the footer runs under
@@ -7840,8 +7850,8 @@ export const register: Register = on => {
             <Box key="speedy:placed" flexShrink={0}>
               <Text dimColor>│</Text>
               {/* A click opens the explorer, and one on the branch the repository's page. */}
-              <Client key="speedy:place" module="./control.tsx" width={cells(folderText)} props={{ label: folderText, color: FOLDER_COLOR, bold: true }} />
-              {branchText ? <Client key={BRANCH_KEY} module="./control.tsx" width={cells(branchText)} props={{ label: branchText, color: branchColor }} /> : null}
+              {footerControl(elements, 'speedy:place', folderText, FOLDER_COLOR, true, isLabeled ? (isExploring ? 'cerrar explorador' : 'abrir explorador') : '')}
+              {branchText ? footerControl(elements, BRANCH_KEY, branchText, branchColor, false, isLabeled ? 'abrir repo' : '') : null}
             </Box>
             )
           : null}
@@ -8181,13 +8191,13 @@ export const register: Register = on => {
   // The menus, in their panes.
   on('ui.render', { component: 'Pane', requestId: EXPLORER_PANE }, ($, e) => {
     // Docked, it takes its body and the border beside the transcript from the footer's width.
-    followDock($, e.props.placement === 'dock' ? e.props.bodyColumns + 1 : 0)
+    followExplorer($, true, e.props.placement === 'dock' ? e.props.bodyColumns + 1 : 0)
     return explorerPane($, e, e.props.bodyColumns, e.props.scroll.bodyRows)
   })
   // Closed, by the footer's folder, its × or Esc: the footer has the whole width again.
   on('ui.close', async ($, e, next) => {
     const result = await next(e)
-    if (e.id === EXPLORER_PANE) followDock($, 0)
+    if (e.id === EXPLORER_PANE) followExplorer($, false)
     return result
   })
   on('ui.scroll', { requestId: EXPLORER_PANE }, async ($, e) => {

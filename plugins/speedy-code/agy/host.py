@@ -708,9 +708,9 @@ def plain_buttons(state, live=None):
     if place:
         branch = live.get('branch') or ''
         group = ['|', Button('place', ' %s%s' % (place, '' if branch else ' '), FOLDER_COLOR,
-                             'cerrar el explorador' if live.get('exploring') else 'abrir el explorador', True)]
+                             'cerrar explorador' if live.get('exploring') else 'abrir explorador', True)]
         if branch:
-            group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'abrir el repo'))
+            group.append(Button('branch', ' ⎇ %s ' % branch, BRANCH_COLOR, 'abrir repo'))
         groups.append(group)
     return groups
 

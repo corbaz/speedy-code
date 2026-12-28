@@ -4888,6 +4888,47 @@ test('a click on the branch opens the repository’s page in the browser, green 
   }
 })
 
+test('the folder and the branch have their names above them too, by what a click would do; with labels off, none', { timeoutMs: 30000 }, async ($, on) => {
+  GIT.branch = 'main'
+  const panes: string[] = []
+  on('session.cwd', () => ({ value: 'C:/Users/test/proyectos/facturas' }))
+  on('ui.open', (_, e) => { if (!panes.includes(e.id)) panes.push(e.id); return { value: { isPlaced: true } } })
+  on('ui.close', (_, e) => { panes.splice(panes.indexOf(e.id), 1); return { value: undefined } })
+  on('ui.panes', () => ({ value: panes.map(id => ({ id, title: id, isShown: true, isFocused: false, isPlaced: true })) }))
+  try {
+    const store: Record<string, unknown> = { picks: { es: 'es-AR-ElenaNeural', active: 'es' } }
+    const { w, ui } = await footerSession($, on, store)
+    await w.clock.advance(100)
+    await ui.unmount()
+    const footer = await $.ui.mount({ ...FOOTER, viewport: { columns: 200, rows: 30 } })
+    const name = async (key: string) => {
+      const drawn = await footer.findAll({})
+      const at = drawn.findIndex(element => element.type === 'Box' && element.key === `tip:${key}`)
+      const client = (await footer.find({ key }))?.props?.props as { hover?: { scope?: string } } | undefined
+      return at < 0 ? undefined : [drawn[at + 1]?.text, client?.hover?.scope, (drawn[at]?.props as { left?: number }).left]
+    }
+    // Centered over ` ⎇ main `, 8 cells, as every control's.
+    expect(await name('speedy:branch')).toEqual([' Abrir Repo ', 'tip:speedy:branch', -2])
+    // The explorer is open from the start: drawn beside the chat, a click closes it.
+    const pane = await $.ui.mount({ ...PANE, requestId: 'speedy-code-explorer', props: { ...PANE.props, title: 'Explorador', bodyColumns: 48 }, surface: 'terminal' })
+    expect((await name('speedy:place'))?.slice(0, 2)).toEqual([' Cerrar Explorador ', 'tip:speedy:place'])
+    await pane.unmount()
+    await footer.post({ isClicked: true }, { in: 'speedy:place' })
+    await w.clock.advance(100)
+    expect(panes).toEqual([])
+    expect((await name('speedy:place'))?.[0]).toBe(' Abrir Explorador ')
+    // Under a prompt, not beside it, it takes no columns of the footer's and is open all the same.
+    await footer.post({ isClicked: true }, { in: 'speedy:place' })
+    await w.clock.advance(100)
+    const under = await $.ui.mount({ ...PANE, requestId: 'speedy-code-explorer', props: { ...PANE.props, title: 'Explorador', bodyColumns: 48, placement: 'inline' }, surface: 'terminal' })
+    expect((await name('speedy:place'))?.[0]).toBe(' Cerrar Explorador ')
+    await under.unmount()
+    await footer.unmount()
+  } finally {
+    GIT.branch = ''
+  }
+})
+
 test('the footer ends with the folder, home as ~, and the git branch after ✕; it keeps its room before the lowest controls, and only a narrow one drops it', { timeoutMs: 30000 }, async ($, on) => {
   GIT.branch = 'main'
   try {
@@ -5067,6 +5108,7 @@ test('⚙ → Barra de Estado → Ver labels: each control’s name shows above 
   const plain = await $.ui.mount(FOOTER)
   expect(await tip(plain, 'speedy:copy')).toBeUndefined()
   expect(await tip(plain, 'speedy:exit')).toBeUndefined()
+  expect(await tip(plain, 'speedy:place')).toBeUndefined()
   await plain.unmount()
   expect(w.kept.labels).toBe(false)
   const again = await $.ui.mount(BAND)
