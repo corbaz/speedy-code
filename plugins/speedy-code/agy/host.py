@@ -874,6 +874,7 @@ def hit(placed, column):
 MENU_WIDTH = 100
 MUTED = '#868e96'
 TEXTS_COLOR = '#63e6be'
+SESSIONS_COLOR = '#63e6be'
 CLIPS_COLOR = '#ffd43b'
 COMMITS_COLOR = '#63e6be'
 COMMITS_HINT = 'idioma en que se leen los commits'
@@ -2288,7 +2289,7 @@ class Host:
         threading.Thread(target=self.act, args=(one.key,), daemon=True).start()
 
     def act(self, key):
-        commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort', 'sessions': '/resume',
+        commands = {'copy': '/copy', 'model': '/model', 'effort': '/effort',
                     'compact': '/compact', 'new': '/new', 'agyconfig': '/config'}
         keys = {'send': ENTER}
         own = {'image': self.press_image, 'shot': self.take_shot, 'texts': lambda: self.open_menu('texts'), 'images': self.open_images,
@@ -2297,7 +2298,8 @@ class Host:
                'socials': lambda: self.open_menu('socials'), 'voice': lambda: self.open_menu('voice'),
                'more': lambda: self.open_menu('more'), 'closeall': self.close_all, 'place': self.toggle_explorer,
                'branch': lambda: None, 'settings': lambda: self.open_menu('settings'),
-               'mode': lambda: self.open_menu('mode'), 'focus': lambda: self.open_menu('focus')}
+               'mode': lambda: self.open_menu('mode'), 'focus': lambda: self.open_menu('focus'),
+               'sessions': self.press_sessions}
         if key in own:
             own[key]()
         elif key in commands:
@@ -2389,6 +2391,8 @@ class Host:
             self.menu = Menu('settings', '⚙️ Configuración de speedy', '#4dabf7', self.settings_rows, wide=True)
             if self.settings_tab == 'setup':
                 self.start_checks()
+        elif key == 'sessions':
+            self.menu = Menu('sessions', 'Historial de Chats', SESSIONS_COLOR, self.sessions_rows)
         elif key == 'texts':
             self.menu = Menu('texts', 'Historial De Textos', TEXTS_COLOR, self.texts_rows)
         else:
@@ -2450,6 +2454,43 @@ class Host:
             else:
                 self.close_menu()
                 self.forward(key)
+
+    def press_sessions(self):
+        """☰: the conversations of the project worked in, as Claude Code's speedy lists them; agy's own list, of
+        every folder, when they cannot be read. An agy with a panel open gives its prompt back first."""
+        if self.menu is not None and self.menu.key == 'sessions':
+            self.close_menu()
+            return
+        self.chats = speedy.list_conversations(speedy.folder_worked_in(), state_dir())
+        if self.chats is None:
+            self.command('sessions', '/resume')
+        else:
+            self.open_menu('sessions')
+
+    def sessions_rows(self, width):
+        """The project's conversations, newest first, as many as fit: the one open marked, each with when it last
+        changed; a click goes back to one. Last, agy's own list, of every folder."""
+        now = self.conversation or self.log.state.get('conversation')
+        rows = []
+        # The frame's two rows and the last one apart.
+        for one in self.chats[:max(1, self.agy_rows() - 3)]:
+            is_open = one['id'] == now
+            stamp = time.strftime(' %d/%m %H:%M', time.localtime(one['updated']))
+            rows.append(Row([(' ● ' if is_open else ' ○ ', GREEN if is_open else MUTED, True),
+                             (fit(one['title'], max(10, width - 3 - cells(stamp))), '#e9ecef', is_open),
+                             (stamp, SESSIONS_COLOR, False)],
+                            lambda conversation=one['id'], is_open=is_open: self.open_chat(conversation, is_open)))
+        if not rows:
+            rows.append(Row([(text_line('Todavía no hay chats de este proyecto.', width), MUTED, False)]))
+        rows.append(Row([(' Ver los de todas las carpetas (/resume) ', MUTED, False)], lambda: self.open_chat('', False)))
+        return rows
+
+    def open_chat(self, conversation, is_open):
+        """Goes back to a conversation, as the person typing /resume with its id (agy's own list, with none); the
+        one open stays."""
+        self.close_menu()
+        if not is_open:
+            self.command('sessions', ('/resume %s' % conversation).strip())
 
     def texts_rows(self, width):
         """The texts copied, newest first: number, when, lines, and the text on one line; 🗑 forgets them."""

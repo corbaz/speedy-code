@@ -2,15 +2,19 @@
 pen. They call the same scripts Claude Code's speedy calls (plugins/speedy-code/hooks) with the same
 settings and folders, so a voice, a copy or a narration is the same in both."""
 import base64
+import contextlib
 import datetime
 import json
 import os
+import pathlib
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import unicodedata
+import urllib.parse
 import uuid
 
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hooks')
@@ -29,6 +33,9 @@ CLAUDE_STORE = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'stor
 # The conversations agy keeps: each one's steps, as agy writes them, in its transcript.
 # The host's own state: its settings and agy's log.
 AGY_STATE = os.path.join(LOCAL, 'agy')
+AGY_SUMMARIES = os.path.join(os.path.expanduser('~'), '.gemini', 'antigravity-cli', 'conversation_summaries.db')
+# How many of a project's conversations ☰ lists.
+CONVERSATIONS_LENGTH = 60
 AGY_BRAIN = os.path.join(os.path.expanduser('~'), '.gemini', 'antigravity-cli', 'brain')
 
 APP_NAME = 'Antigravity'
@@ -510,6 +517,51 @@ def project_folder(folder):
         at = above
 
 
+def folder_path(folder):
+    """How a folder is told from another: its case and its bars aside, as in project_key."""
+    return unicodedata.normalize('NFC', folder).lower().replace('\\', '/').rstrip('/')
+
+
+def worktrees_of(repository):
+    """The folders git's worktrees of a repository are in, as the repository keeps them."""
+    kept = os.path.join(repository, '.git', 'worktrees')
+    found = []
+    try:
+        names = os.listdir(kept)
+    except OSError:
+        return found
+    for name in names:
+        try:
+            with open(os.path.join(kept, name, 'gitdir'), encoding='utf-8') as file:
+                found.append(os.path.dirname(file.read().strip()))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def in_project(folder):
+    """What tells whether a folder is of the project `folder` is in (src/history.ts: inProject): of its
+    repository, its worktrees too, but not of a repository inside it; with no repository, that folder alone. Only
+    a folder under them is looked for on the disk: one of a disk of the network that is gone would take seconds."""
+    project = project_folder(folder)
+    mine = folder_path(project)
+    roots = [mine] + [folder_path(one) for one in worktrees_of(project)]
+    known = {}
+
+    def is_mine(other):
+        if not other:
+            return False
+        path = folder_path(other)
+        if path == mine:
+            return True
+        if not any(path == root or path.startswith(root + '/') for root in roots):
+            return False
+        if path not in known:
+            known[path] = folder_path(project_folder(other)) == mine
+        return known[path]
+    return is_mine
+
+
 def folder_worked_in():
     """The folder agy works in. macOS lets it be deleted meanwhile (a worktree removed): then, as it was called."""
     try:
@@ -578,6 +630,50 @@ def read_folders(state):
     except (OSError, ValueError):
         return {}
     return {key: value for key, value in found.items() if isinstance(value, str)} if isinstance(found, dict) else {}
+
+
+def workspaces_of(uris):
+    """The folders of agy's `workspace_uris`, a JSON list: `file:///c%3A/www/app` is `c:/www/app`."""
+    try:
+        found = json.loads(uris or '[]')
+    except ValueError:
+        return []
+    folders = []
+    for uri in found if isinstance(found, list) else []:
+        if isinstance(uri, str) and uri.startswith('file://'):
+            path = urllib.parse.unquote(uri[len('file://'):])
+            folders.append(path[1:] if re.match(r'/[A-Za-z]:', path) else path)
+    return folders
+
+
+def list_conversations(folder, state, path=None):
+    """The conversations agy keeps of the project `folder` is in, newest first, the last CONVERSATIONS_LENGTH:
+    [{'id', 'title', 'updated'}], `updated` in seconds since 1970; None when agy's list cannot be read. The folder
+    of one the host recorded (📍 moves them) is that one; of the others, the one agy says."""
+    path = path or AGY_SUMMARIES
+    if not os.path.isfile(path):
+        return None
+    try:
+        with contextlib.closing(sqlite3.connect('%s?mode=ro' % pathlib.Path(path).resolve().as_uri(), uri=True, timeout=1)) as base:
+            rows = base.execute(
+                'SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries '
+                "WHERE app_data_dir = 'antigravity-cli' AND parent_conversation_id = '' AND step_count > 0 "
+                'ORDER BY last_modified_time DESC').fetchall()
+    except sqlite3.Error:
+        return None
+    is_mine, moved, found = in_project(folder), read_folders(state), []
+    for conversation, title, preview, when, uris in rows:
+        title = ' '.join((title or preview or '').split())
+        if not title or not any(map(is_mine, [moved[conversation]] if conversation in moved else workspaces_of(uris))):
+            continue
+        try:
+            updated = int(datetime.datetime.fromisoformat(when).timestamp())
+        except (TypeError, ValueError):
+            updated = 0
+        found.append({'id': conversation, 'title': title, 'updated': updated})
+        if len(found) == CONVERSATIONS_LENGTH:
+            break
+    return found
 
 
 def recorded_folder(state, conversation):

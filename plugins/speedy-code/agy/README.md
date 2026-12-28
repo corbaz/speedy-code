@@ -62,6 +62,15 @@ own shift+tab modes: the host presses shift+tab until agy's log names the one pi
 `/exit` and starts agy again on the same conversation with the flag (or with `--mode <picked>`). agy
 always opens in YOLO; `agy --mode plan` (or `accept-edits`, `auto`) typed at the shell opens in that mode instead.
 
+## ☰ Historial de Chats
+
+The menu lists the conversations agy keeps of the project worked in (its git repository, the folders inside it
+and its worktrees; else the folder), newest first, each with when it last changed, the open one marked; a click
+goes back to one, as `/resume <id>`. A conversation 📍 moved to another folder is of that folder's project. They are
+read from agy's own `conversation_summaries.db`, never written. The last row opens agy's own `/resume`, which
+lists those of every folder; so does ☰ when that file cannot be read. The texts and images copied, unlike the
+chats and the audios, are one history for every project.
+
 ## A panel of agy open
 
 A button of the bar works with one of agy's own panels open (`/model`, `/resume`, `/config`…): the host

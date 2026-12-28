@@ -8,11 +8,13 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import host  # noqa: E402
+import speedy  # noqa: E402
 
 
 class Cells(unittest.TestCase):
@@ -430,7 +432,10 @@ class OpenPanels(unittest.TestCase):
             one.type_keys = lambda text: calls.append(text)
             one.wait_draft = lambda wanted, seconds: True
             one.clear_prompt = lambda: True
-            with mock.patch.object(host, 'clipboard_text', lambda: 'hola'), mock.patch.object(host.time, 'sleep'):
+            one.menu = None
+            # ☰ with agy's list not to be read: agy's own picker, a command of its prompt.
+            with mock.patch.object(host, 'clipboard_text', lambda: 'hola'), mock.patch.object(host.time, 'sleep'), \
+                    mock.patch.object(speedy, 'list_conversations', lambda *_: None):
                 one.act(key)
             self.assertEqual(one.sent[0], host.ESC, key)
             self.assertFalse(one.mirror.panel_open(), key)
@@ -625,6 +630,56 @@ class Menus(unittest.TestCase):
         self.assertEqual(close, menu.left + menu.width - 4)
         self.assertEqual(menu.hit(close, menu.top), 'close')
         self.assertIsNone(menu.hit(menu.left + 5, menu.top))
+
+    def chats(self, found, now='', area=20):
+        """The host with ☰'s menu open over `found`, the conversations of its project."""
+        one = host.Host.__new__(host.Host)
+        one.lock, one.menu, one.conversation = threading.RLock(), None, now
+        one.agy_rows, one.agy_cols, one.icons = (lambda: area), (lambda: 100), (lambda: 'emoji')
+        one.console, one.mirror, one.log = mock.Mock(), mock.Mock(), types.SimpleNamespace(state={})
+        one.mirror.paint = one.mirror.screen_state = lambda *_: ''
+        one.commands = []
+        one.command = lambda key, text: one.commands.append(text) or True
+        with mock.patch.object(speedy, 'list_conversations', lambda folder, state: found):
+            one.press_sessions()
+        return one
+
+    def text_of(self, row):
+        return ''.join(part[0] for part in row.parts)
+
+    def test_the_chats_menu_lists_the_projects_marks_the_one_open_and_a_click_goes_back_to_one(self):
+        one = self.chats([{'id': 'aaa', 'title': 'Arreglar el login', 'updated': 1798020000},
+                          {'id': 'bbb', 'title': 'Facturas', 'updated': 1797933600}], now='bbb')
+        self.assertEqual((one.menu.key, one.menu.title), ('sessions', 'Historial de Chats'))
+        rows = one.menu.rows
+        self.assertRegex(self.text_of(rows[0]), r'^ ○ Arreglar el login +23/12 \d\d:\d\d$')
+        self.assertRegex(self.text_of(rows[1]), r'^ ● Facturas +22/12 \d\d:\d\d$')
+        # agy's own list, of every folder, stays a click away.
+        self.assertIn('todas las carpetas', self.text_of(rows[-1]))
+        rows[0].action()
+        self.assertIsNone(one.menu)
+        self.assertEqual(one.commands, ['/resume aaa'])
+
+    def test_the_chat_open_pressed_only_closes_the_menu_and_the_last_row_opens_agys_list(self):
+        found = [{'id': 'bbb', 'title': 'Facturas', 'updated': 1797933600}]
+        one = self.chats(found, now='bbb')
+        one.menu.rows[0].action()
+        self.assertEqual((one.menu, one.commands), (None, []))
+        one = self.chats(found)
+        one.menu.rows[-1].action()
+        self.assertEqual(one.commands, ['/resume'])
+
+    def test_a_project_with_no_chats_says_so_and_a_list_not_read_opens_agys(self):
+        one = self.chats([])
+        self.assertIn('Todavía no hay chats de este proyecto.', self.text_of(one.menu.rows[0]))
+        one = self.chats(None)
+        self.assertEqual((one.menu, one.commands), (None, ['/resume']))
+
+    def test_many_chats_leave_room_for_agys_list_at_the_end(self):
+        one = self.chats([{'id': 'id-%d' % n, 'title': 'Chat %d' % n, 'updated': 1798020000 - n} for n in range(60)], area=14)
+        self.assertEqual(len(one.menu.rows), 12)
+        self.assertIn('Chat 0', self.text_of(one.menu.rows[0]))
+        self.assertIn('todas las carpetas', self.text_of(one.menu.rows[-1]))
 
     def test_text_on_one_line_cut_with_an_ellipsis(self):
         self.assertEqual(host.text_line('uno\ndos', 20), 'uno ⏎ dos')

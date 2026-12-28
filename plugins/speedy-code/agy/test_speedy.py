@@ -1,8 +1,11 @@
 """Tests of what speedy's buttons do for agy, apart from the window: python -m unittest test_speedy"""
+import contextlib
 import datetime
 import json
 import os
+import pathlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -234,6 +237,12 @@ class Texts(unittest.TestCase):
         self.assertEqual(speedy.shot_said('error sin pantalla'), ('error', 'sin pantalla'))
 
 
+class Copies(unittest.TestCase):
+    def test_the_copies_are_one_history_for_every_project(self):
+        self.assertEqual(speedy.CLIPBOARD_DIR, os.path.join(speedy.LOCAL, 'clipboard'))
+        self.assertNotEqual(speedy.audio_dir('C:/www/uno'), speedy.audio_dir('C:/www/dos'))
+
+
 class ConversationFolders(unittest.TestCase):
     ID = '3f52e0a3-789d-4497-a2f5-b333a1f2b392'
 
@@ -284,6 +293,61 @@ class ConversationFolders(unittest.TestCase):
             self.assertEqual(len(kept), speedy.FOLDERS_KEPT)
             self.assertIn('id-249', kept)
             self.assertNotIn(self.ID, kept)
+
+    def summaries(self, folder, rows):
+        """agy's own list of its conversations, as it keeps it: (id, title, preview, steps, when, workspaces, parent, app)."""
+        path = os.path.join(folder, 'conversation_summaries.db')
+        with contextlib.closing(sqlite3.connect(path)) as base:
+            base.execute('CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, step_count integer, '
+                         'last_modified_time datetime, workspace_uris text, parent_conversation_id text, app_data_dir text)')
+            base.executemany('INSERT INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?)', rows)
+            base.commit()
+        return path
+
+    def test_the_chats_listed_are_the_projects_alone_newest_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = os.path.realpath(root)
+            app, web, copy, inner = (os.path.join(root, *one) for one in (('mi app',), ('web',), ('copia',), ('mi app', 'vendor')))
+            for one in (os.path.join(app, '.git', 'worktrees', 'copia'), os.path.join(app, 'src'), os.path.join(web, '.git'),
+                        os.path.join(inner, '.git'), copy):
+                os.makedirs(one)
+            with open(os.path.join(copy, '.git'), 'w', encoding='utf-8') as file:
+                file.write('gitdir: %s\n' % os.path.join(app, '.git', 'worktrees', 'copia'))
+            with open(os.path.join(app, '.git', 'worktrees', 'copia', 'gitdir'), 'w', encoding='utf-8') as file:
+                file.write(os.path.join(copy, '.git') + '\n')
+
+            def uri(path):
+                return json.dumps([pathlib.Path(path).as_uri().replace('file:///C:', 'file:///c%3A')])
+            ids = ['%08d-789d-4497-a2f5-b333a1f2b392' % number for number in range(9)]
+            path = self.summaries(root, [
+                (ids[0], 'Facturas', 'lo primero', 5, '2026-12-20 10:00:00.5+00:00', uri(app), '', 'antigravity-cli'),
+                (ids[1], '', 'arreglá  el\nlogin', 3, '2026-12-22 10:00:00+00:00', uri(os.path.join(app, 'src')), '', 'antigravity-cli'),
+                (ids[2], 'De la copia', '', 2, '2026-12-21 10:00:00+00:00', uri(copy), '', 'antigravity-cli'),
+                (ids[3], 'De otro repo', '', 2, '2026-12-23 10:00:00+00:00', uri(web), '', 'antigravity-cli'),
+                (ids[4], 'De un repo de adentro', '', 2, '2026-12-23 10:00:00+00:00', uri(inner), '', 'antigravity-cli'),
+                (ids[5], '', '', 0, '2026-12-23 10:00:00+00:00', uri(app), '', 'antigravity-cli'),
+                (ids[6], 'De un agente', '', 4, '2026-12-23 10:00:00+00:00', uri(app), ids[0], 'antigravity-cli'),
+                (ids[7], 'Del editor', '', 4, '2026-12-23 10:00:00+00:00', uri(app), '', 'antigravity'),
+                (ids[8], 'Traída acá por 📍', '', 4, '2026-12-19 10:00:00+00:00', uri(web), '', 'antigravity-cli')])
+            with tempfile.TemporaryDirectory() as state:
+                speedy.record_folder(state, ids[8], app)
+                found = speedy.list_conversations(os.path.join(app, 'src'), state, path)
+                self.assertEqual([(one['id'], one['title']) for one in found],
+                                 [(ids[1], 'arreglá el login'), (ids[2], 'De la copia'), (ids[0], 'Facturas'), (ids[8], 'Traída acá por 📍')])
+                self.assertEqual(found[0]['updated'], 1797933600)
+                # Of the other repository, its own; the one 📍 took away is not.
+                self.assertEqual([one['id'] for one in speedy.list_conversations(web, state, path)], [ids[3]])
+                # What cannot be read is told from an empty list.
+                self.assertIsNone(speedy.list_conversations(app, state, os.path.join(root, 'no-está.db')))
+
+    def test_in_project_of_a_folder_with_no_repository_is_that_folder_alone(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = os.path.realpath(root)
+            os.makedirs(os.path.join(root, 'www', 'app'))
+            is_mine = speedy.in_project(os.path.join(root, 'www'))
+            self.assertEqual([is_mine(os.path.join(root, *one)) for one in (('www',), ('www', 'app'), ('www2',), ())],
+                             [True, False, False, False])
+            self.assertFalse(is_mine(''))
 
     def test_a_recorded_folder_that_is_gone_is_ignored_and_a_broken_file_reads_as_empty(self):
         with tempfile.TemporaryDirectory() as state:
