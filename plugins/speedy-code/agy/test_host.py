@@ -1885,6 +1885,39 @@ class ExplorerPanel(unittest.TestCase):
         # The video stays up until the picture is, and nothing sounds from then on.
         self.assertEqual(did, ['open .mp4', 'open .png', 'close .mp4', ('sounds', False)])
 
+    def test_the_popup_an_arrow_was_pressed_in_goes_too_when_the_one_to_take_its_place_never_comes_up(self):
+        picture = 'C:\\x\\foto.png'
+        for fails in (True, False):
+            with self.subTest('it does not start' if fails else 'it ends before it is up'):
+                one, did, closed = self.fake(), [], threading.Event()
+                one.explorer, one.viewer, one.sign, one.voice = None, None, lambda: {}, ('es', 'voz')
+
+                def spawn(script, env):
+                    if env['SPEEDY_FILE'] == picture:
+                        did.append('open .png')
+                        if fails:
+                            raise OSError('no')
+                    return env['SPEEDY_FILE'][-4:]
+
+                def lines(process):
+                    if process == '.mp4':
+                        yield 'shown'
+                        yield 'next ' + base64.b64encode(picture.encode()).decode()
+                        closed.wait(5)
+
+                def kill(process):
+                    if process is not None:
+                        did.append('close ' + process)
+                        closed.set()
+                with mock.patch.object(host.speedy, 'spawn', spawn), mock.patch.object(host.speedy, 'lines_of', lines), \
+                        mock.patch.object(host.speedy, 'kill', kill):
+                    one.view_file('C:\\x\\boca.mp4')
+                    for _ in range(100):
+                        if len(did) > 1 and one.viewer is None and not one.viewer_sounds:
+                            break
+                        time.sleep(0.02)
+                self.assertEqual((did, one.viewer, one.viewer_sounds), (['open .png', 'close .mp4'], None, False))
+
     def test_a_video_opened_takes_the_voice_and_the_answers_wait_for_its_end_or_its_popups(self):
         one, did = self.fake(), []
         one.explorer, one.viewer, one.viewer_sounds = None, None, False
