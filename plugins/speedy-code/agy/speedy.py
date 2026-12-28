@@ -1244,6 +1244,14 @@ class Narrator:
         """Whether the person is out of this session, by its terminal or by what a popup sees of its window."""
         return bool(self.out_by) or self.away()
 
+    def missed(self, coming):
+        """The person is not there as an answer comes up: it is late, and so are the ones that ended meanwhile. None
+        takes the place of another before they come. The lock is held by the caller."""
+        coming.late = True
+        if coming is self.reading:
+            for one in self.waiting:
+                one.late = True
+
     def answer(self, text):
         """An answer that ended: read now, or once what sounds, and the answers that came before it, are over. The
         late ones let the others go first."""
@@ -1452,7 +1460,7 @@ class Narrator:
         with self.lock:
             coming = self.reading if serial == self.serial else None
             if coming is not None and away:
-                coming.late = True
+                self.missed(coming)
             late = coming is not None and coming.late
         env = dict(self.sign(), SPEEDY_FILE=path, SPEEDY_IMAGE=path,
                    SPEEDY_CONTROL=self.new_control('pause' if late else 'play'),
@@ -1486,9 +1494,10 @@ class Narrator:
             elif said == 'media late':
                 # The person was not there for it, as the popup saw by itself: it waits, paused, for them to press play.
                 late = True
+                self.out_by.add(process)
                 with self.lock:
                     if coming is not None:
-                        coming.late = True
+                        self.missed(coming)
                 self.word('pause')
             elif said == 'shown':
                 # Said first: closing the popup that waited can take a second.

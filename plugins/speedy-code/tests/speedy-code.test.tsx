@@ -996,6 +996,63 @@ test('a terminal that tells nothing of its window: an answer its popup says came
   await ui.unmount()
 })
 
+test('the answers that end before the first one’s popup says the person is not there wait with it: none takes its place unseen', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  SPEAKER.isSlow = true
+  VIEWER.stays = true
+  const controls = () => w.spoken.flatMap(env => env.SPEEDY_CONTROL ? [w.written.findLast(one => one.path === asWritten(env.SPEEDY_CONTROL ?? ''))?.text] : [])
+  try {
+    // herdr minimized: the session is told nothing.
+    VIEWER.says = 'media late\r\nterminal away\r\n'
+    await ended(FIRST)
+    await ended(SECOND)
+    await ended(THIRD)
+    SPEAKER.isSlow = false
+    await w.clock.advance(1200)
+    expect([made(), controls()]).toEqual([['Primera'], ['pause']])
+    // They come, and play it: the ones after it are read as it ends.
+    VIEWER.says = ''
+    VIEWER.next.push('terminal here', 'media playing')
+    await w.clock.advance(400)
+    VIEWER.next.push('media ended')
+    await w.clock.advance(600)
+    expect([made(), controls().at(-1)]).toEqual([['Primera', 'Segunda'], 'play'])
+  } finally {
+    SPEAKER.makes = false
+    SPEAKER.isSlow = false
+    VIEWER.stays = false
+    VIEWER.says = ''
+    VIEWER.next.length = 0
+  }
+  await w.clock.advance(600)
+  await ui.unmount()
+})
+
+test('the person gone while an answer is made: the ones that ended meanwhile, with them here, wait with it', { timeoutMs: 30000 }, async ($, on) => {
+  heldFocus(on)
+  const { w, ui, ended, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  SPEAKER.isSlow = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await ended(SECOND)
+    await ended(THIRD)
+    await focusTold(w, 'blurred')
+    SPEAKER.isSlow = false
+    await w.clock.advance(1200)
+    expect(made()).toEqual(['Primera'])
+  } finally {
+    SPEAKER.makes = false
+    SPEAKER.isSlow = false
+    VIEWER.stays = false
+  }
+  await w.clock.advance(600)
+  await ui.unmount()
+})
+
 test('an answer that ends while the person is in a popup of this session is read as always: they are here', { timeoutMs: 30000 }, async ($, on) => {
   heldFocus(on)
   const { w, ui, ended } = await readingSession($, on)

@@ -1193,10 +1193,16 @@ function hearAnswers () {
   for (const one of [readingAnswer, ...waitingAnswers]) one.isLate = false
 }
 
+/** The person is not there as an answer comes up: it is late, and so are the ones that ended meanwhile. None takes the place of another before they come. */
+function missAnswers (coming: ComingAnswer) {
+  coming.isLate = true
+  if (coming === readingAnswer) for (const one of waitingAnswers) one.isLate = true
+}
+
 /** Marks an answer about to sound as late too when the person is elsewhere, its audio ready. It says whether it is. */
 async function markLate ($: EngineInterface, coming?: ComingAnswer) {
   readingAnswer = coming
-  if (coming && await isPersonAway($)) coming.isLate = true
+  if (coming && await isPersonAway($)) missAnswers(coming)
   return coming?.isLate === true
 }
 
@@ -2852,12 +2858,11 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           replacing?.abort()
           onShown?.()
         }
-        // `terminal away`, `terminal here`: whether the person is out of the terminal's window, as the popup sees it.
-        if (line.startsWith('terminal ')) {
-          if (line.trim() === 'terminal away') outBy.add(controller)
-          else outBy.clear()
-          continue
-        }
+        // `terminal away`, `terminal here`: whether the person is out of the terminal's window, as the popup sees it;
+        // `media late`, said as it opens, tells it first.
+        const placed = line.trim()
+        if (placed === 'terminal away' || placed === 'media late') outBy.add(controller)
+        else if (placed === 'terminal here') outBy.clear()
         if (!control && viewing.sound === controller && line.startsWith('media ')) {
           const isOver = line.slice('media '.length).trim() === 'ended'
           const isAgain = !isOver && openedSound === undefined
@@ -2875,13 +2880,11 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           const said = line.slice('media '.length).trim()
           if (said === 'playing' || said === 'back' || said === 'paused' || said === 'late') {
             const isPaused = said === 'paused' || said === 'late'
-            if (said === 'late' && readingAnswer) readingAnswer.isLate = true
+            if (said === 'late' && readingAnswer) missAnswers(readingAnswer)
             await $.fs.write(control, isPaused ? 'pause' : 'play').catch(() => undefined)
             hasEnded = false
             await update($, speech, () => (isPaused ? 'paused' : 'playing'))
             if (said === 'playing') hearAnswers()
-            // One that ended with the person here, while this one opened, takes its place.
-            if (said === 'late') void readWaiting($)
           } else if (said === 'ended') {
             await $.fs.write(control, 'pause').catch(() => undefined)
             hasEnded = true

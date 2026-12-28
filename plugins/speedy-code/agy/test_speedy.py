@@ -656,6 +656,26 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.assertEqual(self.wait_for('playing'), 'playing')
         self.assertEqual((self.asked, self.still_waiting()), (['uno', 'tres'], ['dos']))
 
+    def test_the_answers_that_end_before_the_first_ones_popup_says_the_person_is_out_wait_with_it(self):
+        for unseen, texts in ((True, ['uno', 'dos', 'tres']), (False, ['cuatro', 'cinco', 'seis'])):
+            with self.subTest(unseen=unseen):
+                self.listen_to()
+                self.length, os.environ['FAKE_MAKE_DELAY'] = '30', '0.6'
+                if unseen:
+                    # herdr minimized: its popup alone knows.
+                    os.environ['FAKE_UNSEEN'] = '1'
+                for text in texts:
+                    self.narrator.answer(text)
+                # Told by the terminal, they left while it was made.
+                self.away = not unseen
+                self.assertEqual(self.wait_for('paused'), 'paused')
+                time.sleep(1)
+                self.assertEqual((self.asked, self.still_waiting(), [one.late for one in self.narrator.waiting]), (texts[:1], texts[1:], [True, True]))
+                self.narrator.silence()
+                self.assertEqual(self.wait_for('idle'), 'idle')
+                os.environ.pop('FAKE_UNSEEN', None)
+                self.away = False
+
     def test_what_a_popup_saw_of_the_window_goes_with_it(self):
         self.listen_to()
         self.length, os.environ['FAKE_UNSEEN'] = '30', '1'
