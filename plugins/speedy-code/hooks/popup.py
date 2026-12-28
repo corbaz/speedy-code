@@ -93,23 +93,57 @@ def page(name):
 
 
 _terminal = []
-# herdr's app, as macOS knows it.
+# herdr's app, as macOS knows it, and the names of its own program.
 HERDR = 'dev.herdr.app'
+HERDR_PROGRAMS = ('hc', 'herdr-core')
+# herdr attached in a terminal no window is found of (over ssh, in tmux): its popups are as any other's there.
+_unseen = []
+
+
+def herdr_clients():
+    """The processes that show herdr's terminals in another terminal (`hc attach`): its own program, started by one that
+    is not herdr's. Its server, which the system starts, is none, nor is an `hc` run inside one of its terminals."""
+    said = subprocess.run(['ps', '-Ao', 'pid=,ppid=,comm='], capture_output=True, text=True, errors='replace', timeout=2).stdout
+    line_of = {}
+    for one in said.splitlines():
+        pid, parent, name = (one.split(None, 2) + [''])[:3]
+        line_of[int(pid)] = int(parent), os.path.basename(name.strip())
+
+    def is_client(pid):
+        parent, name = line_of[pid]
+        if name not in HERDR_PROGRAMS or parent <= 1:
+            return False
+        while parent > 1 and parent in line_of:
+            parent, name = line_of[parent]
+            if name in HERDR_PROGRAMS:
+                return False
+        return True
+
+    return [pid for pid in line_of if is_client(pid)]
 
 
 def herdr_app():
-    """herdr's app, for a session of one of its terminals (HC_TERMINAL_ID): they live in a server of its own, that the
-    line of processes ends at. None in any other terminal, and while the app is closed."""
+    """The app herdr's terminals are seen in, for a session of one of them (HC_TERMINAL_ID): they live in a server of its
+    own, that the line of processes ends at. herdr's app, else the terminal it is attached in. None in any other
+    terminal, and while herdr is seen nowhere."""
     if not os.environ.get('HC_TERMINAL_ID'):
         return None
     import AppKit
     found = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(HERDR)
-    return found[0] if found else None
+    if found:
+        return found[0]
+    clients = herdr_clients()
+    for pid in clients:
+        app = terminal_app(pid)
+        if app is not None:
+            return app
+    _unseen[:] = clients
+    return None
 
 
 def is_lost(app):
-    """Whether the popup's terminal is closed for now, its session going on without it: herdr's app."""
-    return app is None and bool(os.environ.get('HC_TERMINAL_ID'))
+    """Whether the popup's terminal is closed for now, its session going on without it: herdr's, seen nowhere."""
+    return app is None and bool(os.environ.get('HC_TERMINAL_ID')) and not _unseen
 
 
 def terminal_app(start=None):
