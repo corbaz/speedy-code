@@ -64,14 +64,15 @@ closes it, as its ✕ does.
 - Reading an answer again reuses its audio for an hour: it starts at once.
 - An answer that ends while another audio is being made, sounds or is paused does not cut it: it waits, and is
   read once that one ends or its popup is closed. Several wait in order. ⏸ on one being made skips it, and what
-  is pressed by hand (⏵, a row of 📎, a voice's ▶) sounds at once, the ones waiting after it.
+  is pressed by hand (⏵, a row of 📎, a voice's ▶) sounds at once, the ones waiting after it. A sound or a video
+  opened from the explorer counts as one: the answers wait for its end, or for its popup to be closed.
 - A prompt of yours stops the narration and forgets the answers waiting, as 🔇, `/speedy stop` and 🧹 do. A
   background task's notification, another session's message or a scheduled prompt does not.
 - A short text whose language cannot be told (a phrase of few words) is read as it is too, never sent to be translated.
 - Every narration is kept in the history from the moment it starts, whole even when it is stopped halfway;
   the same text read again is kept once.
 - The history is each project's own: the git repository the session works in (a worktree's is its repository's),
-  else its folder. The last 10 of each are kept, in `speedy-code/audio/<the project's path>` under the app data,
+  else its folder. The last 10 of each are kept, in `speedy-code/audio/<the project's path and a sum of it>` under the app data,
   and agy in the same project shows the same ones. The audios kept before this, in `speedy-code/audio` itself,
   say no project: they stay on disk and are not listed.
 - A session resumed from another folder goes back to its own: the mod keeps the folder of each session 📍 moved

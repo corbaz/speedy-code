@@ -57,7 +57,8 @@ Saved across sessions, in the plugin store (`~/.claude/plugins/store/speedy-code
 
 1. `turn.complete` hands the answer to `readAnswer()`, which queues it; `readWaiting()` takes the first when
    nothing is made nor listened to, and is called again as each audio ends. `plain()` strips markdown. A press of
-   the person's goes straight to `narrate()` or the player, and `prompt.submit` empties the queue only for a
+   the person's goes straight to `narrate()` or the player, a sound or a video opened in the popup holds the voice
+   until its `media ended` or its close (`openedSound`), and `prompt.submit` empties the queue only for a
    prompt of theirs (`e.origin.kind`).
 2. In the language narrated in and up to 3000 characters (`guessLanguage()` counts stopwords): read
    as it is. Otherwise Haiku translates it (short) or summarizes it (long). The narration is kept,
@@ -73,7 +74,9 @@ Saved across sessions, in the plugin store (`~/.claude/plugins/store/speedy-code
    instead of ending the narration.
 6. Switching off while it reads pauses (the audio is kept); switching on goes on.
 7. `history.py` joins the parts into the project's own folder, `speedy-code/audio/<projectKey()>` under the app
-   data, and keeps the newest 10 there. agy's `project_key()` and OpenCode's and Pi's `projectKey()` name it the same.
+   data, and keeps the newest 10 there. The name is the path, to be read, and
+   a sum of it (`mi-app` and `mi/app` read the same); agy's `project_key()` and OpenCode's and Pi's `projectKey()`
+   name it the same.
 
 ## Dictation
 

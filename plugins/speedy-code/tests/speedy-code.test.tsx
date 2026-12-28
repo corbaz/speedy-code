@@ -23,7 +23,7 @@ const PLACED: Array<{ text: string; place?: string; key?: string; timeoutMs?: nu
  * holding what `git log` prints), one with none (`empty`), or no repository (`none`); `asked` is each folder it was asked in.
  */
 /** What the model answers, when a test changes it midway; undefined: the one its world was given. */
-const MODEL = { reply: undefined as string | undefined }
+const MODEL = { reply: undefined as string | undefined, deaf: undefined as Promise<void> | undefined }
 /** Whether the next writes of `stop` to a capture's control file fail. */
 const STOP_WRITE = { fails: false, plays: false }
 const COMMITS = { mode: '' as '' | 'list' | 'empty' | 'none' | 'failed' | 'missing', log: '', asked: [] as string[], inits: [] as Array<{ env?: Record<string, string>; timeoutMs?: number } | undefined> }
@@ -56,7 +56,7 @@ const SETUP = { ran: [] as string[] }
  * popups of an opener's list; from the `failFrom`th one, `fail` makes each not start (`throw`) or end before it is up
  * (`silent`). `closesWaiting`: a popup that said a step is then closed, as the person closing it would.
  */
-const VIEWER = { says: '', stays: false, next: [] as string[], isLate: false, later: '', open: 0, started: 0, fail: '' as '' | 'throw' | 'silent', failFrom: 99, closesWaiting: false }
+const VIEWER = { says: '', stays: false, next: [] as string[], media: [] as string[], isLate: false, later: '', open: 0, started: 0, fail: '' as '' | 'throw' | 'silent', failFrom: 99, closesWaiting: false }
 /** What find_files.py says, a line each, and what each search was asked. */
 const FINDER = { lines: [] as string[], asked: [] as Array<Record<string, string>>, isLong: false }
 /** The control file of a sound about to start, written once `gate` opens: what sounded ended and the new one is not up yet. */
@@ -436,8 +436,9 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.complete', (_, e) => ({ text: e.reason === 'answer' ? e.answer : '' }))
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     prompts.push(String(e.prompt))
+    if (MODEL.deaf) await MODEL.deaf
     return { value: { isAnswered: true, text: MODEL.reply ?? reply, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
   })
   const listened: string[][] = []
@@ -538,8 +539,8 @@ function world (on: On, store: Record<string, unknown>, reply = '', talks = { on
         let isStepped = false
         while (VIEWER.stays) {
           await clock.sleep(100)
-          // What a test hands is for the popup that sounds a narration: one that shows a file says its dots alone.
-          const handed = e.env?.SPEEDY_CONTROL && !isStepped ? VIEWER.next.shift() : undefined
+          // What a test hands: `next` for the popup that sounds a narration, `media` for one that shows a file.
+          const handed = isStepped ? undefined : e.env?.SPEEDY_CONTROL ? VIEWER.next.shift() : VIEWER.media.shift()
           if (handed?.startsWith('step ')) isStepped = true
           yield { stream: 'stdout' as const, text: `${handed ?? '.'}\r\n` }
           if (isStepped && VIEWER.closesWaiting) break
@@ -876,6 +877,82 @@ test('a narration the person presses still takes the place of the one sounding a
   await ui.unmount()
 })
 
+test('a sound or a video the person opens takes the voice: the answers wait for its end, or its popup’s, and none closes it', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, ended, made } = await readingSession($, on)
+  const tree = await $.ui.mount({ ...PANE, requestId: 'speedy-code-explorer', props: { ...PANE.props, title: 'Explorador', bodyColumns: 48 }, surface: 'terminal' })
+  const shown = () => w.spoken.flatMap(env => env.SPEEDY_FILE ? [/([^\\/-]+)[^\\/]*$/.exec(env.SPEEDY_FILE)?.[1]] : [])
+  SPEAKER.makes = true
+  VIEWER.stays = true
+  try {
+    await ended(FIRST)
+    await ended(SECOND)
+    // Opened while the first is read, it takes its place, and the second goes on waiting.
+    await openRow(tree, 'C:/datos/video.mp4')
+    await w.clock.advance(1000)
+    expect([made(), shown().at(-1), VIEWER.open]).toEqual([['Primera'], 'video.mp4', 1])
+    VIEWER.media.push('media paused')
+    await w.clock.advance(500)
+    expect(made()).toEqual(['Primera'])
+    // Its end lets the next one be read, in its place.
+    VIEWER.media.push('media ended')
+    await w.clock.advance(1000)
+    expect([made(), shown().at(-1), VIEWER.open]).toEqual([['Primera', 'Segunda'], 'Segunda', 1])
+    // An arrow from a video to a picture: nothing sounds any more, and the one that waited is read beside it.
+    await openRow(tree, 'C:/datos/otro.mp4')
+    await w.clock.advance(300)
+    await ended(THIRD)
+    expect(made()).toEqual(['Primera', 'Segunda'])
+    VIEWER.media.push(`next ${btoa('C:\\datos\\foto.png')}`)
+    await w.clock.advance(1500)
+    expect([made(), shown().slice(-2), VIEWER.open]).toEqual([['Primera', 'Segunda', 'Tercera'], ['foto.png', 'Tercera'], 2])
+  } finally {
+    SPEAKER.makes = false
+    VIEWER.stays = false
+    VIEWER.media.length = 0
+  }
+  await w.clock.advance(300)
+  await tree.unmount()
+  await ui.unmount()
+})
+
+test('🧹 ends the narration being made too: its popup does not come up after the others went', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, made } = await readingSession($, on)
+  SPEAKER.makes = true
+  SPEAKER.isSlow = true
+  try {
+    await answer($, FIRST)
+    await w.clock.advance(100)
+    expect(made()).toEqual(['Primera'])
+    await ui.post({ isClicked: true }, { in: 'speedy:closeall' })
+    SPEAKER.isSlow = false
+    await w.clock.advance(3000)
+    expect(w.spoken.some(env => env.SPEEDY_FILE)).toBe(false)
+  } finally {
+    SPEAKER.makes = false
+    SPEAKER.isSlow = false
+  }
+  await ui.unmount()
+})
+
+test('a narration the model never writes is given up after a while: the answers waiting are read', { timeoutMs: 30000 }, async ($, on) => {
+  const { w, ui, ended, made } = await readingSession($, on)
+  let hear = () => {}
+  MODEL.deaf = new Promise(resolve => { hear = resolve })
+  try {
+    await ended(`${FIRST} `.repeat(60))
+    await ended(SECOND)
+    await w.clock.advance(60000)
+    expect(made()).toEqual([])
+    await w.clock.advance(31000)
+    expect(made()).toEqual(['Segunda'])
+  } finally {
+    MODEL.deaf = undefined
+    hear()
+  }
+  await w.clock.advance(300)
+  await ui.unmount()
+})
+
 test('an answer that ends just as a press puts another sound in place of the one before waits for that one', { timeoutMs: 30000 }, async ($, on) => {
   on('fs.list', (_, e) => ({ value: e.path.replace(/\\/g, '/').includes('speedy-code/audio') ? [{ name: 'Guardado-26-11-19_20-30-00.mp3', kind: 'file', size: 1, mtimeMs: 0, isLink: false }] : [] }))
   const { w, ui, made } = await readingSession($, on)
@@ -968,7 +1045,7 @@ test('the audios are kept by repository: 📎 lists, keeps and clears only the o
   const audio = (name: string) => ({ name: `${name}-26-11-19_20-30-00.mp3`, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })
   on('fs.list', (_, e) => {
     const folder = /speedy-code\/audio(.*)$/.exec(e.path.replace(/\\/g, '/'))?.[1]
-    return { value: folder === '/c-www-mi-app' ? [audio('De-aquí')] : folder === '/c-www-otro' ? [audio('De-otro')] : folder === '' ? [audio('De-antes')] : [] }
+    return { value: folder === `/${projectKey('C:\\www\\Mi App')}` ? [audio('De-aquí')] : folder === `/${projectKey('C:\\www\\otro')}` ? [audio('De-otro')] : folder === '' ? [audio('De-antes')] : [] }
   })
   CLEARED.length = 0
   const { w, ui, ended } = await readingSession($, on)
@@ -983,24 +1060,27 @@ test('the audios are kept by repository: 📎 lists, keeps and clears only the o
     return [row, second === undefined]
   }
   await ended(FIRST)
-  expect(w.spoken[0]?.NARRATOR_SAVE_AS?.replace(/\\/g, '/')).toMatch(/\/speedy-code\/audio\/c-www-mi-app\/Primera-[^/]+\.mp3$/)
+  expect(w.spoken[0]?.NARRATOR_SAVE_AS?.replace(/\\/g, '/')).toMatch(/\/speedy-code\/audio\/c-www-mi-app-[0-9a-f]{8}\/Primera-[^/]+\.mp3$/)
   expect(await listed()).toEqual(['De-aquí', true])
   // In no repository, the folder the session works in.
   place.repo = null
   place.root = 'C:\\www\\otro'
   expect(await listed()).toEqual(['De-otro', true])
-  expect(CLEARED.map(path => path.replace(/\\/g, '/').replace(/^.*\/speedy-code/, 'speedy-code'))).toEqual(['speedy-code/audio/c-www-otro'])
+  expect(CLEARED.map(path => path.replace(/\\/g, '/').replace(/^.*\/speedy-code/, 'speedy-code'))).toEqual([`speedy-code/audio/${projectKey('C:\\www\\otro')}`])
   await ui.unmount()
 })
 
 test('a project’s folder of audios is named as its path, the same for every way of writing it', () => {
-  expect(projectKey('C:\\Users\\Sancho\\.claude\\local-mods')).toBe('c-users-sancho-claude-local-mods')
-  expect(projectKey('c:/users/sancho/.claude/local-mods/')).toBe('c-users-sancho-claude-local-mods')
-  expect(projectKey('/Users/ana/Canción nº 2')).toBe('users-ana-canción-nº-2')
-  expect(projectKey('/Users/ana/Cancio\u0301n')).toBe('users-ana-canción')
-  expect(projectKey('/')).toBe('root')
-  // A path too long for a file name keeps its end, which tells it from its neighbors.
-  expect(projectKey(`/${'a'.repeat(200)}/fin`)).toBe(`${'a'.repeat(96)}-fin`)
+  // The same names in agy's test_speedy.py and OpenCode's history.test.ts.
+  expect(projectKey('C:\\Users\\Sancho\\.claude\\local-mods')).toBe('c-users-sancho-claude-local-mods-f46a23bd')
+  expect(projectKey('c:/users/sancho/.claude/local-mods/')).toBe('c-users-sancho-claude-local-mods-f46a23bd')
+  expect(projectKey('/Users/ana/Canción nº 2')).toBe('users-ana-canción-nº-2-8823bdf3')
+  expect(projectKey('/Users/ana/Cancio\u0301n')).toBe('users-ana-canción-e73dd9b7')
+  expect(projectKey('/')).toBe('root-811c9dc5')
+  // A path too long for a file name keeps its end.
+  expect(projectKey(`/${'a'.repeat(200)}/fin`)).toBe(`${'a'.repeat(76)}-fin-c163d3ac`)
+  // Two projects whose paths differ in their marks alone.
+  expect([projectKey('C:\\www\\mi-app'), projectKey('C:\\www\\mi\\app')]).toEqual(['c-www-mi-app-dd9bccbd', 'c-www-mi-app-973f3c1b'])
 })
 
 test('clearing the history blanks the selection’s row too: nothing is left to read until another text is taken', { timeoutMs: 30000 }, async ($, on) => {

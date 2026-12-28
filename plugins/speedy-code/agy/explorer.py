@@ -504,6 +504,13 @@ def find_files():
     return _FIND
 
 
+def is_played(path):
+    """Whether the viewer plays the file: a sound or a video (register.tsx: popupKind)."""
+    find, name = find_files(), os.path.basename(path.replace('\\', '/')).lower()
+    stem, dot, kind = name.rpartition('.')
+    return bool(stem) and kind in find.VIDEOS | find.AUDIOS and not name.endswith(find.CODE_NOT_VIDEO)
+
+
 def filter_pattern(text):
     """A pattern as typed in the field: its spaces and quotes off."""
     return re.sub(r'^["\']+|["\']+$', '', text.strip()).strip()

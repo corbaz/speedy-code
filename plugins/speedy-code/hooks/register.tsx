@@ -611,7 +611,8 @@ async function openMenu ($: EngineInterface, which: Exclude<Menu, ''>) {
   // The narrations kept are read when the menu opens, so it lists what is on disk now.
   if (which === 'history') {
     const found = await listClips($)
-    await update($, clips, () => withStarted(found))
+    const dir = await historyDir($)
+    await update($, clips, () => withStarted(found, dir))
     // It opens on the audios, whatever it showed last.
     await update($, commitView, now => ({ ...now, isOpen: false }))
   }
@@ -1185,7 +1186,7 @@ async function readWaiting ($: EngineInterface) {
     startingSounds += 1
     try {
       const now = await read($, speech)
-      const isFree = startingSounds === 1 && current === undefined && (now === 'idle' || (now === 'paused' && hasEnded))
+      const isFree = startingSounds === 1 && openedSound === undefined && current === undefined && (now === 'idle' || (now === 'paused' && hasEnded))
       const answer = isFree ? waitingAnswers.shift() : undefined
       if (answer !== undefined) void narrate($, answer, '', true)
     } finally {
@@ -1279,20 +1280,30 @@ export function narrationAsk (text: string, lang: string, target: string, mode: 
 }
 
 /** Writes the narration of `answer` in the language narrated in, as `mode` tells: as it is, or by Haiku. */
+/** How long the model has to write a narration, as in agy. */
+const NARRATION_ASK_MS = 90000
+
 async function narrationOf ($: EngineInterface, answer: string, lang: string, signal: AbortSignal, mode: NarrationMode = 'answer') {
   const text = mode === 'whole' || mode === 'commit' ? cutWhole(plain(answer)) : plain(answer)
   if (!text) return ''
   const prompt = narrationAsk(text, lang, language(lang)?.[2] ?? 'Spanish', mode)
   if (!prompt) return text
-  const reply = await $.model.complete({
+  if (signal.aborted) return ''
+  // One that never answers is given up: the answers waiting would wait for it.
+  const asked = new AbortController()
+  const giveUp = () => asked.abort()
+  signal.addEventListener('abort', giveUp, { once: true })
+  void $.clock.sleep(NARRATION_ASK_MS, { signal: asked.signal }).then(giveUp, () => undefined)
+  const late = new Promise<undefined>(resolve => { asked.signal.addEventListener('abort', () => resolve(undefined), { once: true }) })
+  const reply = await Promise.race([late, $.model.complete({
     model: 'haiku',
     effort: 'low',
     // A whole text translated is as long as it is: up to WHOLE_READ characters, some 2500 words.
     maxTokens: mode === 'whole' || mode === 'commit' ? 4000 : 2000,
     system: 'You turn an assistant reply into text a speech synthesizer reads aloud. Plain sentences only: no markdown, lists, emojis or code; no URLs, file paths or hashes spelled out. Answer with the text alone.',
     prompt
-  }, { signal })
-  return reply.isAnswered ? reply.text.trim() : ''
+  }, { signal: asked.signal })]).finally(giveUp)
+  return reply?.isAnswered ? reply.text.trim() : ''
 }
 
 /**
@@ -1361,7 +1372,7 @@ async function narrate ($: EngineInterface, answer: string, source = '', inPopup
       await update($, clipNow, () => kept)
       if (saveAs) {
         startedClips.add(saveAs)
-        await update($, clips, list => withStarted(list))
+        await update($, clips, list => withStarted(list, saveAs.slice(0, saveAs.lastIndexOf('/'))))
       }
     }
     // Only made when it goes to the popup, which needs the file it is kept in.
@@ -1460,10 +1471,10 @@ async function pressSample ($: EngineInterface, voice: Voice) {
 /** The narrations started and listed before their file is written: a selection read shows in the history at once. */
 const startedClips = new Set<string>()
 
-/** The list with the narrations started and not yet on the disk on top, newest first; one found there is no longer waited for. */
-function withStarted (list: HistoryClip[]) {
+/** The list of the audios of `dir` with the narrations started there and not yet on the disk on top, newest first; one found there is no longer waited for. */
+function withStarted (list: HistoryClip[], dir: string) {
   for (const clip of list) startedClips.delete(clip.path)
-  const started = [...startedClips].reverse().map(path => ({ path, name: (path.split('/').pop() ?? path).replace(/\.mp3$/i, '') }))
+  const started = [...startedClips].filter(path => path.startsWith(`${dir}/`)).reverse().map(path => ({ path, name: (path.split('/').pop() ?? path).replace(/\.mp3$/i, '') }))
   return [...started, ...list].slice(0, HISTORY_LENGTH)
 }
 
@@ -1472,7 +1483,8 @@ async function refreshClipsLater ($: EngineInterface) {
   await new Promise(resolve => setTimeout(resolve, 1500))
   if ((await read($, menu)) !== 'history') return
   const found = await listClips($)
-  await update($, clips, () => withStarted(found))
+  const dir = await historyDir($)
+  await update($, clips, () => withStarted(found, dir))
 }
 
 async function control ($: EngineInterface, asked: 'pause' | 'play') {
@@ -1560,12 +1572,20 @@ export function historySplit (name: string) {
   return match ? { description: name.slice(0, match.index), stamp: match[1] ?? '' } : { description: name, stamp: '' }
 }
 
-/** How much of a project's path names its folder of audios: its end, which tells it from its neighbors. */
-const PROJECT_KEY_LENGTH = 100
+/** How much of a project's path is read in the name of its folder of audios: its end. */
+const PROJECT_KEY_LENGTH = 80
 
-/** The name a project's folder of audios has, from its path: `C:\\www\\Mi App` is `c-www-mi-app`. agy's speedy.py names it the same. */
+/**
+ * The name a project's folder of audios has: its path, to be read (`C:\\www\\Mi App` is `c-www-mi-app`), and a sum of
+ * it (FNV-1a), as `mi-app` and `mi\\app` read the same. agy's speedy.py and OpenCode's history.ts name it the same.
+ */
 export function projectKey (folder: string) {
-  return folder.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(-PROJECT_KEY_LENGTH).replace(/^-+/, '') || 'root'
+  const path = folder.normalize('NFC').toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '')
+  const name = path.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')
+  const end = [...name].slice(-PROJECT_KEY_LENGTH).join('').replace(/^-+/, '') || 'root'
+  let sum = 0x811c9dc5
+  for (const char of path) sum = Math.imul(sum ^ (char.codePointAt(0) ?? 0), 0x01000193) >>> 0
+  return `${end}-${sum.toString(16).padStart(8, '0')}`
 }
 
 /** The folder the project's narrations are kept in, under the app data: the repository's the session works in, else its folder's. */
@@ -2565,6 +2585,8 @@ async function draftImage ($: EngineInterface, id: number) {
  * file looked at does not stop what is sounding.
  */
 const viewing: { sound?: AbortController; page?: AbortController } = {}
+/** The popup of a sound or a video the person opened, while it is listened to: until its end, or its popup's. The answers wait for it. */
+let openedSound: AbortController | undefined
 
 /** The files the viewer plays, as view_file.ps1 and view_readers.py list them. */
 const PLAYED_EXTENSIONS = new Set([
@@ -2708,9 +2730,12 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
   else {
     if (viewing[kind] !== replacing) viewing[kind]?.abort()
     viewing[kind] = controller
+    if (kind === 'sound') openedSound = control ? undefined : controller
   }
   if (control) popupPlay = controller
   try {
+    // A sound or a video opened takes the place of what is read, or made to be read.
+    if (openedSound === controller) await stop($)
     const isWindows = (await osNow($)) === 'windows'
     // On macOS view.py and view_file.py draw the popups view.ps1 and view_file.ps1 draw on Windows.
     const macPopup = isWindows ? '' : `${$.plugin.root}/hooks/${script === 'view.ps1' ? 'view.py' : 'view_file.py'}`
@@ -2740,6 +2765,14 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
           steps?.onUp()
           replacing?.abort()
           onShown?.()
+        }
+        if (!control && viewing.sound === controller && line.startsWith('media ')) {
+          const isOver = line.slice('media '.length).trim() === 'ended'
+          // Played again after its end: it takes the voice again.
+          if (!isOver && openedSound === undefined) await stop($)
+          openedSound = isOver ? undefined : controller
+          if (isOver) void readWaiting($)
+          continue
         }
         // `media playing`, `media paused`, `media ended`: the popup's own button, or its sound's end. The
         // control file is set to match, so the next pause or play asked from here is a change the popup sees.
@@ -2825,8 +2858,9 @@ async function runViewer ($: EngineInterface, script: 'view.ps1' | 'view_file.ps
       await update($, clipNow, () => '')
       await update($, speech, () => 'idle')
     }
-    // Closed by the person, not by the mod: the answers that waited for its sound go on.
-    if (kind === 'sound' && !controller.signal.aborted) void readWaiting($)
+    if (openedSound === controller) openedSound = undefined
+    // The answers that waited for its sound go on, unless another one took its place.
+    if (kind === 'sound') void readWaiting($)
   }
 }
 
@@ -5105,7 +5139,7 @@ async function ownDrives ($: EngineInterface, os: Os) {
  * images copied end; every pane beside the chat but the explorer's closes.
  */
 async function closeAll ($: EngineInterface) {
-  waitingAnswers = []
+  await silence($)
   const shown = await read($, menu)
   if (shown) await closeMenu($, shown)
   for (const popup of [viewing.sound, viewing.page, popupPlay, copiesPopup, ...capturePopups]) popup?.abort()

@@ -474,15 +474,20 @@ def history_split(name):
     return (name[:found.start()], found.group(1)) if found else (name, '')
 
 
-# How much of a project's path names its folder of audios: its end, which tells it from its neighbors.
-PROJECT_KEY_LENGTH = 100
+# How much of a project's path is read in the name of its folder of audios: its end.
+PROJECT_KEY_LENGTH = 80
 
 
 def project_key(folder):
-    """The name a project's folder of audios has, from its path: `C:\\www\\Mi App` is `c-www-mi-app`. As
-    register.tsx names it (projectKey): Claude Code and agy keep one history of a project."""
-    name = re.sub(r'[\W_]+', '-', unicodedata.normalize('NFC', folder).lower()).strip('-')
-    return name[-PROJECT_KEY_LENGTH:].lstrip('-') or 'root'
+    """The name a project's folder of audios has: its path, to be read (`C:\\www\\Mi App` is `c-www-mi-app`), and a
+    sum of it (FNV-1a), as `mi-app` and `mi\\app` read the same. As register.tsx names it (projectKey): Claude Code
+    and agy keep one history of a project."""
+    path = unicodedata.normalize('NFC', folder).lower().replace('\\', '/').rstrip('/')
+    total = 0x811c9dc5
+    for char in path:
+        total = (total ^ ord(char)) * 0x01000193 & 0xffffffff
+    name = re.sub(r'[\W_]+', '-', path).strip('-')[-PROJECT_KEY_LENGTH:].lstrip('-')
+    return '%s-%08x' % (name or 'root', total)
 
 
 def project_folder(folder):
@@ -505,9 +510,17 @@ def project_folder(folder):
         at = above
 
 
+def folder_worked_in():
+    """The folder agy works in. macOS lets it be deleted meanwhile (a worktree removed): then, as it was called."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return os.environ.get('PWD') or os.path.expanduser('~')
+
+
 def audio_dir(folder=None):
     """The folder the narrations of the project `folder` is in are kept in: the one worked in, when none is given."""
-    return os.path.join(AUDIO_DIR, project_key(project_folder(folder or os.getcwd())))
+    return os.path.join(AUDIO_DIR, project_key(project_folder(folder or folder_worked_in())))
 
 
 def list_clips(folder=None):
@@ -970,6 +983,14 @@ class Answers:
 # ---- The narrator --------------------------------------------------------------------------------------
 
 
+def remove_file(path):
+    """`path`, gone: nothing is said of one that was not there, or of no path at all."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 class Narrator:
     """The voice, as Claude Code's speedy plays it on Windows: speak.ps1 makes the narration (kept in the 📎
     history) and view_file.ps1 plays it in its player popup, whose bar pauses, seeks and sets the speed; a
@@ -1001,6 +1022,10 @@ class Narrator:
         # popup came to its end; the popup stays up, paused there, and nothing is listened to.
         self.waiting = []
         self.ended = False
+        # What else the person listens to (a voice's sample, a sound or a video opened): each says whether it
+        # sounds, and the answers wait while one does. `press` is told a reading the person asked for starts.
+        self.others = []
+        self.press = lambda: None
 
     def set(self, state, source=None, serial=None, ended=False):
         with self.lock:
@@ -1023,7 +1048,9 @@ class Narrator:
     def read_waiting(self):
         """Reads the answer that waits first, when nothing is made nor listened to."""
         with self.lock:
-            if not self.waiting or not (self.state == 'idle' or self.state == 'paused' and self.ended):
+            if not self.waiting or any(sounds() for sounds in self.others):
+                return
+            if not (self.state == 'idle' or self.state == 'paused' and self.ended):
                 return
             text = self.waiting.pop(0)
             # Its turn is taken before the lock is let go: an answer that ends now waits for this one, and a press
@@ -1074,9 +1101,13 @@ class Narrator:
 
     def stop(self):
         """Ends what is made or sounds; the answers waiting go on."""
-        self.start()
-        self.forget_control()
-        self.set('idle', '')
+        with self.lock:
+            # All at once: an answer that ends meanwhile finds the voice idle, and what it starts is left alone.
+            _, over = self._take(state='idle')
+            control, self.control = self.control, ''
+        self._end(over)
+        remove_file(control)
+        self.read_waiting()
 
     def new_control(self):
         self.forget_control()
@@ -1089,11 +1120,7 @@ class Narrator:
 
     def forget_control(self):
         """The control file of the narration before, gone: each narration leaves its own."""
-        if self.control:
-            try:
-                os.remove(self.control)
-            except OSError:
-                pass
+        remove_file(self.control)
 
     def word(self, word):
         try:
@@ -1103,20 +1130,24 @@ class Narrator:
             pass
 
     def pause(self):
+        serial = self.serial
         if self.state == 'playing':
             self.word('pause')
-            self.set('paused')
+            self.set('paused', serial=serial)
 
     def resume(self):
+        serial = self.serial
         if self.state == 'paused':
             self.word('play')
-            self.set('playing')
+            self.set('playing', serial=serial)
 
     def narrate(self, text, mode='answer', source='answer', lang=None, title='', hold=False):
         """Reads `text` aloud, ending what was read before; it goes to the 📎 history. In `lang`, with its voice,
         when given (else the narrator's); with a `title`, the popup shows it and has the arrows that tell `on_step`;
         with `hold`, the popup before stays up until this one is."""
-        self._begin(text, mode, source, self.start(hold, 'thinking', source), lang, title)
+        serial = self.start(hold, 'thinking', source)
+        self.press()
+        self._begin(text, mode, source, serial, lang, title)
 
     def _begin(self, text, mode, source, serial, lang=None, title=''):
         threading.Thread(target=self._narrate_guarded, args=(text, mode, source, serial, lang, title),
@@ -1189,6 +1220,7 @@ class Narrator:
     def play_clip(self, path, source=None):
         """Plays a narration kept, from its start, in the player popup."""
         serial = self.start(state='playing', source=path if source is None else source)
+        self.press()
         threading.Thread(target=self._view, args=(path, serial), daemon=True).start()
 
     def _view(self, path, serial, voice=None, title=''):
@@ -1374,10 +1406,11 @@ def voice_sample(voice):
 
 class Sampler:
     """The ▶ of a voice in the menu: its sample, made once and kept (speak.ps1, as Claude Code's speedy says
-    it), said again from there; pressed while it sounds, it stops. `voice` is the one sounding ('' none)."""
+    it), said again from there; pressed while it sounds, it stops. `voice` is the one sounding ('' none).
+    `began` is told one was asked for, `over` that none sounds any more."""
 
-    def __init__(self, changed):
-        self.changed = changed
+    def __init__(self, changed, began=lambda: None, over=lambda: None):
+        self.changed, self.began, self.over = changed, began, over
         self.voice = ''
         self.process = None
         self.lock = threading.Lock()
@@ -1388,7 +1421,10 @@ class Sampler:
             self.voice = '' if sounding == voice['value'] else voice['value']
         kill(process)
         self.changed()
-        if sounding != voice['value']:
+        if sounding == voice['value']:
+            self.over()
+        else:
+            self.began()
             threading.Thread(target=self._say, args=(voice,), daemon=True).start()
 
     def _say(self, voice):
@@ -1411,11 +1447,13 @@ class Sampler:
             if self.process is process:
                 self.process, self.voice = None, ''
         self.changed()
+        self.over()
 
     def stop(self):
         with self.lock:
             process, self.process, self.voice = self.process, None, ''
         kill(process)
+        self.over()
 
 
 # ---- The networks -------------------------------------------------------------------------------------

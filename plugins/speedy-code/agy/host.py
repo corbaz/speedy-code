@@ -1614,7 +1614,11 @@ class Host:
         self.voice_tab = None
         self.voice_gender = 'Female'
         self.voice_page = 0
-        self.sampler = speedy.Sampler(lambda: self.show_menu('voice'))
+        self.sampler = speedy.Sampler(lambda: self.show_menu('voice'), self.narrator.stop, self.narrator.read_waiting)
+        # A sample, and a sound or a video opened, take the place of what is read, and the answers wait for them.
+        self.viewer_sounds = False
+        self.narrator.others = [lambda: bool(self.sampler.voice), lambda: self.viewer_sounds]
+        self.narrator.press = self.end_other_sounds
         self.voice = speedy.voice_now()
         # Redes: the accounts kept in Claude Code's ⚙ → Redes Sociales that make a link.
         self.socials = speedy.linked_accounts(speedy.claude_settings().get('socials') or {})
@@ -2653,6 +2657,21 @@ class Host:
         if explorer is not None:
             self.explorer_did(explorer.run_tool(key, path))
 
+    def end_other_sounds(self):
+        """A reading asked for takes the place of a voice's sample, and of a sound or a video opened."""
+        self.sampler.stop()
+        if self.viewer_sounds:
+            speedy.kill(self.viewer)
+
+    def viewer_heard(self, sounds):
+        """Whether the file opened is one that sounds, and has not come to its end."""
+        was, self.viewer_sounds = self.viewer_sounds, sounds
+        if sounds and not was:
+            self.sampler.stop()
+            self.narrator.stop()
+        elif not sounds:
+            self.narrator.read_waiting()
+
     def view_file(self, path, among=None):
         """A file of the explorer in the viewer popup (view_file.ps1), the one before it closed: its arrows go
         through the others of its kind in its folder (or those the filter found); Copiar puts text or a picture
@@ -2673,11 +2692,13 @@ class Host:
         if among:
             env['SPEEDY_AMONG'] = base64.b64encode('\n'.join(os.path.basename(one) for one in among).encode('utf-8')).decode('ascii')
         try:
-            process = speedy.spawn(speedy.script('view_file.ps1'), env)
+            process = self.viewer = speedy.spawn(speedy.script('view_file.ps1'), env)
         except OSError as error:
+            self.viewer = None
+            self.viewer_heard(False)
             self.say('no pude abrir %s: %s' % (os.path.basename(path), error))
             return
-        self.viewer = process
+        self.viewer_heard(explorer_module().is_played(local))
         showing = path
         for line in speedy.lines_of(process):
             word, _, value = line.strip().partition(' ')
@@ -2690,6 +2711,9 @@ class Host:
                     if self.explorer is not None:
                         self.explorer.mark_viewed(shown)
                         self.draw_explorer()
+            elif word == 'media':
+                if self.viewer is process:
+                    self.viewer_heard(value != 'ended')
             elif word == 'copied':
                 text = speedy.from_base64(value)
                 if text and self.prompt_ready():
@@ -2705,6 +2729,7 @@ class Host:
                     threading.Thread(target=self.show_info, args=(path if remote else shown,), daemon=True).start()
         if self.viewer is process:
             self.viewer = None
+            self.viewer_heard(False)
         # The popup closed: its file is no more the one looked at, and the folder it is in is the row selected.
         if self.explorer is not None and self.viewer is None:
             self.explorer.unmark_viewed(showing)

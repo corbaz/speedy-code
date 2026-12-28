@@ -1589,6 +1589,8 @@ class ExplorerPanel(unittest.TestCase):
     def fake(self):
         """A host with a window that writes into a list, a pty that remembers its sizes and no menu."""
         one = object.__new__(host.Host)
+        one.viewer_sounds, one.narrator = False, host.speedy.Narrator(lambda: None, lambda note: None, lambda: {})
+        one.sampler = host.speedy.Sampler(lambda: None)
         one.written, one.sizes, one.notes = [], [], []
         one.console = type('Window', (), {'write': lambda self, text: one.written.append(text)})()
         one.pty = type('Pty', (), {'setwinsize': lambda self, rows, cols: one.sizes.append((rows, cols))})()
@@ -1850,6 +1852,31 @@ class ExplorerPanel(unittest.TestCase):
         self.assertEqual(envs[0]['SPEEDY_SIBLINGS'], '1')
         self.assertNotIn('SPEEDY_TITLE', envs[0])
         self.assertNotIn('SPEEDY_STEPS', envs[0])
+
+    def test_a_video_opened_takes_the_voice_and_the_answers_wait_for_its_end_or_its_popups(self):
+        one, did = self.fake(), []
+        one.explorer, one.viewer, one.viewer_sounds = None, None, False
+        one.sign, one.voice = lambda: {}, ('es', 'voz')
+        one.narrator = type('Voice', (), {'stop': lambda self: did.append('stop'),
+                                          'read_waiting': lambda self: did.append(('free', not one.viewer_sounds))})()
+        one.sampler = type('Sampler', (), {'stop': lambda self: did.append('sample')})()
+        says = []
+
+        def lines(process):
+            for said in says:
+                did.append(said)
+                yield said
+        with mock.patch.object(host.speedy, 'spawn', lambda script, env: type('Popup', (), {'poll': lambda self: 0})()), \
+                mock.patch.object(host.speedy, 'lines_of', lines), mock.patch.object(host.speedy, 'kill', lambda process: None):
+            says[:] = ['shown', 'media playing', 'media paused', 'media ended', 'media playing']
+            one.view_file('C:\\x\\boca.mp4')
+            self.assertEqual(did, ['sample', 'stop', 'shown', 'media playing', 'media paused', 'media ended', ('free', True),
+                                   'media playing', 'sample', 'stop', ('free', True)])
+            did.clear()
+            says[:] = ['shown']
+            one.view_file('C:\\x\\foto.png')
+            self.assertNotIn('stop', did)
+        self.assertEqual((one.viewer, one.viewer_sounds), (None, False))
 
     def test_the_viewer_marks_the_file_it_shows_and_the_mark_goes_when_the_popup_closes(self):
         one = self.fake()
@@ -2162,6 +2189,20 @@ class Footer(unittest.TestCase):
         one.flash('copy', 'speedy: algo pasó')
         self.assertNotIn('algo pasó', ''.join(written))
         self.assertEqual(one.flashed, 'copy')
+
+    def test_the_narrator_off_forgets_the_answers_waiting_and_pauses_the_one_read(self):
+        one, _ = self.fake(True, True)
+        folder = tempfile.mkdtemp()
+        try:
+            one.settings, one.narrator_on = host.speedy.Settings(folder), True
+            narrator = one.narrator = host.speedy.Narrator(lambda: None, lambda note: None, lambda: {})
+            narrator.state, narrator.waiting = 'playing', ['uno', 'dos']
+            one.press_switch()
+            self.assertEqual((one.narrator_on, narrator.state, narrator.waiting), (False, 'paused', []))
+            one.press_switch()
+            self.assertEqual((one.narrator_on, narrator.state, narrator.waiting), (True, 'playing', []))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def test_settings_switch_notices_and_status_line(self):
         folder = tempfile.mkdtemp()

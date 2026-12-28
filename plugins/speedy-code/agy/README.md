@@ -103,8 +103,8 @@ one starts without asking.
 ## The answers that wait, and each project's audios
 
 An answer that ends while another audio is being made, sounds or is paused waits for it, in order, and is read
-once that one ends or its popup is closed; what is pressed by hand sounds at once. 🔇, 🧹 and the exit forget the
-ones waiting. 📎 lists, and 🗑️ clears, only the audios of the project agy works in: its git repository, else its
+once that one ends or its popup is closed; what is pressed by hand sounds at once. A voice's sample and a sound
+or a video opened from the explorer count as one. 🔇, 🧹 and the exit forget the ones waiting. 📎 lists, and 🗑️ clears, only the audios of the project agy works in: its git repository, else its
 folder, the same ones Claude Code shows there.
 
 ## The audio history's commits, and the microphone

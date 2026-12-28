@@ -174,11 +174,13 @@ class Texts(unittest.TestCase):
 
     def test_the_audios_are_kept_by_project_the_repository_or_the_folder_itself(self):
         # register.tsx names them the same (projectKey): Claude Code and agy keep one history of a project.
-        for path, key in (('C:\\Users\\Sancho\\.claude\\local-mods', 'c-users-sancho-claude-local-mods'),
-                          ('c:/users/sancho/.claude/local-mods/', 'c-users-sancho-claude-local-mods'),
-                          ('/Users/ana/Canción nº 2', 'users-ana-canción-nº-2'),
-                          ('/Users/ana/Cancio\u0301n', 'users-ana-canción'), ('/', 'root'),
-                          ('/%s/fin' % ('a' * 200), 'a' * 96 + '-fin')):
+        for path, key in (('C:\\Users\\Sancho\\.claude\\local-mods', 'c-users-sancho-claude-local-mods-f46a23bd'),
+                          ('c:/users/sancho/.claude/local-mods/', 'c-users-sancho-claude-local-mods-f46a23bd'),
+                          ('/Users/ana/Canción nº 2', 'users-ana-canción-nº-2-8823bdf3'),
+                          ('/Users/ana/Cancio\u0301n', 'users-ana-canción-e73dd9b7'), ('/', 'root-811c9dc5'),
+                          ('/%s/fin' % ('a' * 200), 'a' * 76 + '-fin-c163d3ac'),
+                          ('C:\\www\\mi-app', 'c-www-mi-app-dd9bccbd'),
+                          ('C:\\www\\mi\\app', 'c-www-mi-app-973f3c1b')):
             self.assertEqual(speedy.project_key(path), key)
         with tempfile.TemporaryDirectory() as root:
             repo, other, worktree = (os.path.join(root, name) for name in ('repo', 'other', 'tree'))
@@ -193,6 +195,12 @@ class Texts(unittest.TestCase):
                      (repo, os.path.join(repo, 'src', 'deep'), other, os.path.join(worktree, 'src'), os.path.join(repo, 'module'))]
             self.assertEqual(found, [folder.replace('\\', '/') for folder in
                                      (repo, repo, other, repo, os.path.join(repo, 'module'))])
+
+    def test_a_folder_worked_in_that_is_gone_still_names_its_audios(self):
+        with unittest.mock.patch.object(speedy.os, 'getcwd', side_effect=FileNotFoundError), \
+                unittest.mock.patch.dict(os.environ, {'PWD': os.path.abspath(os.sep + 'gone')}):
+            self.assertEqual(speedy.audio_dir(), speedy.audio_dir(os.path.abspath(os.sep + 'gone')))
+            self.assertEqual(speedy.list_clips(), [])
 
     def test_the_audios_listed_and_cleared_are_the_ones_of_the_folder_worked_in(self):
         was = os.getcwd()
@@ -503,6 +511,53 @@ time.sleep(float(os.environ.get('FAKE_STAY', '0.3')))
         self.narrator.answer('cuatro')
         self.assertTrue(self.until(lambda: self.asked == ['tres', 'cuatro']))
         self.assertTrue(self.until(lambda: self.narrator.state == 'idle'))
+
+    def test_a_voices_sample_takes_the_voice_and_the_answers_wait_for_it(self):
+        self.listen_to()
+        self.length = '30'
+        voice = {'value': 'es-AR-ElenaNeural', 'name': 'Elena', 'lang': 'es', 'gender': 'Female'}
+        real = speedy.script
+        # The sample sounds as long as its popup would.
+        speedy.script = lambda name, sta=False: [sys.executable, '-c', 'import time; time.sleep(60)'] if name == 'speak.ps1' and not self.asked else real(name, sta)
+        sampler = speedy.Sampler(lambda: None, self.narrator.stop, self.narrator.read_waiting)
+        self.addCleanup(sampler.stop)
+        self.narrator.others = [lambda: bool(sampler.voice)]
+        self.narrator.press = sampler.stop
+        sampler.press(voice)
+        self.assertTrue(self.until(lambda: sampler.process is not None))
+        self.narrator.answer('uno')
+        self.narrator.answer('dos')
+        time.sleep(0.3)
+        self.assertEqual((self.asked, self.narrator.state, sampler.voice), ([], 'idle', voice['value']))
+        # Pressed again it stops, and the first answer is read.
+        sampler.press(voice)
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual((self.asked, sampler.voice), (['uno'], ''))
+        # Another sample ends what is read; a reading asked for ends the sample, and is the one read.
+        self.asked.clear()
+        sampler.press(voice)
+        self.assertEqual((self.narrator.state, self.narrator.waiting), ('idle', ['dos']))
+        self.assertTrue(self.until(lambda: sampler.process is not None))
+        self.narrator.narrate('pulsado', 'whole', 'clipboard')
+        self.assertEqual((sampler.voice, self.narrator.waiting), ('', ['dos']))
+        self.assertTrue(self.until(lambda: self.asked == ['pulsado']))
+
+    def test_answers_that_end_just_as_the_person_stops_what_is_over_are_read_in_order(self):
+        self.listen_to()
+        self.length = '30'
+        # Its sound came to its end, its popup still up; as ■ closes it, two answers end.
+        self.narrator.state, self.narrator.ended = 'paused', True
+        redraw = self.narrator.changed
+
+        def arrive():
+            self.narrator.changed = redraw
+            self.narrator.answer('uno')
+            self.narrator.answer('dos')
+        self.narrator.changed = arrive
+        self.narrator.stop()
+        self.assertEqual((self.narrator.state, self.narrator.waiting), ('thinking', ['dos']))
+        self.assertEqual(self.wait_for('playing'), 'playing')
+        self.assertEqual(self.asked, ['uno'])
 
     def title_of(self):
         with open(self.narrator.control + '.title', encoding='utf-8') as file:
